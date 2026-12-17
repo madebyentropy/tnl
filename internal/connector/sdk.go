@@ -31,6 +31,7 @@ type SDKOptions struct {
 	OwnerStartOptions
 	Registry           string
 	Service            string
+	Publisher          string
 	RecoverHandle      string
 	RequestedAt        string
 	startedAt          time.Time
@@ -129,7 +130,7 @@ type sdkOperations struct {
 	resolve  func(context.Context, ContextOptions) (connectorruntime.Context, error)
 	identify func(context.Context, connectorruntime.Context, string) (connectorruntime.AssertionVerification, error)
 	start    func(context.Context, OwnerStartOptions, connectorruntime.StartRequest, func(connectorruntime.Status) error) error
-	prepare  func(context.Context, connectorruntime.Status, string, string) (connectorruntime.Prepared, error)
+	prepare  func(context.Context, connectorruntime.Status, connectorruntime.Request) (connectorruntime.Prepared, error)
 	stop     func(context.Context, string) error
 	stopped  func(string) error
 }
@@ -144,8 +145,8 @@ func nativeSDKOperations() sdkOperations {
 			identity, err := client.IdentifyPolicy(ctx, scope.TeamID, scope.ProjectKey, scope.SourceID, scope.Workload, assertion)
 			return connectorruntime.AssertionVerification{Digest: sdkDigest(assertion), Binding: identity.Binding, ExpiresAt: identity.AssertionExpiresAt}, err
 		},
-		prepare: func(ctx context.Context, owner connectorruntime.Status, service, assertion string) (connectorruntime.Prepared, error) {
-			return connectionSnapshot(ctx, owner.ConnectionHandle, service, "prepare", assertion)
+		prepare: func(ctx context.Context, owner connectorruntime.Status, request connectorruntime.Request) (connectorruntime.Prepared, error) {
+			return connectionSnapshot(ctx, owner.ConnectionHandle, "prepare", request)
 		},
 	}
 }
@@ -170,6 +171,7 @@ func (o sdkOperations) prepareSDK(ctx context.Context, options SDKOptions, input
 		WorkloadPolicy string                               `json:"sdk_workload_policy,omitempty"`
 		Environment    *connectorruntime.SDKEnvironment     `json:"sdk_environment,omitempty"`
 		Deployment     *connectorruntime.DeploymentRequest  `json:"deployment,omitempty"`
+		Publisher      string                               `json:"publisher,omitempty"`
 		PathSelection  pathselection.Mode                   `json:"path_selection,omitempty"`
 	}
 	if connectorruntime.ReadJSON(input, &request) != nil || request.Schema != 1 {
@@ -177,6 +179,7 @@ func (o sdkOperations) prepareSDK(ctx context.Context, options SDKOptions, input
 	}
 	options.WorkloadSelection, options.WorkloadPolicy, options.Environment = request.Workload, request.WorkloadPolicy, request.Environment
 	options.Deployment = request.Deployment
+	options.Publisher = request.Publisher
 	if request.PathSelection != "" {
 		options.PathSelection = request.PathSelection
 	}
@@ -195,7 +198,7 @@ func (o sdkOperations) selectSDK(ctx context.Context, options SDKOptions, assert
 	if time.Since(options.startedAt) > sdkRequestLifetime {
 		return connectorruntime.SDKPrepared{}, connectorruntime.ErrExpired
 	}
-	if options.ParentPID <= 0 || !naming.ValidServiceName(options.Service) || connectorruntime.VerifyDirectory(options.Registry) != nil {
+	if options.ParentPID <= 0 || !naming.ValidServiceName(options.Service) || options.Publisher != "" && !naming.ValidPublisherDisplayID(options.Publisher) || connectorruntime.VerifyDirectory(options.Registry) != nil {
 		return connectorruntime.SDKPrepared{}, connectorruntime.ErrInvalid
 	}
 	request, err := beginSDKRequest(ctx, options)
@@ -287,7 +290,10 @@ func (o sdkOperations) selectSDK(ctx context.Context, options SDKOptions, assert
 	if err != nil {
 		return connectorruntime.SDKPrepared{}, sdkOwnerError(err, owner)
 	}
-	prepared, err := o.prepare(ctx, owner, options.Service, assertion)
+	prepared, err := o.prepare(ctx, owner, connectorruntime.Request{Service: options.Service, Publisher: options.Publisher, Assertion: assertion})
+	if err == nil && prepared.Connection.Publisher != options.Publisher {
+		err = connectorruntime.ErrInvalid
+	}
 	if err == nil {
 		err = connectorruntime.ValidatePrepared(prepared, options.Service)
 	}
@@ -517,6 +523,7 @@ func (b *connectorConnectionBackend) SDKPrepare(ctx context.Context, request con
 	options.PathSelection = request.PathSelection
 	options.WorkloadSelection, options.WorkloadPolicy, options.Environment = request.SDKWorkload, request.SDKWorkloadPolicy, request.SDKEnvironment
 	options.Service = request.Service
+	options.Publisher = request.Publisher
 	options.RequestedAt = request.RequestedAt
 	options.RequestHandle = request.SDKRequestHandle
 	options.ContextOptions.Service = nil
@@ -530,11 +537,11 @@ func (b *connectorConnectionBackend) SDKPrepare(ctx context.Context, request con
 		}
 	}
 	remote := operations.prepare
-	operations.prepare = func(ctx context.Context, owner connectorruntime.Status, service, assertion string) (connectorruntime.Prepared, error) {
+	operations.prepare = func(ctx context.Context, owner connectorruntime.Status, selection connectorruntime.Request) (connectorruntime.Prepared, error) {
 		if owner.ConnectionHandle != filepath.Join(b.directory, "handle.json") {
-			return remote(ctx, owner, service, assertion)
+			return remote(ctx, owner, selection)
 		}
-		return connectorruntime.PrepareSnapshot(ctx, b, connectorruntime.Request{Service: service, Assertion: assertion})
+		return connectorruntime.PrepareSnapshot(ctx, b, selection)
 	}
 	prepared, err := operations.selectSDK(ctx, options, request.Assertion)
 	if err != nil {

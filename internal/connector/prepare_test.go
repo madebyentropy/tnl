@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -149,6 +150,90 @@ func TestConnectionPreparationNewTransportIdentity(t *testing.T) {
 		b.finishPreparationLocked("api", owner, stale, errors.New("old transport stopped"))
 		if _, err := b.Prepared("api"); err != nil {
 			t.Fatal("stale completion invalidated the current transport", err)
+		}
+	}
+}
+
+func TestPublisherPinIsolationAndWithdrawal(t *testing.T) {
+	b, service := connectionPreparationFixture(t)
+	requests := []connectorruntime.Request{
+		{Service: "api"}, {Service: "api", Publisher: "p-abcdefghijkl"}, {Service: "api", Publisher: "p-abcdefghijkm"},
+	}
+	for i, request := range requests {
+		key, err := request.ListenerKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &servicePreparation{service: service, state: preparingService{}}
+		owner := &ownedServiceListener{attempt: p}
+		b.listeners[key] = owner
+		serving := &servingService{authorizedUntil: time.Now().Add(time.Minute), connection: connectorruntime.Connection{
+			Schema: 1, Protocol: "http", Host: "127.0.0.1", Port: 25443 + i, Publisher: request.Publisher,
+		}}
+		if err := b.publishServiceLocked(key, owner, p, serving, serviceKubeconfig{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, request := range requests {
+		got, err := connectorruntime.PrepareSnapshot(t.Context(), b, request)
+		if err != nil || got.Connection.Port != 25443+i || got.Connection.Publisher != request.Publisher {
+			t.Fatal("warm listener crossed publisher selections", err)
+		}
+	}
+	const key = "api@p-abcdefghijkl"
+	b.withdrawPeer(key, b.listeners[key].attempt, time.Now().Add(time.Hour))
+	for i, request := range requests {
+		got, err := connectorruntime.PrepareSnapshot(t.Context(), b, request)
+		if i == 1 {
+			if !errors.Is(err, connectorruntime.ErrUnavailable) || got.Connection.Port != 0 {
+				t.Fatal("withdrawing publisher still admitted new work", err)
+			}
+		} else if err != nil || got.Connection.Port != 25443+i || got.Connection.Handoff != nil {
+			t.Fatal("withdrawal interrupted another publisher", err)
+		}
+	}
+}
+
+func TestWorkloadPinChecksNamedBindingOnEveryResolution(t *testing.T) {
+	const pin = "p-abcdefghijkl"
+	var calls atomic.Int32
+	b := connectionBackendFixture(t, func(w http.ResponseWriter, r *http.Request, session authorityv1.WorkloadSession) {
+		var body struct {
+			Publisher string                               `json:"publisher"`
+			Source    controlv1.VisitorTokenWorkloadSource `json:"source"`
+		}
+		if r.URL.Path != "/v1/projects/project/deployments/production/services/api/select" || r.URL.Query().Get("team_id") != session.TeamId ||
+			json.NewDecoder(r.Body).Decode(&body) != nil || body.Publisher != pin || body.Source.Credential != session.Credential {
+			t.Error("workload escaped its named selection")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		run := controlv1.ServiceSelection{Publisher: new(pin), ServiceId: session.ServiceIds[0], Subject: session.Subject,
+			ServiceRunId: "srun_" + strings.Repeat("s", 22), Protocol: controlv1.ServiceProtocolHTTP, RunNumber: 1, TrustRevision: 1,
+			ExpiresAt: time.Now().Add(time.Minute), Endpoint: &controlv1.ServiceEndpoint{Hostname: "api.example.test", Port: 443}}
+		switch calls.Add(1) {
+		case 2:
+			run.Publisher = new("p-abcdefghijkm")
+		case 3:
+			run.ServiceId = session.ServiceIds[1]
+		case 4:
+			run.Subject.WorkloadSessionId = new("wls_" + strings.Repeat("b", 22))
+		}
+		_ = json.NewEncoder(w).Encode(run)
+	})
+	control, err := connectorstream.NewWorkloadPublisherControl(b.workload, "production", "api", pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close(t.Context())
+	for i := range 5 {
+		run, err := control.ResolveService(t.Context(), b.services["api"].Id)
+		if i == 0 || i == 4 {
+			if err != nil || !run.Pinned {
+				t.Fatal("workload lost its pin", err)
+			}
+		} else if err == nil || run.ServiceRunID != "" {
+			t.Fatal("accepted a substituted publisher, service or subject", i)
 		}
 	}
 }

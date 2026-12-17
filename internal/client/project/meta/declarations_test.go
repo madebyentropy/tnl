@@ -103,10 +103,25 @@ tnl.services.worker.protocol;
 					"api": {HTTP: &config.ProtocolTarget{App: new(true)}},
 					"web": {Public: new(true), HTTP: &config.ProtocolTarget{App: new(true), HTTPService: &config.HTTPService{Paths: map[string]config.PathMount{"/api": {Service: "api"}}}}},
 				}}}
+				configuration.Environments["production"] = config.Environment{Via: new("office"), Services: map[string]config.Binding{
+					"db": {Postgres: &config.ProtocolTarget{Address: &address}},
+				}}
 				if err := config.ValidateProject(configuration); err != nil {
 					t.Fatal(err)
 				}
-				usage = `import { tnl } from "@madebyentropy/tnl/node";
+				usage = `import { tnl, connect, client } from "@madebyentropy/tnl/node";
+import { environment } from "./.tnl/generated/environment.js";
+const prod = environment("production");
+const options = { publisher: "p-abcdefghijkl" };
+(await connect(prod, "db", options)).ssl.servername satisfies string;
+const get = client(prod, "db", {create: db => db.port, close() {}}, options);
+(await get()) satisfies number;
+// @ts-expect-error web is only configured locally.
+connect(prod, "web");
+// @ts-expect-error unknown environment.
+environment("other");
+const local = environment("local");
+(await connect(local, "db")).ssl satisfies false | object;
 tnl.services.db.protocol satisfies "postgres";
 tnl.services.web.paths["/api"].service satisfies "api";
 // @ts-expect-error no HTTP URL on database metadata.
@@ -114,6 +129,13 @@ tnl.services.db.url;
 // @ts-expect-error no unknown service.
 tnl.services.unknown;
 `
+				protocols, err := configuration.ServiceProtocols()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, "environment.ts"), environmentFacade(configuration, protocols, "team/project"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if format == "dynamic" {
 				source = `export default {environments:{local:{services: {} as Record<string, {http: number}>}}};`

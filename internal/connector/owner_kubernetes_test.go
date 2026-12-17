@@ -261,6 +261,25 @@ func TestDeploymentKubeconfigArtifactScope(t *testing.T) {
 			}
 		})
 	}
+	const key = "cluster@p-abcdefghijkl"
+	pin, err := first.prepareKube(t.Context(), key, service, connectorruntime.Connection{Host: "127.0.0.1", Port: 25445, Publisher: "p-abcdefghijkl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := clientcmd.LoadFromFile(firstFile)
+	if err != nil || len(config.Contexts) != 2 {
+		t.Fatal("pinned preparation overwrote the unpinned context", err)
+	}
+	for name, value := range config.Contexts {
+		server, helper := "https://127.0.0.1:25443", "cluster"
+		if name == pin.result.Context {
+			server, helper = "https://127.0.0.1:25445", key
+		}
+		args := config.AuthInfos[value.AuthInfo].Exec.Args
+		if config.Clusters[value.Cluster].Server != server || args[len(args)-1] != helper {
+			t.Fatal("kubeconfig crossed publisher listeners or credentials")
+		}
+	}
 	if _, err := os.Stat(shared); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("deployment owners wrote the global kubeconfig", err)
 	}

@@ -8,21 +8,51 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/client/project/meta"
+	"github.com/madebyentropy/tnl/internal/naming"
 )
+
+// a listener belongs to one service and one selection. neither component can
+// contain '@'. keep bare service keys for unpinned listeners and kube helpers.
+func (r Request) ListenerKey() (string, error) {
+	if !naming.ValidServiceName(r.Service) || r.Publisher != "" && !naming.ValidPublisherDisplayID(r.Publisher) {
+		return "", ErrInvalid
+	}
+	if r.Publisher == "" {
+		return r.Service, nil
+	}
+	return r.Service + "@" + r.Publisher, nil
+}
+
+func SplitListenerKey(key string) (name, publisher string, err error) {
+	name, publisher, _ = strings.Cut(key, "@")
+	canonical, err := (Request{Service: name, Publisher: publisher}).ListenerKey()
+	if err != nil || canonical != key {
+		return "", "", ErrInvalid
+	}
+	return name, publisher, nil
+}
 
 // PrepareSnapshot is the explicit assertion -> service preparation -> atomic
 // snapshot operation. local SDK selection and owner IPC use this same boundary.
 func PrepareSnapshot(ctx context.Context, backend PreparationBackend, request Request) (Prepared, error) {
+	key, err := request.ListenerKey()
+	if err != nil {
+		return Prepared{}, err
+	}
 	if request.Assertion != "" || request.AcquireAssertion {
 		if err := backend.UseAssertion(ctx, request.Assertion); err != nil {
 			return Prepared{}, err
 		}
 	}
-	_, err := backend.Connect(ctx, request.Service)
+	_, err = backend.Connect(ctx, key)
 	if err != nil {
 		return Prepared{}, err
 	}
-	return backend.SnapshotFor(request.Service, request.Assertion)
+	prepared, err := backend.SnapshotFor(key, request.Assertion)
+	if err == nil && prepared.Connection.Publisher != request.Publisher {
+		return Prepared{}, ErrInvalid
+	}
+	return prepared, err
 }
 
 // ValidatePrepared is the native SDK wire boundary. a read never calls it to

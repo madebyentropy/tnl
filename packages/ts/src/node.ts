@@ -8,7 +8,12 @@ export type {
   PrepareOptions,
   PreparedService,
 } from "./internal/project/native_runtime.js";
-export { deployment, connect, client } from "./internal/connector/native_operations.js";
+export {
+  deployment,
+  deployment as environment,
+  connect,
+  client,
+} from "./internal/connector/native_operations.js";
 export {
   publisher,
   type Publisher,

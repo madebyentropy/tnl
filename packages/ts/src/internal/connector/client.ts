@@ -11,6 +11,7 @@ import type {
   ServiceFacts,
 } from "../../project.js";
 import { clientFactory } from "./client_factory.js";
+import { selectPublisher, type ConnectOptions } from "./selection.js";
 import type { Handoff } from "./handoff.js";
 import type { ConnectionSnapshot } from "./snapshot.js";
 import { resolveNativeBinary } from "../native/launcher.js";
@@ -73,10 +74,14 @@ export interface Deployment<Services extends ServiceFacts, Local extends boolean
     server: LocalHTTPServer | FetchHandler,
     options?: TemporaryPublicationOptions,
   ): Promise<Publication>;
-  connect<Name extends Names<Services>>(name: Name): Promise<Connection<Services, Name, Local>>;
+  connect<Name extends Names<Services>>(
+    name: Name,
+    options?: ConnectOptions,
+  ): Promise<Connection<Services, Name, Local>>;
   client<Name extends Names<Services>, Client>(
     name: Name,
     options: TnlClientOptions<Connection<Services, Name, Local>, Client>,
+    selection?: ConnectOptions,
   ): TnlClientFactory<Client>;
   close(): Promise<void>;
 }
@@ -400,7 +405,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
           }
         }
       };
-      const acquire = <Name extends Names<Services>>(service: Name) => {
+      const acquire = <Name extends Names<Services>>(service: Name, publisher?: string) => {
         const protocol = validate(service);
         if (pending.size >= 64) throw new TnlError("sdk.connection_unavailable");
         const work = (
@@ -416,7 +421,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
                 key: value.key,
                 connection: connectionSettings(value.snapshot),
               }))
-            : connector.acquire(service).then((value) => {
+            : connector.acquire(service, publisher).then((value) => {
                 if (value.protocol !== protocols.get(service))
                   throw new TnlError("sdk.response_invalid");
                 return value;
@@ -582,8 +587,8 @@ export function createClient<const Services extends ServiceFacts = Record<never,
           );
           return work;
         },
-        async connect<Name extends Names<Services>>(service: Name) {
-          return (await acquire(service)).connection;
+        async connect<Name extends Names<Services>>(service: Name, options?: ConnectOptions) {
+          return (await acquire(service, selectPublisher(options, name === "local"))).connection;
         },
         client<Name extends Names<Services>, Client>(
           service: Name,
@@ -591,13 +596,15 @@ export function createClient<const Services extends ServiceFacts = Record<never,
             Connection<Services, Name, Selected extends "local" ? true : false>,
             Client
           >,
+          options?: ConnectOptions,
         ) {
           validate(service);
+          const publisher = selectPublisher(options, name === "local");
           if (factories.size >= 64) throw new TnlError("sdk.client_capacity");
           const factory = clientFactory(
             async (factoryClosedError) => {
               try {
-                return await acquire(service);
+                return await acquire(service, publisher);
               } catch (cause) {
                 // only the parent's exact intentional stop becomes factory
                 // closure. independent acquisition and driver failures survive.

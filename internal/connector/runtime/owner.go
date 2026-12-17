@@ -263,7 +263,11 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 			var prepared Prepared
 			var err error
 			if operation == "prepared" {
-				prepared, err = backend.SnapshotFor(request.Service, request.Assertion)
+				var key string
+				key, err = request.ListenerKey()
+				if err == nil {
+					prepared, err = backend.SnapshotFor(key, request.Assertion)
+				}
 			} else {
 				prepared, err = PrepareSnapshot(bounded, backend, request)
 			}
@@ -290,7 +294,12 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 			defer done()
 			stop := context.AfterFunc(lifetime, done)
 			defer stop()
-			credential, err := config.Kubernetes.Credential(bounded, request.Service)
+			key, err := request.ListenerKey()
+			if err != nil {
+				writeConnectionFailure(w, err)
+				return
+			}
+			credential, err := config.Kubernetes.Credential(bounded, key)
 			if err != nil {
 				w.WriteHeader(503)
 				_, _ = io.WriteString(w, `{"code":"connections.unavailable"}`)

@@ -100,6 +100,7 @@ type Request struct {
 	Directory         string                      `json:"directory"`
 	ConfigDigest      string                      `json:"config_digest"`
 	Service           string                      `json:"service,omitempty"`
+	Publisher         string                      `json:"publisher,omitempty"`
 	Assertion         string                      `json:"assertion,omitempty"`
 	AcquireAssertion  bool                        `json:"acquire_assertion,omitempty"`
 	Workload          string                      `json:"workload,omitempty"`
@@ -221,6 +222,7 @@ type Handoff struct {
 // connector admission never exports an application client certificate or key.
 type Connection struct {
 	Schema      int         `json:"schema"`
+	Publisher   string      `json:"publisher,omitempty"`
 	Protocol    string      `json:"protocol"`
 	Host        string      `json:"host"`
 	Port        int         `json:"port"`
@@ -237,7 +239,7 @@ func (Connection) String() string   { return "private connector connection" }
 func (Connection) GoString() string { return "private connector connection" }
 
 func (c Connection) Validate() error {
-	if c.Schema != Schema || !opaqueid.Valid(c.TransportID, "ctg_") {
+	if c.Schema != Schema || !opaqueid.Valid(c.TransportID, "ctg_") || c.Publisher != "" && !naming.ValidPublisherDisplayID(c.Publisher) {
 		return ErrInvalid
 	}
 	if h := c.Handoff; h != nil && (h.Sequence < 1 || h.Sequence > 1<<53-1 || h.DrainUntil.IsZero()) {

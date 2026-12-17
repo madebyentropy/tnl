@@ -253,13 +253,13 @@ type corsDeploymentConnectStore struct {
 	err    error
 }
 
-func (s *corsDeploymentConnectStore) SelectDeploymentServiceRun(_ context.Context, team, project, deployment, service string, source controlstate.VisitorTokenSource, _ time.Time) (controlstate.ServiceSelection, error) {
+func (s *corsDeploymentConnectStore) SelectDeploymentServiceRun(_ context.Context, team, project, deployment, service, publisher string, source controlstate.VisitorTokenSource, _ time.Time) (controlstate.ServiceSelection, error) {
 	if team != "team_1" || project != "shop" || deployment != "staging" || service != "db" {
 		panic("CORS changed deployment selection")
 	}
 	s.calls++
 	s.source = source
-	return controlstate.ServiceSelection{}, s.err
+	return controlstate.ServiceSelection{Publisher: publisher}, s.err
 }
 
 func TestPortableCORSBodyCredentialKeepsSourceBoundary(t *testing.T) {

@@ -74,7 +74,7 @@ func TestSelectionWaitsOnlyForExplicitColdStart(t *testing.T) {
 			t.Fatal("wait exceeded the caller's deadline", calls, err)
 		}
 		code = "publisher_capacity"
-		if _, err := client.SelectDeploymentServiceRun(t.Context(), "team", "project", "prod", "service", []byte(`{"kind":"device"}`)); !errors.Is(err, ErrUnavailable) || calls != 4 {
+		if _, err := client.SelectDeploymentServiceRun(t.Context(), "team", "project", "prod", "service", "", []byte(`{"kind":"device"}`)); !errors.Is(err, ErrUnavailable) || calls != 4 {
 			t.Fatal("capacity error retried", calls, err)
 		}
 	})

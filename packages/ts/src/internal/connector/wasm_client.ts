@@ -10,6 +10,7 @@ import type {
 } from "../../project.js";
 import { hostnameSchema, protocolSchema, serviceNameSchema } from "../values.js";
 import { handoffSchema } from "./handoff.js";
+import { publisherSchema, selectPublisher, type ConnectOptions } from "./selection.js";
 import { clientFactory } from "./client_factory.js";
 import type { WasmRuntime } from "./wasm_loader.js";
 import type { DeploymentOptions, HTTPNames, ServiceNames as Names } from "./deployment_types.js";
@@ -74,10 +75,14 @@ type Connection<
 
 /** deployment handles own isolated go runtimes and load them on demand. */
 export interface StreamDeployment<Services extends ServiceFacts> {
-  connect<Name extends Names<Services>>(name: Name): Promise<Connection<Services, Name>>;
+  connect<Name extends Names<Services>>(
+    name: Name,
+    options?: ConnectOptions,
+  ): Promise<Connection<Services, Name>>;
   client<Name extends Names<Services>, Client>(
     name: Name,
     options: TnlClientOptions<Connection<Services, Name>, Client>,
+    selection?: ConnectOptions,
   ): TnlClientFactory<Client>;
   /**
    * publish a fetch handler through go's existing service-run owner. browser
@@ -168,6 +173,7 @@ const optionsSchema = z
   );
 const metadataSchema = z.strictObject({
   key: z.string().min(1).max(4096),
+  publisher: publisherSchema.exactOptional(),
   handoff: handoffSchema.exactOptional(),
   protocol: protocolSchema,
   hostname: hostnameSchema,
@@ -468,13 +474,16 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
             return Object.freeze({ open });
         }
       }
-      function acquire<Name extends Names<Services>>(service: Name) {
+      function acquire<Name extends Names<Services>>(service: Name, publisher?: string) {
         const protocol = validate(service);
         if (pending.size >= 64) throw new TnlError("sdk.client_capacity");
         return track(
           (async () => {
             try {
-              const value = await (await selected()).connect(service, lifetime.signal);
+              const owner = await selected();
+              const value = await (publisher === undefined
+                ? owner.connect(service, lifetime.signal)
+                : owner.connect(service, lifetime.signal, publisher));
               if (isClosable(value)) connections.add(value);
               if (!isConnection(value)) throw new TnlError("sdk.wasm_invalid");
               if (connections.size > 64) {
@@ -487,7 +496,11 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
                 throw new TnlError("sdk.client_capacity");
               }
               const metadata = metadataSchema.safeParse(value.metadata);
-              if (!metadata.success || metadata.data.protocol !== protocol)
+              if (
+                !metadata.success ||
+                metadata.data.protocol !== protocol ||
+                metadata.data.publisher !== publisher
+              )
                 throw new TnlError("sdk.wasm_invalid");
               if (closed) throw closedError;
               // metadata was validated against both the bridge schema and this
@@ -504,16 +517,18 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
         );
       }
       return Object.freeze({
-        async connect<Name extends Names<Services>>(service: Name) {
-          return (await acquire(service)).connection;
+        async connect<Name extends Names<Services>>(service: Name, options?: ConnectOptions) {
+          return (await acquire(service, selectPublisher(options))).connection;
         },
         client<Name extends Names<Services>, Client>(
           service: Name,
           driver: TnlClientOptions<Connection<Services, Name>, Client>,
+          options?: ConnectOptions,
         ) {
           validate(service);
           if (factories.size >= 64) throw new TnlError("sdk.client_capacity");
-          const factory = clientFactory(() => acquire(service), driver);
+          const publisher = selectPublisher(options);
+          const factory = clientFactory(() => acquire(service, publisher), driver);
           const close = factory.close.bind(factory);
           factory.close = async () => {
             await close();

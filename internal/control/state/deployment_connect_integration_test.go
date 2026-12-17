@@ -207,14 +207,17 @@ func TestIntegrationDeploymentConnectIndependentCapabilities(t *testing.T) {
 			if !ok || registered.GrantID != credential.GrantID || registered.KeyID != credential.KeyID || issued.Permission.ExpiresAt.After(credential.ExpiresAt) {
 				t.Fatal("permission lost exact key, grant or fixed deadline")
 			}
-			selected, err := d.SelectDeploymentServiceRun(ctx, request.TeamID, request.ProjectKey, f.deployment.ID, "db", source, now)
+			selected, err := d.SelectDeploymentServiceRun(ctx, request.TeamID, request.ProjectKey, f.deployment.ID, "db", "", source, now)
 			if err != nil || selected.ServiceID != service || selected.ServiceRunID != f.run.RunID || selected.Endpoint == nil {
 				t.Fatal("approved deployment service did not select its run", err)
+			}
+			if result, err := d.SelectDeploymentServiceRun(ctx, request.TeamID, request.ProjectKey, f.deployment.ID, "db", "p-abcdefghijkl", source, now); !errors.Is(err, ErrPublisherUnavailable) || result.ServiceRunID != "" {
+				t.Fatal("missing publisher selected a ready sibling", err)
 			}
 			for _, denied := range []struct{ project, deployment, service string }{
 				{request.ProjectKey, "staging", "stage"}, {request.ProjectKey, f.deployment.ID, "web"}, {"other-project", f.deployment.ID, "db"},
 			} {
-				if result, err := d.SelectDeploymentServiceRun(ctx, request.TeamID, denied.project, denied.deployment, denied.service, source, now); err == nil || result.ServiceID != "" {
+				if result, err := d.SelectDeploymentServiceRun(ctx, request.TeamID, denied.project, denied.deployment, denied.service, "", source, now); err == nil || result.ServiceID != "" {
 					t.Fatal("connect escaped captured selection", denied, err)
 				}
 			}

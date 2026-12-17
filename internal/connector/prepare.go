@@ -36,9 +36,23 @@ type servicePreparation struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	state   servicePreparationState // protected by the backend's mu.
+	// a pinned peer can finish existing streams but never accept new work.
+	withdrawn bool
 }
 
 type servicePreparationState interface{ servicePreparationState() }
+
+func (owner *ownedServiceListener) drainingPin() bool {
+	if owner == nil || !owner.attempt.withdrawn {
+		return false
+	}
+	select {
+	case <-owner.attempt.done:
+		return false
+	default:
+		return true
+	}
+}
 
 type preparingService struct{}
 type servingService struct {
@@ -128,8 +142,9 @@ func (owner *ownedServiceListener) kubeconfig() (serviceKubeconfig, bool) {
 
 // preparation is incremental and failure is local to the requested service.
 // the exchanged service-ID snapshot is independent of this listener map.
-func (b *connectorConnectionBackend) prepareService(ctx context.Context, name string, previous *ownedServiceListener, service controlv1.ServiceSummary, client *workload.Client) (*servicePreparation, error) {
-	if !slices.Contains(b.scope.Services, name) {
+func (b *connectorConnectionBackend) prepareService(ctx context.Context, key string, previous *ownedServiceListener, service controlv1.ServiceSummary, client *workload.Client) (*servicePreparation, error) {
+	name, publisher, err := connectorruntime.SplitListenerKey(key)
+	if err != nil || !slices.Contains(b.scope.Services, name) {
 		return nil, connectorruntime.ErrUnavailable
 	}
 	if err := ValidateService(service); err != nil {
@@ -139,21 +154,20 @@ func (b *connectorConnectionBackend) prepareService(ctx context.Context, name st
 		return nil, connectorruntime.ErrInvalid
 	}
 	var control connectorstream.Control
-	var err error
 	// each new adapter receives a fresh transport ID even when its listener stays.
 	identity := ""
 	if client != nil {
-		control, err = connectorstream.NewWorkloadControl(client)
+		control, err = connectorstream.NewWorkloadPublisherControl(client, b.scope.Deployment, name, publisher)
 	} else if b.deployment != nil {
-		control, err = b.deployment.ControlFor(name, service.Id)
+		control, err = b.deployment.ControlFor(name, service.Id, publisher)
 	} else {
 		identity = b.human.identity.Identity.Id
-		control, err = connectorstream.NewControl(b.human.authenticated.Control, b.human.store, identity)
+		control, err = connectorstream.NewPublisherControl(b.human.authenticated.Control, b.human.store, identity, publisher)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return b.prepareListener(ctx, name, previous, service, client, control, identity)
+	return b.prepareListener(ctx, key, previous, service, client, control, identity)
 }
 
 func (b *connectorConnectionBackend) prepareListener(ctx context.Context, name string, previous *ownedServiceListener, service controlv1.ServiceSummary, client *workload.Client, control connectorstream.Control, identity string) (_ *servicePreparation, result error) {
@@ -168,16 +182,20 @@ func (b *connectorConnectionBackend) prepareListener(ctx context.Context, name s
 		}
 	}()
 	endpoint := service.Endpoint
+	_, publisher, err := connectorruntime.SplitListenerKey(name)
+	if err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
 	deadline := b.deadline
 	b.mu.Unlock()
-	connection := connectorruntime.Connection{Schema: 1, Protocol: string(service.Protocol), Host: "127.0.0.1", Port: endpoint.Port, ExpiresAt: deadline}
+	connection := connectorruntime.Connection{Schema: 1, Publisher: publisher, Protocol: string(service.Protocol), Host: "127.0.0.1", Port: endpoint.Port, ExpiresAt: deadline}
 	verification := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: endpoint.Hostname}
 	run, err := control.ResolveService(ctx, service.Id)
 	if err != nil {
 		return nil, err
 	}
-	if run.Protocol != string(service.Protocol) || run.Endpoint == nil || !serviceendpoint.Valid(run.Protocol, run.Endpoint.Hostname, run.Endpoint.Port, run.Endpoint.Public) || run.Endpoint.Hostname != endpoint.Hostname {
+	if run.Pinned != (publisher != "") || run.Protocol != string(service.Protocol) || run.Endpoint == nil || !serviceendpoint.Valid(run.Protocol, run.Endpoint.Hostname, run.Endpoint.Port, run.Endpoint.Public) || run.Endpoint.Hostname != endpoint.Hostname {
 		return nil, connectorruntime.ErrUnavailable
 	}
 	// the service and identity are already validated; the resolved revision must
@@ -189,7 +207,7 @@ func (b *connectorConnectionBackend) prepareListener(ctx context.Context, name s
 	if owner == nil {
 		var base net.Listener
 		var err error
-		if b.parentPID == 0 && b.human != nil {
+		if b.parentPID == 0 && b.human != nil && publisher == "" {
 			base, err = listenConnector(ctx, b.human.store, identity, service, "")
 		} else {
 			// independent SDK/workload contexts own isolated ephemeral sockets.
@@ -202,6 +220,13 @@ func (b *connectorConnectionBackend) prepareListener(ctx context.Context, name s
 		owner = &ownedServiceListener{listener: connectorruntime.NewListenerSwitch(base)}
 	}
 	b.mu.Lock()
+	// reserve room for every unpinned service. a shared owner can additionally
+	// hold up to 64 pinned listeners until shutdown.
+	if previous == nil && publisher != "" && b.pinnedListeners >= 64 {
+		b.mu.Unlock()
+		_ = owner.listener.Close()
+		return nil, connectorruntime.ErrUnavailable
+	}
 	if b.closed || b.workload != client || b.listeners[name] != previous {
 		b.mu.Unlock()
 		if previous == nil {
@@ -209,11 +234,17 @@ func (b *connectorConnectionBackend) prepareListener(ctx context.Context, name s
 		}
 		return nil, connectorruntime.ErrUnprepared
 	}
+	if previous.drainingPin() {
+		b.mu.Unlock()
+		return nil, connectorruntime.ErrUnavailable
+	}
 	lifetime, cancel := context.WithCancel(b.lifetime)
 	p := &servicePreparation{service: service, cancel: cancel, done: make(chan struct{}), state: preparingService{}}
 	var old *servicePreparation
 	if previous != nil {
 		old = previous.attempt
+	} else if publisher != "" {
+		b.pinnedListeners++
 	}
 	owner.attempt = p
 	b.listeners[name] = owner
@@ -299,6 +330,12 @@ func (b *connectorConnectionBackend) withdrawPeer(name string, p *servicePrepara
 	if b.closed || owner == nil || owner.attempt != p {
 		return
 	}
+	if _, publisher, _ := connectorruntime.SplitListenerKey(name); publisher != "" {
+		p.withdrawn = true
+		p.fail(connectorruntime.ErrUnavailable)
+		b.publishLocked()
+		return
+	}
 	serving, ok := p.state.(*servingService)
 	if !ok {
 		return // no SDK could have borrowed a client before publication.
@@ -330,7 +367,8 @@ func (b *connectorConnectionBackend) publishServiceLocked(name string, owner *ow
 		_, err := p.result()
 		return errors.Join(connectorruntime.ErrUnprepared, err)
 	}
-	if b.closed || b.workload != client || b.listeners[name] != owner || owner.attempt != p || !p.matches(b.services[name]) {
+	service, publisher, err := connectorruntime.SplitListenerKey(name)
+	if err != nil || serving.connection.Publisher != publisher || b.closed || b.workload != client || b.listeners[name] != owner || owner.attempt != p || !p.matches(b.services[service]) {
 		return connectorruntime.ErrUnprepared
 	}
 	if _, current := serving.sessionLease(client, p.service.Id); !current {

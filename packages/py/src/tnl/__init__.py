@@ -16,6 +16,7 @@ from ._control import Control, ControlProject, control
 from ._deployments import (
     Client,
     Deployment,
+    Environment,
     LocalConnection,
     LocalHTTPConnection,
     LocalKubernetesConnection,
@@ -26,6 +27,7 @@ from ._deployments import (
     connect,
     create_client,
     deployment,
+    environment,
 )
 from ._handler import handler
 from ._ingress import IngressMeasurement, ingress
@@ -51,6 +53,7 @@ __all__ = [
     "Client",
     "ExportedCertificate",
     "Deployment",
+    "Environment",
     "LocalPostgresConnection",
     "LocalConnection",
     "LocalMySQLConnection",
@@ -87,6 +90,7 @@ __all__ = [
     "connect",
     "control",
     "deployment",
+    "environment",
     "prepare",
     "publisher",
     "publish",

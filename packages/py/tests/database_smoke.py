@@ -62,9 +62,43 @@ async def main() -> None:
 
         deployment = tnl.create_client(
             project="fixture/driver-fixture", services={"database": {"protocol": "postgres"}}
-        ).deployment("production")
+        ).environment("production")
         get = deployment.client("database", create=create, close=close)
         try:
+            pin = "p-abcdefghijkl"
+            pinned, ordinary = await asyncio.gather(
+                tnl.connect(deployment, "database", publisher=pin),
+                tnl.connect(deployment, "database"),
+            )
+            assert isinstance(pinned, tnl.PostgresConnection)
+            assert isinstance(ordinary, tnl.PostgresConnection) and ordinary.port != pinned.port
+            pinned_port = pinned.port
+
+            async def create_pinned(
+                connection: tnl.Connection | tnl.LocalConnection,
+            ) -> AsyncConnectionPool:
+                assert isinstance(connection, tnl.PostgresConnection)
+                assert connection.port == pinned_port
+                return await create(connection)
+
+            selected = tnl.client(
+                deployment,
+                "database",
+                publisher=pin,
+                create=create_pinned,
+                close=lambda p: p.close(),
+            )
+            try:
+                pool = await selected()
+                assert await pid(pool) == await pid(await selected())
+                try:
+                    await tnl.connect(deployment, "database", publisher="p-abcdefghijkm")
+                except tnl.TnlError:
+                    pass
+                else:
+                    raise AssertionError("missing publisher used an existing listener")
+            finally:
+                await selected.aclose()
             first = await get()
             original = await pid(first)
             assert all(value is first for value in await asyncio.gather(*(get() for _ in range(8))))

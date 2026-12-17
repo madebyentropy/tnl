@@ -19,6 +19,7 @@ export interface WorkloadRequest {
 }
 
 export interface SelectionOptions {
+  publisher?: string;
   path_selection?: PathSelection;
   deployment?: { project: string; name: string; token: string; services?: string[] };
   requested_at?: string;

@@ -20,8 +20,8 @@ type deploymentConnectFacts struct {
 
 // resolve under current visitor authority, not management authority. the existing
 // run selector checks the exact binding's subject again before returning a run.
-func (d *Database) SelectDeploymentServiceRun(ctx context.Context, team, project, deployment, service string, source VisitorTokenSource, now time.Time) (result ServiceSelection, retErr error) {
-	if !naming.ValidServiceName(service) {
+func (d *Database) SelectDeploymentServiceRun(ctx context.Context, team, project, deployment, service, publisher string, source VisitorTokenSource, now time.Time) (result ServiceSelection, retErr error) {
+	if !naming.ValidServiceName(service) || publisher != "" && !naming.ValidPublisherDisplayID(publisher) {
 		return result, ErrVisitorPermission
 	}
 	switch source.(type) {
@@ -54,7 +54,7 @@ func (d *Database) SelectDeploymentServiceRun(ctx context.Context, team, project
 	if err = tx.Commit(ctx); err != nil {
 		return result, err
 	}
-	result, err = d.selectVisitorServiceRun(ctx, id, subject, clock.current(), minTime(authority.Permission.ExpiresAt, authority.ConnectorUntil), "")
+	result, err = d.selectVisitorServiceRun(ctx, id, subject, clock.current(), minTime(authority.Permission.ExpiresAt, authority.ConnectorUntil), publisher)
 	if err != nil {
 		return ServiceSelection{}, err
 	}

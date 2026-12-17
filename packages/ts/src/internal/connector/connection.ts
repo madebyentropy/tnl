@@ -259,7 +259,7 @@ async function requestWorkload(
   return raw;
 }
 
-function parsePrepared(value: unknown, name: string, file: string) {
+function parsePrepared(value: unknown, name: string, file: string, publisher?: string) {
   const { project_runtime: project, connection: snapshot } = parseValue(
     preparedConnectionSchema,
     value,
@@ -268,6 +268,7 @@ function parsePrepared(value: unknown, name: string, file: string) {
   const metadata = project.services[name];
   if (
     metadata === undefined ||
+    snapshot.publisher !== publisher ||
     metadata.protocol !== snapshot.protocol ||
     (snapshot.protocol !== "tcp" && metadata.hostname !== snapshot.ssl.servername) ||
     ((snapshot.protocol === "http" || snapshot.protocol === "kubernetes") &&
@@ -688,7 +689,7 @@ export function deploymentConnector(
   const http = new Map<string, ReturnType<typeof managedFetch>>();
   const openers = new Map<string, TnlOpenStream<TnlTLSStream>>();
   const streams = nativeStreams();
-  const prepareRemoteWork = async (name: string) => {
+  const prepareRemoteWork = async (name: string, publisher?: string) => {
     if (closed) throw closedError;
     if (selection.token === undefined && selection.handle !== undefined) {
       const file = selection.handle;
@@ -712,9 +713,11 @@ export function deploymentConnector(
             name: selection.name,
           },
           pathSelection,
+          publisher,
         ),
         name,
         file,
+        publisher,
       );
       if (closed) throw closedError;
       return prepared;
@@ -745,6 +748,7 @@ export function deploymentConnector(
           )
         : { deployment }),
       requested_at,
+      ...(publisher === undefined ? {} : { publisher }),
       ...(pathSelection === undefined ? {} : { path_selection: pathSelection }),
     };
     const args = [
@@ -771,7 +775,7 @@ export function deploymentConnector(
     const value = parseValue(sdkPreparationSchema, raw, "sdk.response_invalid");
     if ("reason" in value) throw machineError({ stderr: JSON.stringify(value) }, "sdk-prepare");
     if (value.owner.executable !== scope.binary) throw new TnlError("sdk.response_invalid");
-    const prepared = parsePrepared(value.prepared, name, value.owner.connection_handle);
+    const prepared = parsePrepared(value.prepared, name, value.owner.connection_handle, publisher);
     if (scope.entry === undefined) {
       const ipc = scope.open(prepared.file);
       void ipc.catch(() => {});
@@ -780,8 +784,8 @@ export function deploymentConnector(
     if (closed) throw closedError;
     return prepared;
   };
-  const prepareRemote = (name: string) => {
-    const work = prepareRemoteWork(name);
+  const prepareRemote = (name: string, publisher?: string) => {
+    const work = prepareRemoteWork(name, publisher);
     pending.add(work);
     void work.then(
       () => pending.delete(work),
@@ -790,31 +794,37 @@ export function deploymentConnector(
     return work;
   };
   return {
-    acquire(name: string) {
+    acquire(name: string, publisher?: string) {
       if (closed) throw closedError;
       if (pending.size >= 64) throw new TnlError("sdk.connection_unavailable");
-      const work = prepareRemote(name).then((prepared) => {
+      const work = prepareRemote(name, publisher).then((prepared) => {
         const protocol = prepared.snapshot.protocol;
         let fetch: TnlFetch | undefined;
         if (prepared.snapshot.protocol === "http") {
           const url = prepared.snapshot.url;
-          let transport = http.get(url);
+          const transportKey = JSON.stringify([name, publisher, url]);
+          let transport = http.get(transportKey);
           if (transport === undefined) {
+            if (http.size >= 64 + (selection.services?.length ?? 0))
+              throw new TnlError("sdk.client_capacity");
             transport = managedFetch(
               url,
-              async (signal) => (await waitForPreparation(prepareRemote(name), signal)).snapshot,
+              async (signal) =>
+                (await waitForPreparation(prepareRemote(name, publisher), signal)).snapshot,
               () => shutdownUntil,
             );
-            http.set(url, transport);
+            http.set(transportKey, transport);
           }
           fetch = transport;
         }
         const { expires: _expires, handoff, ...binding } = prepared.snapshot;
-        const openerKey = JSON.stringify([name, protocol]);
+        const openerKey = JSON.stringify([name, protocol, publisher]);
         let open = openers.get(openerKey);
         if (open === undefined) {
+          if (openers.size >= 64 + (selection.services?.length ?? 0))
+            throw new TnlError("sdk.client_capacity");
           open = streams.open(async (signal) => {
-            const selected = await waitForPreparation(prepareRemote(name), signal);
+            const selected = await waitForPreparation(prepareRemote(name, publisher), signal);
             if (selected.snapshot.protocol !== protocol) throw new TnlError("sdk.response_invalid");
             return selected.snapshot;
           });

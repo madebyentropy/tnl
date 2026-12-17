@@ -56,6 +56,9 @@ def test_local_deployment_requires_no_credential_and_reuses_driver_bindings(
             "local", project="acme/shop", services={"db": {"protocol": "postgres"}}
         ) as local:
             connection = await tnl.connect(local, "db")
+            with pytest.raises(tnl.TnlError) as rejected:
+                await tnl.connect(local, "db", publisher="p-abcdefghijkl")
+            assert rejected.value.code == "sdk.configuration_invalid"
             assert isinstance(connection, tnl.LocalPostgresConnection)
             assert connection.ssl is False
             database = tnl.client(local, "db", create=create, close=closed.append)

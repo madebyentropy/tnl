@@ -66,6 +66,19 @@ beforeEach(() => {
 });
 
 describe("explicit local deployment", () => {
+  test("rejects remote publisher pins before local target discovery", async () => {
+    const local = createClient({ services }).deployment("local");
+    const selection = { publisher: "p-abcdefghijkl" };
+    await expect(local.connect("db", selection)).rejects.toMatchObject({
+      code: "sdk.configuration_invalid",
+    });
+    expect(() => local.client("db", { create: () => 1, close() {} }, selection)).toThrow(
+      expect.objectContaining({ code: "sdk.configuration_invalid" }),
+    );
+    expect(native.calls).toHaveLength(0);
+    await local.close();
+  });
+
   test.each([
     null,
     {},

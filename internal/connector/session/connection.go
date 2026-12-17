@@ -44,13 +44,17 @@ type preparedSession interface {
 }
 
 func (d *Deployment) Connect(lifetime, setup context.Context, name string, config connectorstream.Config) (_ *Connection, result error) {
+	return d.ConnectPublisher(lifetime, setup, name, "", config)
+}
+
+func (d *Deployment) ConnectPublisher(lifetime, setup context.Context, name, publisher string, config connectorstream.Config) (_ *Connection, result error) {
 	setup, finish := context.WithTimeout(setup, 30*time.Second)
 	defer finish()
-	service, err := d.SelectService(setup, name)
+	service, err := d.SelectService(setup, name, publisher)
 	if err != nil {
 		return nil, err
 	}
-	control, err := d.ControlFor(name, service.Id)
+	control, err := d.ControlFor(name, service.Id, publisher)
 	if err != nil {
 		return nil, err
 	}

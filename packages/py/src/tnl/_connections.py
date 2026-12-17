@@ -179,7 +179,7 @@ def _expiry(value: object) -> datetime:
     return result
 
 
-def _snapshot(value: object) -> Connection:
+def _snapshot(value: object, publisher: str | None = None) -> Connection:
     obj = _object(
         value,
         {
@@ -193,10 +193,13 @@ def _snapshot(value: object) -> Connection:
             "context",
             "expires_at",
             "transport_id",
+            "publisher",
             "handoff",
         },
     )
     if type(obj.get("schema")) is not int or obj["schema"] != 1:
+        raise _error("invalid")
+    if obj.get("publisher") != publisher or ("publisher" in obj and publisher is None):
         raise _error("invalid")
     transport = _text(obj.get("transport_id"))
     handoff = None
@@ -273,7 +276,7 @@ def _snapshot(value: object) -> Connection:
     raise _error("invalid")
 
 
-def _prepared(value: object, service: str) -> Connection:
+def _prepared(value: object, service: str, publisher: str | None = None) -> Connection:
     obj = _object(value, {"schema", "project_runtime", "connection", "verification"})
     if type(obj.get("schema")) is not int or obj["schema"] != 1:
         raise _error("invalid")
@@ -290,7 +293,7 @@ def _prepared(value: object, service: str) -> Connection:
         name = hostname(metadata.get("hostname"))
     except TnlError as cause:
         raise _error("invalid") from cause
-    connection = _snapshot(obj.get("connection"))
+    connection = _snapshot(obj.get("connection"), publisher)
     if (
         metadata.get("protocol") != connection.protocol
         or isinstance(connection, _TLSConnection)
@@ -459,6 +462,7 @@ class _Session:
         self.failed: set[_Session] = set()
         self.preparations: set[_Session] = set()
         self.initial_session: _Session | None = None
+        self.publisher: str | None = None
         self.ipc: OwnerIPC | None = None
         self.failure_handle: str | None = None
         self.request_handle: str | None = None
@@ -703,7 +707,7 @@ class _Scope:
         self.entry: tuple[str, OwnerIPC] | None = None
         self.pending = 0
         self.requests: dict[
-            tuple[str, str], tuple[Future[tuple[Connection, _Session]], _Session]
+            tuple[str, str, str | None], tuple[Future[tuple[Connection, _Session]], _Session]
         ] = {}
         self.request_handles: dict[str, _Session] = {}
         self.failure_handles: dict[str, _FailureObservation] = {}
@@ -724,6 +728,7 @@ class _Scope:
         self, service: str, selection: Selection | None, requester: _Session | None = None
     ) -> tuple[Connection, _Session]:
         requested_at = datetime.now(UTC).isoformat()
+        publisher = requester.publisher if requester is not None else None
         if self.mounted is not None:
             assert self.selected is not None
             with self.selected.lock:
@@ -736,8 +741,10 @@ class _Scope:
             )
             if self.path_selection is not None:
                 expected = {**(expected or {}), "path_selection": self.path_selection}
+            if publisher is not None:
+                expected = {**(expected or {}), "publisher": publisher}
             return _prepared(
-                self.selected.ipc.prepare(service, selection=expected), service
+                self.selected.ipc.prepare(service, selection=expected), service, publisher
             ), self.selected
         binary = self.binary()
         with self.lock:
@@ -761,8 +768,9 @@ class _Scope:
             requested_at,
             "--retain-start-failure",
         ]
-        private_input = {
+        private_input: dict[str, object] = {
             "schema": 1,
+            **({"publisher": publisher} if publisher is not None else {}),
             **(selection.private_input() if selection is not None else {}),
             **({"deployment": self.deployment} if self.deployment is not None else {}),
             **({"path_selection": self.path_selection} if self.path_selection is not None else {}),
@@ -774,12 +782,11 @@ class _Scope:
                 json.dumps([selection.name, selection.policy, selection.assertion]).encode()
             ).hexdigest()
         )
-        key = (selector, service)
         if selection is not None and selection.assertion is None:
             # native must acquire this request's current token before coalescing
             # owner startup by verified identity. no SDK assertion cache applies.
             selector = uuid.uuid4().hex
-            key = (selector, service)
+        key = (selector, service, publisher)
         with self.lock:
             entry = self.requests.get(key)
             leading = entry is None
@@ -824,7 +831,7 @@ class _Scope:
                     request,
                 )
                 received = True
-                result = self._selected(raw, binary, service, selection, request)
+                result = self._selected(raw, binary, service, selection, request, publisher)
             except BaseException as error:
                 with self.lock:
                     target = None
@@ -884,6 +891,7 @@ class _Scope:
         service: str,
         selection: Selection | None,
         request: _Session,
+        publisher: str | None,
     ) -> tuple[Connection, _Session]:
         value = _object(raw, {"schema", "owner", "prepared"})
         owner = _object(
@@ -923,14 +931,14 @@ class _Scope:
                 self.entry = (file, OwnerIPC(file))
         if session.closed:
             raise _error("closed")
-        connection = _prepared(value.get("prepared"), service)
+        connection = _prepared(value.get("prepared"), service, publisher)
         return connection, session
 
     def _request(
         self,
         binary: Path,
         arguments: list[str],
-        private_input: object,
+        private_input: dict[str, object],
         service: str,
         selection: Selection | None,
         requested_at: str,
@@ -953,20 +961,7 @@ class _Scope:
                     service,
                     selection.assertion if selection else None,
                     sdk=True,
-                    selection={
-                        **(
-                            {"deployment": self.deployment}
-                            if self.deployment is not None
-                            else selection.private_input()
-                            if selection
-                            else {}
-                        ),
-                        **(
-                            {"path_selection": self.path_selection}
-                            if self.path_selection is not None
-                            else {}
-                        ),
-                    },
+                    selection={k: v for k, v in private_input.items() if k != "schema"},
                     requested_at=requested_at,
                     request_handle=request_handle,
                     interrupted=lambda: request.interrupted,
@@ -1156,7 +1151,13 @@ os.register_at_fork(after_in_child=_after_fork)
 class ConnectionAcquisition:
     """join selections for one service inside an explicitly owned native scope."""
 
-    def __init__(self, scope: _Scope, service: str, workload: Source | None = None) -> None:
+    def __init__(
+        self,
+        scope: _Scope,
+        service: str,
+        workload: Source | None = None,
+        publisher: str | None = None,
+    ) -> None:
         service_name(service)
         session = scope.selected
         self._workload = workload
@@ -1165,6 +1166,7 @@ class ConnectionAcquisition:
         self._lifetime = _Session(session.scope)
         self._lifetime.attached = session
         self._service = service
+        self._publisher = publisher
 
     def __repr__(self) -> str:
         return "<tnl connection acquisition (private)>"
@@ -1190,6 +1192,7 @@ class ConnectionAcquisition:
                 raise _error("closed")
             preparation = _Session(self._session.scope)
             preparation.initial_session = unprepared
+            preparation.publisher = self._publisher
             self._lifetime.preparations.add(preparation)
         try:
             connection, session = await asyncio.to_thread(

@@ -37,15 +37,17 @@ func TestPythonFacadePortableSourceShapeAndStrictMypy(t *testing.T) {
 			path := "tnl.yml"
 			usage := `from typing import Literal, assert_type
 import tnl as native
-from tnl_project import create_client, deployment, services
+from tnl_project import create_client, deployment, environment, services
 
 assert services["database"]["protocol"] == "postgres"
 client = create_client(project="team/project")
 assert_type(client, native.Client)
-production = deployment(client, "production")
+production = environment("production")
 
 async def use() -> None:
-    result = await production.connect("database")
+    async with environment("production") as selected:
+        assert_type((await selected.connect("web")).url, str)
+    result = await production.connect("database", publisher="p-abcdefghijkl")
     assert_type(result, native.PostgresConnection | native.LocalPostgresConnection)
     assert_type(await production.connect(name="database"), native.PostgresConnection | native.LocalPostgresConnection)
     assert_type((await production.connect("web")).url, str)
@@ -110,7 +112,7 @@ get_database = deployment(create_client(project="team/project"), "production").c
 assert_type(get_database, native.ClientFactory[DatabaseClient])
 get_async_database = deployment(create_client(project="team/project"), "production").client("database", create=create_async_database, close=close_database)
 assert_type(get_async_database, native.ClientFactory[DatabaseClient])
-get_keyword_database = production.client(name="database", create=create_database, close=close_database, drain=lambda pool, deadline: close_database(pool))
+get_keyword_database = production.client(name="database", create=create_database, close=close_database, drain=lambda pool, deadline: close_database(pool), publisher="p-abcdefghijkl")
 assert_type(get_keyword_database, native.ClientFactory[DatabaseClient])
 
 async def use_clients() -> None:
@@ -147,7 +149,10 @@ async def use_publications(app: ASGIApp) -> None:
 				usage += `    await selected.publish("database", app)  # type: ignore[call-overload]
 `
 			}
-			files, err := PythonFacade(configuration, path)
+			if scenario == "static" {
+				configuration.Environments["production"] = configuration.Environments["local"]
+			}
+			files, err := pythonFacade(configuration, path, "team/project")
 			if err != nil {
 				t.Fatal(err)
 			}

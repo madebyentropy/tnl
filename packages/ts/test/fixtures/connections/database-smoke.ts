@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  deployment,
+  environment,
   connect,
   client as driverClient,
   type TnlClientFactory,
@@ -18,7 +18,7 @@ import { checkPostgresORMs } from "./postgres-orm.ts";
 
 const protocol = process.argv[2];
 assert(protocol === "postgres" || protocol === "mysql");
-const selectedDeployment = deployment("production", {
+const selectedDeployment = environment("production", {
   project: "fixture/driver-fixture",
   services: { database: { protocol } },
 });
@@ -58,7 +58,15 @@ async function exercise<Client>(
 }
 
 try {
-  const options = await connect(selectedDeployment, "database");
+  const pin = { publisher: "p-abcdefghijkl" };
+  const [options, ordinary] = await Promise.all([
+    connect(selectedDeployment, "database", pin),
+    connect(selectedDeployment, "database"),
+  ]);
+  assert.notEqual(options.port, ordinary.port);
+  await assert.rejects(connect(selectedDeployment, "database", { publisher: "p-abcdefghijkm" }));
+  assert.equal((await connect(selectedDeployment, "database", pin)).port, options.port);
+  assert.equal((await connect(selectedDeployment, "database")).port, ordinary.port);
   if (protocol === "postgres") {
     assert(!("stream" in options));
     assert.equal(options.ssl.rejectUnauthorized, true);

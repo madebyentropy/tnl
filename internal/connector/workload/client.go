@@ -334,7 +334,7 @@ func (c *Client) SelectServiceRun(ctx context.Context, service string) (controlv
 
 // SelectDeploymentServiceRun checks the requested deployment binding as well
 // as workload authority over that binding. a matching short name is not enough.
-func (c *Client) SelectDeploymentServiceRun(ctx context.Context, deployment, name string) (controlv1.ServiceSelection, error) {
+func (c *Client) SelectDeploymentServiceRun(ctx context.Context, deployment, name, publisher string) (controlv1.ServiceSelection, error) {
 	r, err := c.Session()
 	if err != nil {
 		return controlv1.ServiceSelection{}, err
@@ -343,7 +343,7 @@ func (c *Client) SelectDeploymentServiceRun(ctx context.Context, deployment, nam
 	if err != nil {
 		return controlv1.ServiceSelection{}, err
 	}
-	selected, err := c.control.SelectDeploymentServiceRun(ctx, r.TeamId, r.ProjectKey, deployment, name, source)
+	selected, err := c.control.SelectDeploymentServiceRun(ctx, r.TeamId, r.ProjectKey, deployment, name, publisher, source)
 	if err != nil {
 		return controlv1.ServiceSelection{}, err
 	}

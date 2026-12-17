@@ -60,10 +60,11 @@ func (b *backend) Connect(_ context.Context, service string) (connectorruntime.C
 	if service == "stream" {
 		return connectorruntime.Connection{Schema: 1, Protocol: "tcp", Host: "127.0.0.1", Port: b.streamPort, ExpiresAt: b.expires, TransportID: b.streamTransportID}, nil
 	}
-	if service != "database" {
+	name, publisher, err := connectorruntime.SplitListenerKey(service)
+	if err != nil || name != "database" || publisher != "" && publisher != "p-abcdefghijkl" {
 		return connectorruntime.Connection{}, connectorruntime.ErrInvalid
 	}
-	return connectorruntime.Connection{Schema: 1, Protocol: "postgres", Host: "127.0.0.1", Port: b.port, SSL: &connectorruntime.TLSOptions{ServerName: "database.example.test", RejectUnauthorized: true, CA: b.ca}, ExpiresAt: b.expires, TransportID: b.transportID}, nil
+	return connectorruntime.Connection{Schema: 1, Publisher: publisher, Protocol: "postgres", Host: "127.0.0.1", Port: b.port, SSL: &connectorruntime.TLSOptions{ServerName: "database.example.test", RejectUnauthorized: true, CA: b.ca}, ExpiresAt: b.expires, TransportID: b.transportID}, nil
 }
 func (b *backend) Renew(context.Context) (time.Time, error) { return b.expires, nil }
 func (b *backend) Prepared(service string) (connectorruntime.Connection, error) {

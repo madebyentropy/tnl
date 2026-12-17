@@ -36,14 +36,25 @@ func connectionDeployment(options ContextOptions) (projectConfiguration, connect
 		}
 	}
 	slices.Sort(names)
+	// generated facts describe the environment, while the credential can
+	// approve only a subset. never let an unapproved sibling block that subset.
 	configuration := config.TNL{Deployment: r.Name, Services: config.Services{}}
+	approved := make([]string, 0, len(names))
 	for i, name := range names {
 		protocol, ok := protocols[name]
-		if !ok || !naming.ValidServiceName(name) || !protocol.Valid() || i > 0 && names[i-1] == name {
+		if !naming.ValidServiceName(name) || i > 0 && names[i-1] == name || ok && !protocol.Valid() {
 			return projectConfiguration{}, connectorruntime.Context{}, connectorruntime.ErrUnauthorized
 		}
+		if !ok {
+			continue
+		}
+		approved = append(approved, name)
 		configuration.Services[name] = config.Service{Protocol: new(string(protocol))}
 	}
+	if len(approved) == 0 {
+		return projectConfiguration{}, connectorruntime.Context{}, connectorruntime.ErrUnauthorized
+	}
+	names = approved
 	directory, err := filepath.Abs(options.Directory)
 	if err == nil {
 		directory, err = filepath.EvalSymlinks(directory)

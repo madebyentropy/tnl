@@ -17,6 +17,7 @@ export interface OwnerIPC {
     selection?: SelectionOptions,
     expected?: ProjectDeploymentSelection,
     pathSelection?: PathSelection,
+    publisher?: string,
   ): Promise<unknown>;
   workload(service: string, request: WorkloadRequest): Promise<unknown>;
   close(reason?: TnlError): void;
@@ -227,12 +228,17 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
         selection?: SelectionOptions,
         expected?: ProjectDeploymentSelection,
         pathSelection?: PathSelection,
+        publisher?: string,
       ) =>
         send(
           selection === undefined ? "prepare" : "sdk-prepare",
           service,
           assertion,
-          pathSelection === undefined ? selection : { ...selection, path_selection: pathSelection },
+          {
+            ...selection,
+            ...(pathSelection === undefined ? {} : { path_selection: pathSelection }),
+            ...(publisher === undefined ? {} : { publisher }),
+          },
           expected,
         ),
       workload: (service: string, request: WorkloadRequest) =>

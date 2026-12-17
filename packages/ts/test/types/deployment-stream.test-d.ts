@@ -30,7 +30,7 @@ test("portable connections preserve logical names without claiming native driver
       TnlStreamConnectionRegistry
     >
   >(remote);
-  const db = await connect(remote, "db");
+  const db = await connect(remote, "db", { publisher: "p-abcdefghijkl" });
   assertType<TnlStreamConnectionRegistry["postgres"]>(db);
   assertType<TnlStream>(await db.open());
   // @ts-expect-error portable settings are not native pg loopback options.

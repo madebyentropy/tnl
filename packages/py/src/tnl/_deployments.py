@@ -168,14 +168,22 @@ class Deployment:
     def __repr__(self) -> str:
         return "<tnl deployment (private)>"
 
-    def _validate(self, name: str) -> None:
+    def _validate(self, name: str, publisher: str | None = None) -> None:
         if self._pid != os.getpid() or self._closed:
             raise _error("closed")
         if name not in self._services:
             raise TnlError("sdk.configuration_invalid", "select a declared service")
+        if publisher is not None and (
+            self._local
+            or not isinstance(publisher, str)
+            or not re.fullmatch(r"p-[a-z2-7]{12}", publisher)
+        ):
+            raise TnlError("sdk.configuration_invalid", "select a remote publisher from tnl status")
 
-    async def _acquire(self, name: str) -> tuple[object, DeploymentConnection]:
-        self._validate(name)
+    async def _acquire(
+        self, name: str, publisher: str | None = None
+    ) -> tuple[object, DeploymentConnection]:
+        self._validate(name, publisher)
         if len(self._pending) >= 64:
             raise _error("unavailable")
 
@@ -185,10 +193,13 @@ class Deployment:
                 if self._closed:
                     raise _error("closed")
                 return value
-            acquisition = self._acquisitions.get(name)
+            key = name if publisher is None else f"{name}@{publisher}"
+            acquisition = self._acquisitions.get(key)
             if acquisition is None:
-                acquisition = ConnectionAcquisition(self._scope, name, self._workload)
-                self._acquisitions[name] = acquisition
+                if len(self._acquisitions) >= len(self._services) + 64:
+                    raise _error("unavailable")
+                acquisition = ConnectionAcquisition(self._scope, name, self._workload, publisher)
+                self._acquisitions[key] = acquisition
             connection = await acquisition.prepare()
             owner = acquisition._session
             if self._closed:
@@ -331,8 +342,8 @@ class Deployment:
             connection = LocalKubernetesConnection(server, kubeconfig, context)
         return binding, connection
 
-    async def connect(self, name: str) -> DeploymentConnection:
-        return (await self._acquire(name))[1]
+    async def connect(self, name: str, *, publisher: str | None = None) -> DeploymentConnection:
+        return (await self._acquire(name, publisher))[1]
 
     async def publish(
         self,
@@ -433,8 +444,9 @@ class Deployment:
         create: Callable[[DeploymentConnection], T | Awaitable[T]],
         close: Callable[[T], None | Awaitable[None]],
         drain: Callable[[T, datetime], None | Awaitable[None]] | None = None,
+        publisher: str | None = None,
     ) -> ClientFactory[T]:
-        self._validate(name)
+        self._validate(name, publisher)
         if len(self._factories) >= 64:
             raise TnlError("sdk.client_capacity", "close an unused client factory")
 
@@ -442,7 +454,7 @@ class Deployment:
             self._factories.discard(factory)
 
         factory = _Factory(
-            lambda: self._acquire(name),
+            lambda: self._acquire(name, publisher),
             create=create,
             close=close,
             drain=drain,
@@ -585,11 +597,13 @@ class Client:
     def __repr__(self) -> str:
         return "<tnl client (private)>"
 
-    def deployment(self, name: str) -> Deployment:
+    def environment(self, name: str) -> Deployment:
         return Deployment(self._project, name, self._token, self._services, self._path_selection)
 
+    deployment = environment
 
-def deployment(
+
+def environment(
     name: str,
     *,
     project: str,
@@ -597,15 +611,21 @@ def deployment(
     token: str | None = None,
     path_selection: PathSelection | None = None,
 ) -> Deployment:
-    """select one deployment without opening a connector or starting a publication."""
+    """select one environment without opening a connector or starting a publication."""
     return Client(
         project=project, services=services, token=token, path_selection=path_selection
-    ).deployment(name)
+    ).environment(name)
 
 
-async def connect(owner: Deployment, name: str) -> DeploymentConnection:
-    """connect to one service under the deployment's captured authority."""
-    return await owner.connect(name)
+deployment = environment
+Environment = Deployment
+
+
+async def connect(
+    owner: Deployment, name: str, *, publisher: str | None = None
+) -> DeploymentConnection:
+    """connect to one service under the environment's captured authority."""
+    return await owner.connect(name, publisher=publisher)
 
 
 def client[T](
@@ -615,9 +635,10 @@ def client[T](
     create: Callable[[DeploymentConnection], T | Awaitable[T]],
     close: Callable[[T], None | Awaitable[None]],
     drain: Callable[[T, datetime], None | Awaitable[None]] | None = None,
+    publisher: str | None = None,
 ) -> ClientFactory[T]:
-    """scope a driver's creation and cleanup to one deployment service."""
-    return owner.client(name, create=create, close=close, drain=drain)
+    """scope a driver's creation and cleanup to one environment service."""
+    return owner.client(name, create=create, close=close, drain=drain, publisher=publisher)
 
 
 def create_client(

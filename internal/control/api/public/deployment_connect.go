@@ -10,7 +10,7 @@ import (
 )
 
 type DeploymentConnectStore interface {
-	SelectDeploymentServiceRun(context.Context, string, string, string, string, controlstate.VisitorTokenSource, time.Time) (controlstate.ServiceSelection, error)
+	SelectDeploymentServiceRun(context.Context, string, string, string, string, string, controlstate.VisitorTokenSource, time.Time) (controlstate.ServiceSelection, error)
 }
 
 func (h *handler) SelectDeploymentServiceRun(w http.ResponseWriter, r *http.Request, project, deployment, service string, params controlv1.SelectDeploymentServiceRunParams) {
@@ -40,7 +40,11 @@ func (h *handler) SelectDeploymentServiceRun(w http.ResponseWriter, r *http.Requ
 		writeProblem(w, 400, controlv1.InvalidRequest, "select one deployment visitor source")
 		return
 	}
-	selected, err := h.dependencies.DeploymentConnect.SelectDeploymentServiceRun(ctx, params.TeamId, project, deployment, service, source, time.Now())
+	publisher, ok := selectionPublisher(w, body.Publisher)
+	if !ok {
+		return
+	}
+	selected, err := h.dependencies.DeploymentConnect.SelectDeploymentServiceRun(ctx, params.TeamId, project, deployment, service, publisher, source, time.Now())
 	if err != nil {
 		if h.publisherSelectionProblem(w, r, err) {
 			return

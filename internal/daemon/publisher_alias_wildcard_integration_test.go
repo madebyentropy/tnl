@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -13,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/client/auth"
 	controlclient "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/client/state/certificatestore"
+	connectorsession "github.com/madebyentropy/tnl/internal/connector/session"
+	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	controldns "github.com/madebyentropy/tnl/internal/control/dns"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
@@ -28,6 +32,34 @@ import (
 type wildcardCertificates struct {
 	records            certificatestore.Records
 	origin, assignment string
+}
+
+func registeredConnector(t *testing.T, f *privateSeparatedFixture, project, environment, deploymentID, service string) *connectorsession.Deployment {
+	t.Helper()
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := controlv1.RegisterDeploymentCredentialRequest{
+		Name: "connector", PublicKey: base64.RawURLEncoding.EncodeToString(public),
+		ExpiresIn: 600, DeploymentIds: new([]string{deploymentID}),
+	}
+	request.Permissions.Connect = new(controlv1.DeploymentCredentialServiceSelection{service})
+	approval, err := f.identity.routes.RegisterDeploymentCredential(t.Context(), f.identity.teamID, project, "connector", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := (auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: "acme", Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdk, err := connectorsession.NewDeployment(connectorsession.DeploymentOptions{
+		Project: "acme/" + project, Deployment: environment, Credential: token, Services: []string{service},
+	}, f.publicHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sdk
 }
 
 func (c wildcardCertificates) CertificatesForPublisher(team, _ string, plan controlv1.CertificatePlan) (*certificatestore.CertificateCache, error) {
@@ -281,16 +313,53 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	visit(alias, "first workload")
 	visit(secondAlias, "second workload")
 	visit(canonical, "first workload", "second workload")
+	// the SDK uses the canonical hostname even when it requests one process.
+	// stop that process while its sibling is still serving the same hostname.
+	sdk := registeredConnector(t, f, project, deployment, deploymentID, name)
+	pinned := func(publisher, want string) {
+		t.Helper()
+		connection, err := sdk.ConnectPublisher(ctx, ctx, name, publisher, connectorstream.Config{
+			RelayWebSocket: tcp, WebSocketOnly: true, ServiceTLS: f.visitorRoots.Clone(),
+		})
+		if err != nil {
+			t.Fatal("connect to selected publisher", err)
+		}
+		defer func() {
+			if err := connection.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+canonical+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := connection.Fetch(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(io.LimitReader(response.Body, 128))
+		if err = errors.Join(err, response.Body.Close()); err != nil || response.StatusCode != http.StatusOK || string(body) != want {
+			t.Fatalf("pin %s: got %d %q, want %q: %v", publisher, response.StatusCode, body, want, err)
+		}
+	}
+	firstID, secondID := display[a.PublisherIdentityID()], display[b.PublisherIdentityID()]
+	pinned(firstID, "first workload")
+	pinned(secondID, "second workload")
 	stopIntegrationPublisher(t, first)
 	visit(alias)
 	visit(secondAlias, "second workload")
 	visit(canonical, "second workload")
+	if run, err := sdk.SelectRun(ctx, name, firstID); err == nil || run.ServiceRunId != "" {
+		t.Fatal("stopped publisher selected its ready sibling")
+	}
+	pinned(secondID, "second workload")
 
 	returning, returningRun := start(a, "returning workload")
 	if *returningRun.RunHostname != alias || returningRun.RunNumber <= secondRun.RunNumber {
 		t.Fatal("returning identity did not retain its hostname on a newer run")
 	}
 	visit(alias, "returning workload")
+	pinned(firstID, "returning workload")
 	visit(secondAlias, "second workload")
 	var orders int
 	if err := f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM control.acme_orders WHERE service_id=$1`, serviceID).Scan(&orders); err != nil || orders != 1 {

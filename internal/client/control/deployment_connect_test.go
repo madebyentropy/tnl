@@ -47,7 +47,7 @@ func TestDeploymentSelectionKeepsSourceAuthenticationSeparate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			selected, err := client.SelectDeploymentServiceRun(t.Context(), "team-selected", "shop", "customer", "db", source)
+			selected, err := client.SelectDeploymentServiceRun(t.Context(), "team-selected", "shop", "customer", "db", "", source)
 			if err != nil || selected.ServiceId != "selected-service" {
 				t.Fatal("generated deployment selection request failed", err)
 			}

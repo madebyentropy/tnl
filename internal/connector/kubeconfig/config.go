@@ -38,6 +38,7 @@ type Owner struct {
 	TeamID     string `json:"team_id"`
 	SourceID   string `json:"source_id"`
 	ServiceID  string `json:"service_id"`
+	Publisher  string `json:"publisher,omitempty"`
 }
 
 type Plan struct {

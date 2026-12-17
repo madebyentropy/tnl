@@ -24,14 +24,15 @@ import (
 )
 
 type deploymentOwnerFixture struct {
-	backend      *connectorConnectionBackend
-	credential   auth.DeploymentCredential
-	httpClient   *http.Client
-	denied       atomic.Bool
-	selections   atomic.Int64
-	blockToken   atomic.Bool
-	tokenStarted chan struct{}
-	tokenResume  chan struct{}
+	backend       *connectorConnectionBackend
+	credential    auth.DeploymentCredential
+	httpClient    *http.Client
+	denied        atomic.Bool
+	selections    atomic.Int64
+	lastPublisher atomic.Value
+	blockToken    atomic.Bool
+	tokenStarted  chan struct{}
+	tokenResume   chan struct{}
 }
 
 func newDeploymentOwnerFixture(t *testing.T, duration time.Duration, selectRun func(http.ResponseWriter, string, auth.DeploymentCredential)) *deploymentOwnerFixture {
@@ -74,11 +75,13 @@ func newDeploymentOwnerFixture(t *testing.T, duration time.Duration, selectRun f
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, prefix), "/select")
 		var body struct {
-			Source controlv1.VisitorTokenRegisteredKeySource `json:"source"`
+			Source    controlv1.VisitorTokenRegisteredKeySource `json:"source"`
+			Publisher string                                    `json:"publisher"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Source.Kind != "registered_key" || body.Source.Credential != "pta_private" {
 			t.Error("selection lost its registered-key visitor source")
 		}
+		f.lastPublisher.Store(body.Publisher)
 		if selectRun != nil {
 			selectRun(w, name, f.credential)
 		} else {
@@ -110,6 +113,23 @@ func newDeploymentOwnerFixture(t *testing.T, duration time.Duration, selectRun f
 		}
 	})
 	return f
+}
+
+func TestSDKOwnerSelectsOnlyRequestedPublisher(t *testing.T) {
+	const pin = "p-abcdefghijkl"
+	f := newDeploymentOwnerFixture(t, time.Hour, nil)
+	b := f.backend
+	b.sdk = &SDKOptions{}
+	metadata, _, err := b.Start(t.Context())
+	if err != nil || len(metadata.Services) != 0 || f.selections.Load() != 0 {
+		t.Fatal("SDK startup selected a run before receiving a service and pin", err)
+	}
+	// the fixture returns a valid unpinned run even for a missing publisher.
+	// the owner must reject that substitution before caching the binding.
+	_, err = connectorruntime.PrepareSnapshot(t.Context(), b, connectorruntime.Request{Service: "web", Publisher: pin})
+	if err == nil || f.lastPublisher.Load() != pin || f.selections.Load() != 1 || len(b.services) != 0 || len(b.listeners) != 0 {
+		t.Fatal("missing publisher selected another run, retried, or prepared a sibling", err)
+	}
 }
 
 func deploymentOwnerSelection(c auth.DeploymentCredential, name string) controlv1.ServiceSelection {

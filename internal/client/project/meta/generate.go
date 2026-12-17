@@ -59,7 +59,24 @@ func generate(ctx context.Context, project clientproject.Project, directory stri
 	if err != nil {
 		return failure.Wrap("declare project types", failure.ProjectConfigInvalid, err)
 	}
-	files, err := PythonFacade(declaration, project.Selection.Path)
+	// a portable client can name the project without a checkout at runtime.
+	// only workloads require a Git origin; local-only projects can still
+	// generate offline and pass the project explicitly.
+	var source clientproject.SourceIdentity
+	if len(declaration.Workloads) > 0 || declaration.Team != nil && project.Worktree.IsGit {
+		source, err = project.SourceIdentity(ctx)
+		if err != nil && len(declaration.Workloads) > 0 {
+			return failure.Wrap("identify workload project", failure.ProjectConfigInvalid, err)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	var projectName string
+	if declaration.Team != nil && source.Key != "" {
+		projectName = *declaration.Team + "/" + source.Key
+	}
+	files, err := pythonFacade(declaration, project.Selection.Path, projectName)
 	if err != nil {
 		return failure.Wrap("declare Python project types", failure.ProjectConfigInvalid, err)
 	}
@@ -69,11 +86,8 @@ func generate(ctx context.Context, project clientproject.Project, directory stri
 		return err
 	}
 	files["services.ts"] = serviceFacts(protocols)
+	files["environment.ts"] = environmentFacade(declaration, protocols, projectName)
 	if len(declaration.Workloads) > 0 {
-		source, err := project.SourceIdentity(ctx)
-		if err != nil {
-			return failure.Wrap("identify workload project", failure.ProjectConfigInvalid, err)
-		}
 		files[workloadmanifest.Filename], err = workloadmanifest.Generate(declaration, source)
 		if err != nil {
 			return failure.Wrap("render workload metadata", failure.ProjectConfigInvalid, err)

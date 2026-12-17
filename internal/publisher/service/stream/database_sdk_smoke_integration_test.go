@@ -85,6 +85,22 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 						SSL: &connectorruntime.TLSOptions{ServerName: hostname, RejectUnauthorized: true, CA: string(certificates.ca)}},
 				},
 			}
+			// the same service and TLS name can have simultaneous unpinned and
+			// pinned listeners. a missing pin has no entry in this owner.
+			const pin = "p-abcdefghijkl"
+			pinnedAddress := managedIngressListener(t, server, func() servicestream.Authentication { return server.Visitor })
+			_, pinnedPort, err := net.SplitHostPort(pinnedAddress)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pinned := backend.connections["database"]
+			pinned.Publisher = pin
+			pinned.Port, err = strconv.Atoi(pinnedPort)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pinned.TransportID = "ctg_pppppppppppppppppppppp"
+			backend.connections["database@"+pin] = pinned
 			directory, err := connectorruntime.NewDirectory(root)
 			if err != nil {
 				t.Fatal(err)
@@ -163,10 +179,12 @@ func (b *databaseSmokeBackend) Connect(_ context.Context, name string) (connecto
 	if !ok {
 		return connectorruntime.Connection{}, connectorruntime.ErrUnauthorized
 	}
-	if b.transport != "" {
+	if b.transport != "" && connection.Publisher == "" {
 		connection.TransportID = "ctg_" + strings.Repeat(b.transport, 22)
 	}
-	connection.Handoff = b.handoff
+	if connection.Publisher == "" {
+		connection.Handoff = b.handoff
+	}
 	// every read has a new permission deadline without changing its binding.
 	connection.ExpiresAt = minTimeForDatabaseSmoke(b.deadline, time.Now().Add(time.Minute))
 	return connection, nil

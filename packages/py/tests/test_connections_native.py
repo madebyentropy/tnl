@@ -131,6 +131,13 @@ def test_borrowed_deployment_selection_tls_isolation_and_connect_only_authority(
                         b, tnl.PostgresConnection
                     )
                     assert_tls_echo(a)
+                    pin = "p-abcdefghijkl"
+                    pinned = await tnl.connect(first, "database", publisher=pin)
+                    assert isinstance(pinned, tnl.PostgresConnection)
+                    assert_tls_echo(pinned)
+                    with pytest.raises(tnl.TnlError):
+                        await first.connect("database", publisher="p-abcdefghijkm")
+                    assert_tls_echo(a)
                     assert first._scope.selected.ipc is not sibling._scope.selected.ipc
                     first_ipc = first._scope.selected.ipc
                     with pytest.raises(tnl.TnlError) as management:

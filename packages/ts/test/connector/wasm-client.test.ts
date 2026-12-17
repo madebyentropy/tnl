@@ -101,6 +101,37 @@ function deployment() {
 afterEach(() => loader.load.mockReset());
 
 describe("automatic browser/worker Go connector binding", () => {
+  test("pinned factories repeat their selection and reject a different publisher", async () => {
+    const f = fixture();
+    const remote = deployment();
+    const selection = { publisher: "p-abcdefghijkl" };
+    const get = remote.client("db", { create: (connection) => connection, close() {} }, selection);
+    const pinned = {
+      metadata: {
+        key: "selected",
+        protocol: "postgres",
+        hostname: "db.example.test",
+        ...selection,
+      },
+      open: vi.fn(),
+      fetch: vi.fn(),
+      close: vi.fn(),
+    };
+    f.backend.connect.mockResolvedValueOnce(pinned).mockResolvedValueOnce(pinned);
+    const first = await get();
+    expect(await get()).toBe(first);
+    await expect(get()).rejects.toMatchObject({ code: "sdk.wasm_invalid" });
+    expect(f.backend.connect).toHaveBeenCalledTimes(3);
+    for (let i = 1; i <= 3; i++)
+      expect(f.backend.connect).toHaveBeenNthCalledWith(
+        i,
+        "db",
+        expect.any(AbortSignal),
+        selection.publisher,
+      );
+    await remote.close();
+  });
+
   test("hands off a pool on the same portable connection without interrupting its streams", async () => {
     const f = fixture();
     const remote = deployment();

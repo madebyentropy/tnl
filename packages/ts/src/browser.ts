@@ -5,6 +5,7 @@ import { serviceMetadata } from "./internal/project/service_metadata.js";
 import type { TnlRuntime } from "./internal/project/native_runtime.js";
 import type { TnlStreamConnectionRegistry } from "./project.js";
 import type { Connect, DriverClient, Publish } from "./internal/connector/deployment_types.js";
+import type { ConnectOptions } from "./internal/connector/selection.js";
 import type { FetchHandler } from "./internal/publisher/fetch_types.js";
 import type {
   NamedPublicationOptions,
@@ -20,7 +21,10 @@ import {
 } from "./internal/portable/enrollment.js";
 
 export * from "./index.js";
-export { portableDeployment as deployment } from "./internal/connector/portable_operations.js";
+export {
+  portableDeployment as deployment,
+  portableDeployment as environment,
+} from "./internal/connector/portable_operations.js";
 export { createBrowserPublisherStorage } from "./internal/portable/storage-browser.js";
 export type {
   EnrolledPublisher,
@@ -42,17 +46,22 @@ export function publisher(options: PublisherOptions = {}) {
   return enrollPortablePublisher(options, loadPublisher);
 }
 
-export const connect = ((owner: object, name: string) =>
+export const connect = ((owner: object, name: string, options?: ConnectOptions) =>
   portableOperation(owner, "connector", loadConnector).connect(
     name,
+    options,
   )) as Connect<TnlStreamConnectionRegistry>;
 
-export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, driver) =>
-  portableOperation(owner, "connector", loadConnector).client(name, {
-    create: (connection) => driver.create(connection as Parameters<typeof driver.create>[0]),
-    close: driver.close,
-    ...(driver.drain === undefined ? {} : { drain: driver.drain }),
-  });
+export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, driver, options) =>
+  portableOperation(owner, "connector", loadConnector).client(
+    name,
+    {
+      create: (connection) => driver.create(connection as Parameters<typeof driver.create>[0]),
+      close: driver.close,
+      ...(driver.drain === undefined ? {} : { drain: driver.drain }),
+    },
+    options,
+  );
 
 export const publish: Publish<TnlStreamConnectionRegistry> & EnrolledPublisherPublish = async (
   owner: object,

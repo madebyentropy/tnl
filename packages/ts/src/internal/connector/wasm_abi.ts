@@ -39,6 +39,7 @@ export interface WasmByteStream {
 
 export interface WasmConnectionMetadata {
   readonly key: string;
+  readonly publisher?: string;
   readonly handoff?: { readonly sequence: number; readonly drain_until: string };
   readonly protocol: ServiceProtocol;
   readonly hostname: string;
@@ -53,7 +54,7 @@ export interface WasmConnection {
 
 export interface WasmDeployment {
   // repeated selection of the same binding returns its stable connection object.
-  connect(name: string, signal: AbortSignal): Promise<unknown>;
+  connect(name: string, signal: AbortSignal, publisher?: string): Promise<unknown>;
   close(): Promise<unknown>;
 }
 

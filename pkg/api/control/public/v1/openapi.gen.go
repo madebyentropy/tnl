@@ -7724,6 +7724,9 @@ type GetDeploymentPublicationParams struct {
 
 // SelectDeploymentServiceRunJSONBody defines parameters for SelectDeploymentServiceRun.
 type SelectDeploymentServiceRunJSONBody struct {
+	// Publisher The exact publisher display ID shown by `tnl status --env NAME`.
+	Publisher *string `json:"publisher,omitempty"`
+
 	// Source The credential or signed-in session used to request visitor access.
 	Source VisitorTokenSource `json:"source"`
 }
@@ -9200,7 +9203,9 @@ type ClientInterface interface {
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 	//
-	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
+	// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9213,7 +9218,9 @@ type ClientInterface interface {
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 	//
-	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
+	// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -11999,7 +12006,9 @@ func (c *Client) GetDeploymentPublication(ctx context.Context, projectKey string
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 //
-// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
+// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12022,7 +12031,9 @@ func (c *Client) SelectDeploymentServiceRunWithBody(ctx context.Context, project
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 //
-// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
+// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -22748,7 +22759,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 	//
-	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
+	// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22761,7 +22774,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 	//
-	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
+	// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -31905,7 +31920,9 @@ func (c *ClientWithResponses) GetDeploymentPublicationWithResponse(ctx context.C
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 //
-// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
+// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -31924,7 +31941,9 @@ func (c *ClientWithResponses) SelectDeploymentServiceRunWithBodyWithResponse(ctx
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 //
-// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+// Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
+// Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

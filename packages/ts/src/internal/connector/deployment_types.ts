@@ -1,6 +1,7 @@
 import type { ServiceFacts, TnlClientFactory, TnlClientOptions } from "../../project.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type { PathSelection } from "../path_selection.js";
+import type { ConnectOptions } from "./selection.js";
 import type {
   NamedPublicationOptions,
   Publication,
@@ -34,6 +35,7 @@ export type Connect<Registry> = <
 >(
   owner: Deployment<Services, Registry>,
   name: Name,
+  options?: ConnectOptions,
 ) => Promise<Registry[Services[Name]["protocol"] & keyof Registry]>;
 
 export type DriverClient<Registry> = <
@@ -44,6 +46,7 @@ export type DriverClient<Registry> = <
   owner: Deployment<Services, Registry>,
   name: Name,
   driver: TnlClientOptions<Registry[Services[Name]["protocol"] & keyof Registry], Client>,
+  options?: ConnectOptions,
 ) => TnlClientFactory<Client>;
 
 export interface Publish<Registry, Server = never> {

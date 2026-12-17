@@ -38,11 +38,14 @@ func (c *Client) SelectPublisherRun(ctx context.Context, serviceID, deviceID, pu
 	if publisher != "" {
 		body.Publisher = &publisher
 	}
-	selectRun := func(ctx context.Context) (controlv1.ServiceSelection, error) {
+	return selectPublisher(ctx, publisher, func(ctx context.Context) (controlv1.ServiceSelection, error) {
 		return requestWithAccess[controlv1.ServiceSelection](ctx, c, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
 			return c.api.SelectServiceRun(ctx, serviceID, body, editors...)
 		})
-	}
+	})
+}
+
+func selectPublisher(ctx context.Context, publisher string, selectRun func(context.Context) (controlv1.ServiceSelection, error)) (controlv1.ServiceSelection, error) {
 	if publisher != "" {
 		run, err := selectRun(ctx)
 		if err == nil && (run.Publisher == nil || *run.Publisher != publisher) {

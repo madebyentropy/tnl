@@ -386,12 +386,16 @@ func Reason(err error) failure.Reason {
 }
 
 func KubeCredential(ctx context.Context, path, service string) (credentialv1.ExecCredential, error) {
+	name, publisher, err := connectorruntime.SplitListenerKey(service)
+	if err != nil {
+		return credentialv1.ExecCredential{}, err
+	}
 	h, err := connectorruntime.ReadHandle(path)
 	if err != nil {
 		return credentialv1.ExecCredential{}, err
 	}
 	var credential credentialv1.ExecCredential
-	if err := connectorruntime.Call(ctx, path, "kube-credential", connectorruntime.Request{Schema: 1, Directory: h.Directory, ConfigDigest: h.ConfigDigest, Service: service}, &credential); err != nil {
+	if err := connectorruntime.Call(ctx, path, "kube-credential", connectorruntime.Request{Schema: 1, Directory: h.Directory, ConfigDigest: h.ConfigDigest, Service: name, Publisher: publisher}, &credential); err != nil {
 		return credentialv1.ExecCredential{}, err
 	}
 	return credential, nil

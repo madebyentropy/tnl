@@ -10,19 +10,18 @@ import (
 	"time"
 
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
-	"github.com/madebyentropy/tnl/internal/naming"
 )
 
 func ReadPrepared(ctx context.Context, path, service string) (connectorruntime.Prepared, error) {
-	return connectionSnapshot(ctx, path, service, "prepared", "")
+	return connectionSnapshot(ctx, path, "prepared", connectorruntime.Request{Service: service})
 }
 
 func Prepare(ctx context.Context, path, service string) (connectorruntime.Prepared, error) {
-	return connectionSnapshot(ctx, path, service, "prepare", "")
+	return connectionSnapshot(ctx, path, "prepare", connectorruntime.Request{Service: service})
 }
 
-func connectionSnapshot(ctx context.Context, path, service, operation, assertion string) (connectorruntime.Prepared, error) {
-	if !naming.ValidServiceName(service) {
+func connectionSnapshot(ctx context.Context, path, operation string, request connectorruntime.Request) (connectorruntime.Prepared, error) {
+	if _, err := request.ListenerKey(); err != nil {
 		return connectorruntime.Prepared{}, connectorruntime.ErrInvalid
 	}
 	timeout := 5 * time.Second
@@ -36,8 +35,12 @@ func connectionSnapshot(ctx context.Context, path, service, operation, assertion
 		return connectorruntime.Prepared{}, err
 	}
 	var prepared connectorruntime.Prepared
-	if err := connectorruntime.Call(bounded, path, operation, connectorruntime.Request{Schema: 1, Directory: handle.Directory, ConfigDigest: handle.ConfigDigest, Service: service, Assertion: assertion}, &prepared); err != nil {
+	request.Schema, request.Directory, request.ConfigDigest = 1, handle.Directory, handle.ConfigDigest
+	if err := connectorruntime.Call(bounded, path, operation, request, &prepared); err != nil {
 		return connectorruntime.Prepared{}, err
+	}
+	if prepared.Connection.Publisher != request.Publisher {
+		return connectorruntime.Prepared{}, connectorruntime.ErrInvalid
 	}
 	if err := prepared.Validate(); err != nil {
 		return connectorruntime.Prepared{}, err

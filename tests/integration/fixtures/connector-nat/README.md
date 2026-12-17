@@ -315,6 +315,38 @@ After restoration, both ingress processes must regain two healthy carriers,
 and the original visitors must still exchange data. `regional.json` records
 the partition drops, surviving relay and new relay run ID.
 
+`SUITE=ip-family` changes the connector, the publisher, then both together
+in separate labs. Select one with `SCENARIO=nightly-ip-family-connector`,
+`nightly-ip-family-publisher` or `nightly-ip-family-both`. Both relay names
+and control have fixed IPv4 and IPv6 addresses.
+
+```text
+IPv4 only --> both families --> IPv6 only --> 2s gap --> IPv4 only
+                                                            |
+both families <-- broken IPv6 peer path <-- broken IPv4 peer path
+```
+
+During overlap, IPv4 UDP still works while control reconnects over IPv6.
+On the return trip the router resets IPv6 TCP connections, drops IPv6 UDP
+and blocks IPv4 for two seconds. Once traffic resumes, the lab removes the
+IPv6 address. The relay QUIC idle timeout is four seconds so lost publisher
+connections can expire before the retained session's 30-second deadline.
+
+The same TCP connection must carry ordered echoes after each change. On a
+network switch, writes resume when control activates the new binding. The
+first reply must arrive within 30 seconds of the switch, including that wait.
+The broken-family cases keep both routes, silently drop peer UDP for just
+one family and keep sending echoes throughout the fault. With the relays
+blocked, large packets must cross both routers in both directions on the
+expected family. With direct delivery blocked, the moving endpoint must
+use the IPv6 relay address and then return to IPv4. See `connector.log`
+for the before and after counters.
+
+`SCENARIO=nightly-ip-family-inflight` withdraws IPv4 without resetting
+the publisher's pooled TCP connections first. It sends the next echo
+immediately, with the same 30-second recovery budget. This manual case
+has returned EOF while the publisher was replacing both relay connections.
+
 By default, randomized cases use seed `729184`. On the full campaign `SEED` adds
 a second sequence for each workload. On a single mixed case it selects just
 that seed. CI uses the GitHub run ID, so a rerun keeps the same sequence.

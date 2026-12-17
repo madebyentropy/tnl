@@ -245,6 +245,18 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	if err != nil {
 		t.Fatal(err)
 	}
+	var recorded *rebindingControl
+	if scenario.Exercise == "ip-family" {
+		// retain the binding phase log and check that recovery never selected
+		// another service run, even if the original target stayed open.
+		recorded = &rebindingControl{Control: control, t: t}
+		control = recorded
+		t.Cleanup(func() {
+			if selections := recorded.selections.Load(); selections != 1 {
+				t.Errorf("resolved the service %d times, want once", selections)
+			}
+		})
+	}
 	var observation connectorNATObservation
 	f := &privateSeparatedFixture{owner: newRuntimeTopology(t), roots: connectorNATTLS(t), visitorRoots: connectorNATTLS(t)}
 	listener, stop := startRuntimeConnector(t, f, service, connectorstream.Config{
@@ -264,10 +276,15 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	}
 	defer connection.Close()
 	var sequence int
+	replyBudget := 15 * time.Second
+	if scenario.Name == "nightly-ip-family-inflight" {
+		// the read spans the switch, including activation of the new binding.
+		replyBudget = familyRecoveryBudget
+	}
 	exchange := func() {
 		t.Helper()
 		message := scenario.message(t, sequence)
-		_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
+		_ = connection.SetDeadline(time.Now().Add(replyBudget))
 		if _, err := io.WriteString(connection, message); err != nil {
 			t.Fatal("retained TCP write", err)
 		}
@@ -288,6 +305,10 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 		t.Fatal("first application exchange bypassed the kernel-blocked direct path")
 	}
 	network.apply(t, ctx, "relay-restore")
+	if scenario.Exercise == "ip-family" {
+		network.runFamilies(t, ctx, scenario, recorded, exchange)
+		return
+	}
 	if scenario.Exercise != "" {
 		connectorNATRestoreDirect(t, ctx, scenario, &network, exchange)
 	} else {

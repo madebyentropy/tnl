@@ -228,6 +228,9 @@ func (h *connectorNATLab) configure(ctx context.Context) error {
 	// negative ipv4 profiles must have no alternative ipv6 candidate or gateway.
 	// retain link-local addresses for kernel neighbor discovery and mld.
 	hosts := fmt.Sprintf("\n%s.0.10 control.nat.integration.test relay-a.private.integration.test process.relay-a.private.integration.test\n%s.0.11 relay-b.private.integration.test process.relay-b.private.integration.test\n", p, p)
+	if h.testCase.Exercise == "ip-family" {
+		hosts = h.familyHosts()
+	}
 	for _, service := range []string{"infra", "connector", "publisher", "router-a", "router-b", "outer"} {
 		script := `for dev in $(ip -o link show | awk -F': ' '{split($2,a,"@"); print a[1]}'); do
  if [ "$dev" != lo ]; then ip -6 address flush dev "$dev" scope global; fi
@@ -328,6 +331,9 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 		_, err := h.exec(ctx, "router-a", "conntrack", "-F")
 		return err
 	case "startup-block", "direct-only", "relay-restore", "relay-a-only", "relay-b-only":
+		if h.testCase.Exercise == "ip-family" {
+			return h.familyFence(ctx, action)
+		}
 		ports := "8443"
 		if h.testCase.Ingress {
 			ports = "{ 8443, 8444 }"

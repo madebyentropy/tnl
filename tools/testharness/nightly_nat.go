@@ -26,6 +26,9 @@ func nightlyNATCases() []connectorNATCase {
 		{Name: "nightly-composed", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "composed", PathSelection: "prefer-direct"},
 		{Name: "nightly-concurrent", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "concurrent", PathSelection: "prefer-direct"},
 		{Name: "nightly-regional", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Ingress: true, Exercise: "regional", PathSelection: "prefer-direct"},
+		{Name: "nightly-ip-family-connector", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Topology: "ipv6", Exercise: "ip-family", Fault: "connector", PathSelection: "prefer-direct"},
+		{Name: "nightly-ip-family-publisher", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Topology: "ipv6", Exercise: "ip-family", Fault: "publisher", PathSelection: "prefer-direct"},
+		{Name: "nightly-ip-family-both", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Topology: "ipv6", Exercise: "ip-family", Fault: "both", PathSelection: "prefer-direct"},
 	}
 }
 
@@ -153,6 +156,8 @@ RULES
 
 func (h *connectorNATLab) nightlyAction(ctx context.Context, action string) error {
 	switch h.testCase.Exercise {
+	case "ip-family":
+		return h.familyAction(ctx, action)
 	case "regional":
 		return h.regionalAction(ctx, action)
 	case "handoff", "concurrent":

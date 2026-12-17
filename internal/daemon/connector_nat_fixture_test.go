@@ -287,7 +287,14 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 	}
 	config.ControlListen, config.PrivateControlListen = listener.Addr().String(), private.Addr().String()
 	config.ControlTrustedProxies, config.ControlProxyMode = []string{"127.0.0.1/32"}, "single-xff"
-	public, err := net.Listen("tcp4", scenario.Prefix+".0.10:9443")
+	tcpNetwork, udpNetwork, controlAddress := "tcp4", "udp4", scenario.Prefix+".0.10:9443"
+	if scenario.Exercise == "ip-family" {
+		tcpNetwork, udpNetwork, controlAddress = "tcp", "udp", ":9443"
+		// expire silently stranded publisher connections before the retained
+		// peer's 30s idle deadline. the new family still needs both claims.
+		config.QUICIdleTimeout = 4 * time.Second
+	}
+	public, err := net.Listen(tcpNetwork, controlAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,12 +314,15 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 	var planned []relayProcessSettings
 	for index, id := range []string{"relay-a", "relay-b"} {
 		address := fmt.Sprintf("%s.0.%d:8443", scenario.Prefix, 10+index)
-		tcp, err := net.Listen("tcp4", address)
+		if scenario.Exercise == "ip-family" {
+			address = []string{":8443", ":8445"}[index]
+		}
+		tcp, err := net.Listen(tcpNetwork, address)
 		if err != nil {
 			t.Fatal(err)
 		}
 		owner.cleanupResource(t, func() { _ = tcp.Close() })
-		udp, err := net.ListenPacket("udp4", address)
+		udp, err := net.ListenPacket(udpNetwork, address)
 		if err != nil {
 			t.Fatal(err)
 		}

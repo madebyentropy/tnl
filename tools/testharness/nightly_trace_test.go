@@ -24,6 +24,38 @@ func TestNetworkSuiteSelection(t *testing.T) {
 	}
 }
 
+func TestFamilyTransitionsAreNightlyOnly(t *testing.T) {
+	plan, err := planNATCases("", "nightly", harnessArguments{NetworkSuite: "ip-family"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sides := map[string]int{}
+	for _, c := range plan {
+		sides[c.Fault]++
+		if !c.Direct || c.Topology != "ipv6" {
+			t.Fatal("family transitions require a routed IPv6 preflight", c)
+		}
+	}
+	if !reflect.DeepEqual(sides, map[string]int{"connector": 1, "publisher": 1, "both": 1}) {
+		t.Fatal("missing independent or simultaneous family changes", sides)
+	}
+	inflight, err := planNATCases("", "nightly-ip-family-inflight", harnessArguments{})
+	if err != nil || len(inflight) != 1 || inflight[0].Fault != "publisher" || inflight[0].Exercise != "ip-family" {
+		t.Fatal("lost the in-flight publisher reproducer", err)
+	}
+	for _, inventory := range []string{"all", "ingress"} {
+		cases, err := planNATCases("", inventory, harnessArguments{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cases {
+			if c.Exercise != "" {
+				t.Fatal("nightly case in PR suite", inventory, c.Name)
+			}
+		}
+	}
+}
+
 func TestConcurrentRebindRequiresExplicitSelection(t *testing.T) {
 	for _, suite := range []string{"", "concurrent"} {
 		plan, err := planNATCases("", "nightly", harnessArguments{NetworkSuite: suite})

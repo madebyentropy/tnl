@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/connector/kubeconfig"
@@ -49,6 +51,23 @@ type Profile struct {
 	Namespace         string                   `json:"namespace,omitempty"`
 }
 
+// keep the copyable URI and the libpq environment on the same dial and trust
+// settings. database, user and password remain the visitor's responsibility.
+func (p Profile) postgresOptions() url.Values {
+	return url.Values{"hostaddr": {p.Host}, "sslmode": {"verify-full"}, "sslrootcert": {"system"}, "channel_binding": {"disable"}, "gssencmode": {"disable"}}
+}
+
+func (p Profile) postgresEnvironment(env []string) []string {
+	// PGSERVICE can replace the listener and TLS settings before libpq reads
+	// environment defaults. keep the caller's login and database selection.
+	env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "PGSERVICE=") })
+	env = append(env, "PGHOST="+p.Hostname, "PGPORT="+strconv.Itoa(p.Port), "PGSSLNEGOTIATION=postgres")
+	for name, value := range p.postgresOptions() {
+		env = append(env, "PG"+strings.ToUpper(strings.ReplaceAll(name, "_", ""))+"="+value[0])
+	}
+	return env
+}
+
 func serviceConnectionProfile(service controlv1.ServiceSummary, listen string) (Profile, error) {
 	profile := Profile{Schema: 1, ServiceID: service.Id, Protocol: config.ProtocolName(service.Protocol)}
 	if err := ValidateService(service); err != nil {
@@ -79,8 +98,7 @@ func serviceConnectionProfile(service controlv1.ServiceSummary, listen string) (
 		profile.Instructions = []string{"curl below dials the local listener while keeping the service's HTTPS authority", "a browser uses the public endpoint when enabled; connector access needs a client-specific dial override"}
 	case config.ProtocolPostgres:
 		profile.TLS = "PostgreSQL SSLRequest; verify-full; system roots"
-		query := url.Values{"hostaddr": {host}, "sslmode": {"verify-full"}, "sslrootcert": {"system"}, "channel_binding": {"disable"}, "gssencmode": {"disable"}}
-		endpoint := url.URL{Scheme: "postgresql", Host: managedAddress, Path: "/", RawQuery: query.Encode()}
+		endpoint := url.URL{Scheme: "postgresql", Host: managedAddress, Path: "/", RawQuery: profile.postgresOptions().Encode()}
 		profile.Command = []string{"psql", endpoint.String()}
 	case config.ProtocolMySQL:
 		roots, err := nativeMySQLRoots()

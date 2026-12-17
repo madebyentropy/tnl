@@ -2,15 +2,33 @@ package connector
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/connector/kubeconfig"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
+
+// a foreground child gets one private current-context for its entire lifetime,
+// including connector reconnects. cleanup runs after the child has joined.
+type childKubeContext struct {
+	plan   kubeconfig.Plan
+	result kubeconfig.Result
+}
+
+func (c *childKubeContext) close() error {
+	if c.result.File == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return c.plan.CleanupSession(ctx, c.result)
+}
 
 // this hidden exec entry point writes only the Kubernetes wire credential on
 // stdout. the selected kubeconfig pins this installation's absolute executable.
@@ -27,6 +45,10 @@ func WriteKubeCredential(ctx context.Context, path string, output io.Writer) err
 }
 
 func prepareKubernetesConnection(ctx context.Context, session *Session, flags StartOptions, service controlv1.ServiceSummary, profile *Profile, listen string) error {
+	if child := flags.childKube; child != nil && child.result.File != "" {
+		setKubeProfile(profile, child.result)
+		return nil
+	}
 	key, err := ConfiguredService(flags.project.Project, flags.Name)
 	if err != nil {
 		return err
@@ -51,18 +73,6 @@ func prepareKubernetesConnection(ctx context.Context, session *Session, flags St
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	path := os.Getenv("KUBECONFIG")
-	if flags.Kubeconfig != "" {
-		path = flags.Kubeconfig
-	}
-	plan, err := kubeconfig.PlanLocal(home, path)
-	if err != nil {
-		return err
-	}
 	helper, err := os.Executable()
 	if err != nil {
 		return err
@@ -76,11 +86,45 @@ func prepareKubernetesConnection(ctx context.Context, session *Session, flags St
 	if listen != "" {
 		server = "https://" + listen
 	}
-	prepared, err := kubeconfig.PrepareConnection(ctx, plan, kubeconfig.Options{Owner: owner, ProjectLabel: projectLabel, Service: serviceLabel, Namespace: flags.Namespace, Server: server, TLSServerName: profile.Hostname, Helper: helper}, kubeconfig.Profile{Owner: owner, StateDir: session.database.Root(), IdentityID: session.identity.Identity.Id, Source: source})
+	options := kubeconfig.Options{Owner: owner, ProjectLabel: projectLabel, Service: serviceLabel, Namespace: flags.Namespace, Server: server, TLSServerName: profile.Hostname, Helper: helper}
+	credentials := kubeconfig.Profile{Owner: owner, StateDir: session.database.Root(), IdentityID: session.identity.Identity.Id, Source: source}
+	if flags.childKube == nil || flags.Kubeconfig != "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		path := flags.Kubeconfig
+		if path == "" {
+			path = os.Getenv("KUBECONFIG")
+		}
+		plan, err := kubeconfig.PlanLocal(home, path)
+		if err != nil {
+			return err
+		}
+		prepared, err := kubeconfig.PrepareConnection(ctx, plan, options, credentials)
+		if err != nil {
+			return err
+		}
+		if flags.childKube == nil {
+			setKubeProfile(profile, prepared)
+			return nil
+		}
+		options.Namespace = prepared.Namespace
+	}
+	child := flags.childKube
+	child.plan, err = kubeconfig.PlanSession(filepath.Join(credentials.StateDir, "kubernetes"), rand.Text())
 	if err != nil {
 		return err
 	}
+	child.result, err = kubeconfig.PrepareConnection(ctx, child.plan, options, credentials)
+	if err != nil {
+		return err
+	}
+	setKubeProfile(profile, child.result)
+	return nil
+}
+
+func setKubeProfile(profile *Profile, prepared kubeconfig.Result) {
 	profile.Kubeconfig, profile.Namespace = &prepared, prepared.Namespace
 	profile.Command = []string{"kubectl", "--kubeconfig", prepared.File, "--context", prepared.Context, "get", "namespaces"}
-	return nil
 }

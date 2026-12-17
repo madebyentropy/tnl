@@ -263,16 +263,12 @@ func TestConnectDoesNotTreatGeneratedPsqlURLAsASavedEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	argv, err := clientArgv(profile, "psql", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, test := range []struct {
 		address string
 		reason  failure.Reason
 		calls   int
 	}{
-		{address: argv[1], reason: failure.InvalidTunnelFlags},
+		{address: profile.Command[1], reason: failure.InvalidTunnelFlags},
 		{address: "postgresql://orders.example.test:15432/", reason: failure.ServerResourceNotFound, calls: 1},
 	} {
 		reader := &deploymentSelectionReader{services: []controlv1.ServiceSummary{service}}

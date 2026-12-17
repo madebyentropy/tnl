@@ -37,6 +37,7 @@ type StartOptions struct {
 	Project                                                        clientproject.Project
 	PathSelection                                                  pathselection.Mode
 	project                                                        projectConfiguration
+	childKube                                                      *childKubeContext
 	Ready                                                          func(io.Writer, Profile, string) error
 	Starting                                                       func(context.Context)
 	PublicationReady                                               func(context.Context)
@@ -44,11 +45,13 @@ type StartOptions struct {
 	ServiceOptions                                                 installedjobs.ServiceOptions
 }
 
+func (flags StartOptions) hasClient() bool { return flags.Client != "" || len(flags.ClientArgs) > 0 }
+
 func ValidateMode(flags StartOptions) error {
 	if flags.Publisher != "" && !naming.ValidPublisherDisplayID(flags.Publisher) {
 		return publisherCLIError("use a publisher ID from tnl status --env NAME")
 	}
-	if flags.Client != "" || len(flags.ClientArgs) > 0 {
+	if flags.hasClient() {
 		if flags.Install || flags.Background || flags.Stdio || flags.Output == "json" {
 			return connectModeError(failure.ConnectModeInvalid)
 		}
@@ -119,7 +122,9 @@ func (o Operations) Start(ctx context.Context, flags StartOptions, input *os.Fil
 	if err := ValidateMode(flags); err != nil {
 		return err
 	}
-	if flags.Client != "" || len(flags.ClientArgs) > 0 {
+	if flags.hasClient() {
+		flags.childKube = &childKubeContext{}
+		defer func() { result = errors.Join(result, flags.childKube.close()) }()
 		return foregroundClient(ctx, flags.Client, flags.ClientArgs, input, output, diagnostics, func(ctx context.Context, ready func(Profile) error) error {
 			flags.Ready = func(_ io.Writer, p Profile, _ string) error { return ready(p) }
 			return o.start(ctx, flags, input, output, diagnostics)
@@ -205,12 +210,15 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 	}
 	job := installedjobs.Job{Kind: installedjobs.KindConnector, Name: service.Name, Publisher: flags.Publisher,
 		Server: session.authenticated.ServerEndpoint, ServiceID: service.Id, IdentityID: identity, StateDir: session.database.Root(),
-		Protocol: config.ProtocolName(service.Protocol), ProtocolPinned: flags.Protocol != "", Target: listenAddress, TrustRevision: service.TrustRevision}
+		Protocol: config.ProtocolName(service.Protocol), ProtocolPinned: flags.Protocol != "" || flags.hasClient(), Target: listenAddress, TrustRevision: service.TrustRevision}
 	job.Endpoint = service.Endpoint
 	job.TelemetryDisabled = flags.TelemetryDisabled
 	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.PathSelection = flags.PathSelection
 	writeReady := func(job installedjobs.Job, destination io.Writer) error {
+		if flags.hasClient() && (job.TrustRevision != service.TrustRevision || job.Endpoint.Hostname != service.Endpoint.Hostname) {
+			return failure.Wrap("refresh client connection", failure.ConnectionUnavailable, errors.New("service trust or hostname changed; restart the client"))
+		}
 		profile, err := serviceConnectionProfile(controlv1.ServiceSummary{Id: job.ServiceID, Protocol: controlv1.ServiceProtocol(job.Protocol), Enabled: true, Endpoint: job.Endpoint}, job.Target)
 		if err != nil {
 			return err

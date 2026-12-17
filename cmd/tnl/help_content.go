@@ -142,6 +142,8 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"publish", "Publish a local PostgreSQL server for connector access.", "publish 127.0.0.1:5432 --protocol postgres --name orders"},
 	{"connect, connect available", "Find the services your account can reach.", "connect available"},
 	{"connect, connect start", "Open psql for the orders service.", "connect orders --env production --client psql"},
+	{"connect, connect start", "Use your database and user with psql.", "connect orders --env production -- psql -U app -d orders"},
+	{"connect, connect start", "Run with a private Kubernetes context.", "connect cluster --env production -- kubectl get pods"},
 	queryExample,
 	{"connect start", "Use an explicit local port for a configured service.", "connect start orders --listen 127.0.0.1:15432"},
 	{"connect start", "Connect to a service whose name is also a command.", "connect start available"},

@@ -202,7 +202,7 @@ func (a *commandApp) newConnectCommand() *cobra.Command {
 	f := a.flags
 	cConnect := &cobra.Command{
 		Use: "connect", Short: "Connect to a private service from this machine.", GroupID: "start",
-		Long: "Reach a service by its configured name, ID, hostname, host:port, or service URL. Use the saved endpoint address, not the local listener URL. By default, tnl prints local connection settings and runs in this terminal until you stop it. Use your usual database or cluster credentials.",
+		Long: "Reach a service by its configured name, ID, hostname, host:port, or service URL. Use the saved endpoint address, not the local listener URL. By default, tnl prints local connection settings and runs in this terminal until you stop it. Pass a command after -- to run it with PostgreSQL connection settings or an isolated Kubernetes context. Use your usual database or cluster credentials.",
 	}
 	cConnectStart := &cobra.Command{
 		Use: "start", Short: "Start a local connector for one service.",

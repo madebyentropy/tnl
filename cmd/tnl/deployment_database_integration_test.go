@@ -322,6 +322,8 @@ func testDeploymentDatabaseClient(t *testing.T, f *cliWorkflow, project, state s
 	}{
 		{name: "client cannot start", args: []string{"--", missing}, code: 1},
 		{name: "query", args: query, stdout: "1\n"},
+		{name: "explicit database", args: []string{"--client", "psql", "--", "-U", "tnl_client", "-d", "tnl_fixture", "-At", "-c", "select current_database()"}, stdout: "tnl_fixture\n"},
+		{name: "plain psql", args: []string{"--", "psql", "-d", "tnl_fixture", "-At", "-c", "select current_user"}, stdout: "tnl_client\n"},
 		{name: "SQL error", args: []string{"--client", "psql", "--", "-At", "-v", "ON_ERROR_STOP=1", "-f", "-"}, input: "select 'before error';\nselect 1 / 0;\n",
 			stdout: "before error\n", stderr: "psql:<stdin>:2: ERROR:  division by zero\n", code: 3},
 		{name: "busy port", args: query, code: 1},
@@ -335,6 +337,9 @@ func testDeploymentDatabaseClient(t *testing.T, f *cliWorkflow, project, state s
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			command := connect(ctx, test.args...)
+			if test.name == "plain psql" {
+				command.Env = append(command.Env, "PGHOSTADDR=127.0.0.2", "PGPORT=1", "PGSSLMODE=disable", "PGSERVICE=unrelated")
+			}
 			var stdout, stderr bytes.Buffer
 			command.Stdin, command.Stdout, command.Stderr = strings.NewReader(test.input), &stdout, &stderr
 			err := command.Run()

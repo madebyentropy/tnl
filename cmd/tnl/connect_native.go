@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/madebyentropy/tnl/internal/clioutput"
@@ -43,8 +44,21 @@ func writeConnectorReady(output io.Writer, profile connector.Profile, mode statu
 		if profile.Public {
 			blocks = append(blocks, clioutput.Text("Opening the URL in a browser uses the public endpoint."))
 		}
+	case config.ProtocolPostgres:
+		blocks = append(blocks, clioutput.Fields(
+			clioutput.Field{Label: "Host", Value: profile.Hostname},
+			clioutput.Field{Label: "Host address", Value: profile.Host},
+			clioutput.Field{Label: "Port", Value: strconv.Itoa(profile.Port)},
+			clioutput.Field{Label: "SSL mode", Value: "verify-full"},
+			clioutput.Field{Label: "Root CA", Value: "system"},
+			clioutput.Field{Label: "GSS encryption", Value: "disable"},
+			clioutput.Field{Label: "Channel binding", Value: "disable"},
+		))
 	case config.ProtocolMySQL:
 		blocks = append(blocks, clioutput.Text("Dial the listener with the SDK mysql2 connection factory or a compatible driver."), clioutput.Fields(
+			clioutput.Field{Label: "Host", Value: profile.Host},
+			clioutput.Field{Label: "Port", Value: strconv.Itoa(profile.Port)},
+			clioutput.Field{Label: "SSL mode", Value: "VERIFY_IDENTITY"},
 			clioutput.Field{Label: "Verify TLS hostname", Value: profile.Hostname},
 			clioutput.Field{Label: "Server CA", Value: profile.ServerCAFile},
 		))

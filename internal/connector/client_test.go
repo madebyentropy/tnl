@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,13 +85,32 @@ func TestForegroundClientStopsOnFailureOrInterrupt(t *testing.T) {
 	}
 }
 
-func TestDumpUsesVerifiedLibpqProfile(t *testing.T) {
-	p := Profile{Protocol: "postgres", Command: []string{"psql", "postgresql://orders.example:15432/?hostaddr=127.0.0.1&sslmode=verify-full"}}
-	argv, err := clientArgv(p, "pg_dump", []string{"--schema-only"})
-	if err != nil || len(argv) != 4 || argv[1] != "--dbname" || argv[2] != p.Command[1] || argv[3] != "--schema-only" {
-		t.Fatal(argv, err)
+func TestForegroundLibpqUsesVerifiedProfileAndVisitorDatabase(t *testing.T) {
+	p := Profile{Protocol: "postgres", Hostname: "orders.example", Host: "::1", Port: 15432, Command: []string{"psql", "postgresql://orders.example:15432/"}}
+	for _, client := range []string{"psql", "pg_dump"} {
+		argv, err := clientArgv(p, client, []string{"-d", "checkout"})
+		if err != nil || !slices.Equal(argv, []string{client, "-d", "checkout"}) {
+			t.Fatal(argv, err)
+		}
 	}
 	if _, err := clientArgv(p, "nc", nil); err == nil {
 		t.Fatal("accepted incompatible adapter")
+	}
+	t.Setenv("PGHOSTADDR", "192.0.2.1")
+	t.Setenv("PGHOST", "other.example")
+	t.Setenv("PGSSLMODE", "disable")
+	t.Setenv("PGSERVICE", "other")
+	t.Setenv("PGUSER", "visitor")
+	t.Setenv("PGDATABASE", "checkout")
+	var out bytes.Buffer
+	err := foregroundClient(t.Context(), "", []string{"sh", "-c", `echo "$PGHOST $PGHOSTADDR $PGPORT $PGSSLMODE $PGSSLROOTCERT $PGGSSENCMODE $PGCHANNELBINDING $PGSSLNEGOTIATION ${PGSERVICE-unset} $PGUSER $PGDATABASE"`}, nil, &out, io.Discard, func(ctx context.Context, ready func(Profile) error) error {
+		if err := ready(p); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if err != nil || out.String() != "orders.example ::1 15432 verify-full system disable disable postgres unset visitor checkout\n" || os.Getenv("PGHOST") != "other.example" {
+		t.Fatal("child connection selection or parent environment changed", out.String(), err)
 	}
 }

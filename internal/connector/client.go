@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/config"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -46,8 +47,10 @@ func clientArgv(p Profile, client string, args []string) ([]string, error) {
 			return nil, errors.New("missing prepared Kubernetes context")
 		}
 		argv = []string{client, "--kubeconfig", p.Kubeconfig.File, "--context", p.Kubeconfig.Context}
-	case "pg_dump":
-		argv = []string{client, "--dbname", p.Command[1]}
+	case "pg_dump", "psql":
+		// a positional URI conflicts with the visitor's -d or database argument.
+		// libpq reads the verified endpoint from the same profile below.
+		argv = []string{client}
 	default:
 		argv = slices.Clone(p.Command)
 	}
@@ -80,6 +83,16 @@ func foregroundClient(parent context.Context, client string, args []string, stdi
 			}
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.Env = append(cmd.Environ(), "TNL_CONNECTION_PROFILE="+string(profile))
+			switch p.Protocol {
+			case config.ProtocolPostgres:
+				cmd.Env = p.postgresEnvironment(cmd.Env)
+			case config.ProtocolKubernetes:
+				if p.Kubeconfig == nil || p.Kubeconfig.File == "" {
+					startErr = errors.New("missing prepared Kubernetes context")
+					return
+				}
+				cmd.Env = append(cmd.Env, "KUBECONFIG="+p.Kubeconfig.File)
+			}
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 			wait, err := startClientProcess(cmd)
 			if err != nil {

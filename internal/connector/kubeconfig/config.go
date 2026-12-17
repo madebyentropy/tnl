@@ -277,13 +277,17 @@ func (p Plan) CleanupSession(ctx context.Context, result Result) error {
 	if err != nil {
 		return err
 	}
-	if info == nil {
-		return nil
+	if info != nil {
+		if sha256.Sum256(data) != result.configDigest {
+			return ErrConfig
+		}
+		if err := os.Remove(p.Path); err != nil {
+			return err
+		}
 	}
-	if sha256.Sum256(data) != result.configDigest {
-		return ErrConfig
-	}
-	return os.Remove(p.Path)
+	// the session has joined its only writer. unlike local configuration,
+	// this private path and lock are never used by a subsequent session.
+	return os.Remove(p.Path + ".tnl-lock")
 }
 
 func updateOwned(old, generated *yaml.Node, section string) *yaml.Node {

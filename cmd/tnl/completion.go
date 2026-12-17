@@ -74,7 +74,7 @@ func projectCompletionSpec(cmd *cobra.Command) completionSpec {
 	case "status", "watch", "inspect list", "share create", "audit list":
 		spec.argument = service
 		addFlag("service", service)
-	case "publish":
+	case "publish", "verify":
 		spec.argument = service
 	case "connect start":
 		spec.argument = service

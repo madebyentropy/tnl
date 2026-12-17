@@ -67,6 +67,10 @@ func commandResultHelp(cmd *cobra.Command) []helpResult {
 				Fields: []string{"schema", "job_id", "service_id", "host", "port", "hostname", "protocol", "command"},
 				Ends:   "When the connector is ready.", Proves: "The local connector is listening. Database or cluster sign-in is separate."},
 		}
+	case "verify":
+		return []helpResult{{Format: "json", Stdout: "One report with a visitor TLS result for each selected service.", Stderr: "Diagnostics.",
+			Fields: []string{"schema_version", "environment", "services"}, Ends: "After checking the selected services. Any failed check exits nonzero.",
+			Proves: "Connector access and visitor TLS to the publisher. No database login, query or application request is sent."}}
 	case "status":
 		return []helpResult{
 			{Mode: "service", Format: "json", Stdout: "One report for the selected project or projects.",

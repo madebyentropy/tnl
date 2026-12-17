@@ -54,10 +54,14 @@ func (d *Deployment) Connect(lifetime, setup context.Context, name string, confi
 	if err != nil {
 		return nil, err
 	}
-	config.Control, config.ServiceID, config.Protocol = control, service.Id, string(service.Protocol)
-	config.ControlURL = d.request.ControlURL
-	config.Endpoint, config.TrustRevision = service.Endpoint, service.TrustRevision
+	config.Control, config.ControlURL = control, d.request.ControlURL
 	config.MaxConnections = MaxStreams
+	return prepareConnection(lifetime, setup, service, config)
+}
+
+func prepareConnection(lifetime, setup context.Context, service controlv1.ServiceSummary, config connectorstream.Config) (*Connection, error) {
+	config.ServiceID, config.Protocol = service.Id, string(service.Protocol)
+	config.Endpoint, config.TrustRevision = service.Endpoint, service.TrustRevision
 	// the retained session must outlive each stream's abort and terminal join.
 	// parent cancellation enters Connection.Close instead of closing carriers.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(lifetime))

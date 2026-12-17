@@ -259,6 +259,8 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"diff", "Review changes to production.", "diff production"},
 	applyPreviewExample,
 	{"push", "Save the configuration for production.", "push production"},
+	{"verify", "Check visitor TLS for the orders database.", "verify orders --env production"},
+	{"verify", "Check every service in staging.", "verify --env staging --output json"},
 	{"environment, environment list", "Find environments for the current project.", "environment list"},
 	{"environment, environment show", "See the service targets saved for production.", "environment show production"},
 	{"environment remove", "Remove staging.", "environment remove staging"},

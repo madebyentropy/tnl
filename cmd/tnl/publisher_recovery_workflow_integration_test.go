@@ -203,6 +203,17 @@ func TestIntegrationCLIPairedPublisherCertificateRecovery(t *testing.T) {
 		leaf := visit(client)
 		if attempt == 0 {
 			certificate = leaf
+			// check both bindings while the API's normal connector holds its port.
+			raw := cliCall(t, ctx, []string{"--config", config, "verify", "--env", "live", "--state-dir", person, "--output=json"})
+			var report struct {
+				Environment string         `json:"environment"`
+				Services    []verification `json:"services"`
+			}
+			if err := json.Unmarshal(raw, &report); err != nil || report.Environment != "live" || len(report.Services) != 2 ||
+				report.Services[0] != (verification{Service: "api", Protocol: "http", Hostname: service.Endpoint.Hostname, VisitorTLS: true}) ||
+				report.Services[1] != (verification{Service: "web", Protocol: "http", Hostname: sibling.Endpoint.Hostname, VisitorTLS: true}) {
+				t.Fatal("environment verification did not check both siblings", string(raw), err)
+			}
 		} else if !bytes.Equal(leaf, certificate) {
 			t.Fatal("process replacement changed the certificate")
 		}

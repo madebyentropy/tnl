@@ -73,9 +73,13 @@ func connectorOperations() connector.Operations {
 	}}
 }
 
-func (flags connectStartCommand) options() connector.StartOptions {
+func (flags scopedTeamFlags) connectorSession() connector.SessionOptions {
 	remote := flags.selection()
-	return connector.StartOptions{SessionOptions: connector.SessionOptions{ServerURL: remote.ServerURL, StateDir: remote.StateDir, AccessToken: remote.AccessToken, ProjectTeam: remote.ProjectTeam, SelectedTeam: remote.SelectedTeam}, Team: flags.Team, Project: flags.project.Project,
+	return connector.SessionOptions{ServerURL: remote.ServerURL, StateDir: remote.StateDir, AccessToken: remote.AccessToken, ProjectTeam: remote.ProjectTeam, SelectedTeam: remote.SelectedTeam}
+}
+
+func (flags connectStartCommand) options() connector.StartOptions {
+	return connector.StartOptions{SessionOptions: flags.connectorSession(), Team: flags.Team, Project: flags.project.Project,
 		Name: flags.Name, Publisher: flags.Publisher, Client: flags.Client, ClientArgs: flags.clientArgs, Listen: flags.Listen, Protocol: flags.Protocol, Kubeconfig: flags.Kubeconfig, Namespace: flags.Namespace, KubeUserConfig: flags.KubeUserConfig, KubeUser: flags.KubeUser, KubeTokenFile: flags.KubeTokenFile, PathSelection: pathselection.Mode(flags.PathSelection),
 		Foreground: flags.Foreground, Background: flags.Background, Install: flags.Install, System: flags.System, SystemStateDir: flags.SystemStateDir, Stdio: flags.Stdio, Output: string(flags.Output),
 		Starting: background.Reconnecting,

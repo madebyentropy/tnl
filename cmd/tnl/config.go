@@ -32,6 +32,9 @@ func projectOptions(flags cli) resolve.Options {
 	if flags.Status.Deployment != "" {
 		deployment = flags.Status.Deployment
 	}
+	if flags.Verify.Environment != "" {
+		deployment = flags.Verify.Environment
+	}
 	for _, selection := range []serviceShareSelection{flags.Share.Service.Invite.Create.serviceShareSelection, flags.Share.Service.List.serviceShareSelection, flags.Share.Service.Revoke.serviceShareSelection, flags.Share.Service.Link.Create.serviceShareSelection, flags.Share.Service.Token.Create.serviceShareSelection} {
 		if selection.Deployment != "" {
 			deployment = selection.Deployment
@@ -377,7 +380,7 @@ func runCheck(loaded projectConfiguration, stdout io.Writer) error {
 
 func projectSensitiveCommand(command string) bool {
 	return command == "push <environment>" || command == "diff <environment>" || command == "audit list" || strings.HasPrefix(command, "environment ") || strings.HasPrefix(command, "auth ") || strings.HasPrefix(command, "admin ") ||
-		command == "connect available" ||
+		command == "connect available" || command == "verify <service>" ||
 		strings.HasPrefix(command, "endpoint ") ||
 		strings.HasPrefix(command, "integration ") ||
 		strings.HasPrefix(command, "team ") || strings.HasPrefix(command, "domain ") || strings.HasPrefix(command, "url ") || command == "share" || strings.HasPrefix(command, "share ") || strings.HasPrefix(command, "feedback ") || strings.HasPrefix(command, "webhook ") || strings.HasPrefix(command, "alias ")
@@ -423,6 +426,8 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.Diff.remoteFlags, true)
 	case "push <environment>":
 		apply(&flags.Push.remoteFlags, true)
+	case "verify <service>":
+		apply(&flags.Verify.remoteFlags, true)
 	case "environment rename <environment> <name>":
 		apply(&flags.Deployment.Rename.remoteFlags, true)
 	case "environment namespace rename <environment> <label>":

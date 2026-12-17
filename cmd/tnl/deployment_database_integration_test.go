@@ -131,6 +131,21 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 		_, err := control.SelectServiceRun(t.Context(), orders.Id, device.ID)
 		return err == nil
 	})
+	verify := []string{"--config", filepath.Join(project, "tnl.json"), "verify", "orders", "--state-dir", person, "--env", "staging", "--publisher", publisher}
+	report := string(cliCall(t, t.Context(), verify))
+	if !strings.Contains(report, "Visitor TLS") || !strings.Contains(report, "verified") || !strings.Contains(report, orders.Endpoint.Hostname) {
+		t.Fatal("missing visitor TLS evidence", report)
+	}
+	var unavailable bytes.Buffer
+	verify[len(verify)-1] = "p-abcdefghijkl"
+	err = run(t.Context(), append(verify, "--output=json"), &unavailable, io.Discard)
+	var failed struct {
+		Services []verification `json:"services"`
+	}
+	if err == nil || json.Unmarshal(unavailable.Bytes(), &failed) != nil || len(failed.Services) != 1 ||
+		failed.Services[0].VisitorTLS || failed.Services[0].Reason == "" || failed.Services[0].Service != "orders" {
+		t.Fatal("missing publisher pin fell back to a live replica or lost the failed check", err, unavailable.String())
+	}
 	testDeploymentDatabaseClient(t, f, project, person, session.Store(), session.Identity().Identity.Id, device.ID, orders.Id, func(t *testing.T, query func(*testing.T)) {
 		testCLIWalkthrough(t, f, project, app, session, query)
 	})

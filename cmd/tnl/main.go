@@ -43,6 +43,7 @@ type cli struct {
 	Init        initCommand
 	Diff        environmentChangeCommand
 	Push        environmentChangeCommand
+	Verify      verifyCommand
 	Deployment  deploymentCommand
 	Integration integrationCommand
 	Generate    generateCommand

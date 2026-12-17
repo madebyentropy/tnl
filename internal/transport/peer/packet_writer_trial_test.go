@@ -147,6 +147,22 @@ func (w *limitedStreamWrite) WriteRecords(p []byte, records []muxsession.RecordS
 	return n, err
 }
 
+func TestPacketWriterUntrackedStream(t *testing.T) {
+	data := []byte("frame")
+	w := &limitedStreamWrite{limit: len(data), got: make([]byte, 0, len(data))}
+	frames := []queuedFrame{{buffer: new(deliveryDatagram)}}
+	allocs := testing.AllocsPerRun(100, func() {
+		w.got = w.got[:0]
+		n, err := writeRecords(w, data, frames, []int{0}, []int{len(data)})
+		if err != nil || n != len(data) || !bytes.Equal(w.got, data) {
+			t.Fatal(n, err, w.got)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("untracked stream allocated %.1f objects per write", allocs)
+	}
+}
+
 func TestPacketWriterStreamPrefixAfterAdmission(t *testing.T) {
 	b, _ := sharedBinding(t, 1, RelayA)
 	b.AdmitPacket = func(p tunnelv1.PeerPacket) bool { return p.Sequence != 1 }

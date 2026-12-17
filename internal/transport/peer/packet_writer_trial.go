@@ -108,20 +108,23 @@ type frameSubmission struct {
 // move each admitted record to the network writer before the first
 // stream byte can be queued. unadmitted buffers still settle on release.
 func writeRecords(conn net.Conn, data []byte, frames []queuedFrame, original, ends []int) (int, error) {
-	var records [directBurst]muxsession.RecordSubmission
-	count := 0
+	var records []muxsession.RecordSubmission
 	for i, index := range original {
 		d := frames[index].buffer
 		if d != nil && d.submission.receipt != nil {
-			records[count] = muxsession.RecordSubmission{End: uint64(ends[i]), Bytes: d.submission.bytes, Receipt: d.submission.receipt}
-			count++
+			// passing records to the stream makes the backing array escape.
+			// leave untracked writes, including relay forwarding, allocation-free.
+			if records == nil {
+				records = make([]muxsession.RecordSubmission, 0, directBurst)
+			}
+			records = append(records, muxsession.RecordSubmission{End: uint64(ends[i]), Bytes: d.submission.bytes, Receipt: d.submission.receipt})
 			d.submission = frameSubmission{}
 		}
 	}
-	if count == 0 {
+	if records == nil {
 		return conn.Write(data)
 	}
-	return muxsession.WriteRecords(conn, data, records[:count])
+	return muxsession.WriteRecords(conn, data, records)
 }
 
 func (w *packetWrite) track(plan packetPlan, frames []queuedFrame) {

@@ -27,13 +27,32 @@ type networkTrace struct {
 
 type networkStep struct {
 	networkCondition
-	Seconds int
-	Seeds   [2]uint32
+	Seconds   int
+	Seeds     [2]uint32
+	Away      bool   `json:",omitempty"`
+	Block     string `json:",omitempty"`
+	RelayDown string `json:",omitempty"`
+	MTU       string `json:",omitempty"`
+	Duplicate int    `json:",omitempty"`
+	Reorder   int    `json:",omitempty"`
+}
+
+func (c connectorNATCase) mobile() bool {
+	return c.Exercise == "mobility" || c.Exercise == "composed"
+}
+
+func (c connectorNATCase) randomized() bool {
+	return c.mobile() || c.Exercise == "degradation" || c.Exercise == "mixed"
 }
 
 func generateNetworkTrace(c connectorNATCase, seed uint64) *networkTrace {
 	trace := &networkTrace{Version: 1, Scenario: c.Name, Seed: seed}
 	rng := rand.New(rand.NewPCG(seed, 1))
+	if c.randomized() && c.Exercise != "mixed" {
+		trace.Version = 2
+		trace.Steps = networkEvents(c, rng)
+		return trace
+	}
 	profiles := nightlyConditions
 	if c.Exercise == "mixed" {
 		// cross a relay failure in the middle of a changing peer path.
@@ -91,16 +110,16 @@ func planNATCases(root, selected string, args harnessArguments) ([]connectorNATC
 	seed := uint64(baselineNetworkSeed)
 	if args.NetworkSeed != "" {
 		seed, err = strconv.ParseUint(args.NetworkSeed, 10, 64)
-		if err != nil || !full && cases[0].Exercise != "mixed" {
-			return nil, errors.New("SEED requires an unsigned integer and a mixed scenario or the nightly campaign")
+		if err != nil || !full && !cases[0].randomized() {
+			return nil, errors.New("SEED requires an unsigned integer and a randomized scenario or the nightly campaign")
 		}
 	}
 	var plan []connectorNATCase
 	for _, c := range cases {
-		switch c.Exercise {
-		case "ladder":
+		switch {
+		case c.Exercise == "ladder":
 			c.Trace = generateNetworkTrace(c, baselineNetworkSeed)
-		case "mixed":
+		case c.randomized():
 			if full && seed != baselineNetworkSeed {
 				c.Trace = generateNetworkTrace(c, baselineNetworkSeed)
 				plan = append(plan, c)
@@ -126,19 +145,26 @@ func replayNetworkTrace(path string) ([]connectorNATCase, error) {
 	var trace networkTrace
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if len(data) > limit || !json.Valid(data) || decoder.Decode(&trace) != nil || trace.Version != 1 ||
-		len(trace.Steps) == 0 || len(trace.Steps) > 12 {
+	if len(data) > limit || !json.Valid(data) || decoder.Decode(&trace) != nil ||
+		len(trace.Steps) == 0 || len(trace.Steps) > 20 {
 		return nil, errors.New("invalid nightly network trace")
 	}
 	cases, err := selectConnectorNATCases(trace.Scenario, "")
-	if err != nil || len(cases) != 1 || cases[0].Exercise != "mixed" && cases[0].Exercise != "ladder" {
+	if err != nil || len(cases) != 1 || !cases[0].randomized() && cases[0].Exercise != "ladder" {
 		return nil, errors.New("unknown recorded network scenario")
+	}
+	composed := cases[0].mobile() || cases[0].Exercise == "degradation"
+	if composed && trace.Version != 2 || !composed && (trace.Version != 1 || len(trace.Steps) > 12) {
+		return nil, errors.New("invalid network trace version or size for scenario")
 	}
 	total := 0
 	for i, s := range trace.Steps {
 		total += s.Seconds
 		if s.Seconds < 1 || s.Seconds > 15 || total > 135 {
 			return nil, fmt.Errorf("invalid network duration at step %d", i)
+		}
+		if err := validateNetworkEvent(cases[0], trace.Steps, i, composed); err != nil {
+			return nil, fmt.Errorf("step %d: %w", i, err)
 		}
 		if s.Name == "relay-a-only" || s.Name == "relay-b-only" {
 			if i == 0 || i == len(trace.Steps)-1 || s.Seconds > 5 {

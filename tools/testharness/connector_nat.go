@@ -405,7 +405,7 @@ func (h *connectorNATLab) preflight(ctx context.Context) error {
 	if err := h.clearProbeState(ctx); err != nil {
 		return err
 	}
-	if h.testCase.Exercise == "handoff" {
+	if h.testCase.Exercise == "handoff" || h.testCase.mobile() {
 		return h.prepareHandoff(ctx)
 	}
 	return nil

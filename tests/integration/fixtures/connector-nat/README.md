@@ -285,7 +285,15 @@ The profiles vary upload and download rates, delay, jitter, queue size, and
 burst loss. They leave control and relays unshaped so a degraded direct path
 can give way to a relay. The Linux engine needs netem seed support.
 
-By default, mixed cases use seed `729184`. On the full campaign `SEED` adds
+Use `SUITE=mobility` to switch uplinks twice during a PostgreSQL transaction
+under one-way peer loss and limited capacity. `SUITE=degradation` adds delay,
+burst loss, duplication, reordering and capacity limits in seeded order over
+a directional MTU cut. `SUITE=composed` also cuts one direction, loses one
+relay, restores it before changing source IP, then returns home. These three
+suites shape all uplink UDP, including relay traffic. Each change records
+the resulting state. Check `step-*-rules.json` for individual drop counters.
+
+By default, randomized cases use seed `729184`. On the full campaign `SEED` adds
 a second sequence for each workload. On a single mixed case it selects just
 that seed. CI uses the GitHub run ID, so a rerun keeps the same sequence.
 
@@ -293,7 +301,7 @@ Look in `bench-results/network-nightly` or the 30-day `network-results-<attempt>
 artifact. `trace.json` records the steps, durations, queue settings and seeds
 before startup. Replay uses those values even if the generator changes. Kernel
 scheduling and actual packet timing can vary. `timeline.json` records each
-interval's start, verified exchanges, last reply, longest exchange in nanoseconds,
+interval's start, verified exchanges, last reply, time to first reply and longest exchange in nanoseconds,
 and the last observed paths on both sides. Queue snapshots use zero-based step
 numbers. The campaign continues after a failed case and reports all failures.
 
@@ -305,7 +313,11 @@ mise exec -- task go:test:fuzz PACKAGES=./internal/transport/peer FUZZ='^FuzzPee
 
 The Go fuzzer changes the two directions of each relay and direct path between
 two in-memory peer endpoints. It checks probe expiry and packet delivery after
-the network settles. Go saves failing inputs separately from Linux lab traces.
+the network settles. `FuzzPeerPathSelection`, `FuzzPeerPacketDelivery` and
+`FuzzPeerIdleRecovery` cover consent, carrier replacement, packet ordering and
+QUIC idle loss. `FuzzConnectorRebindRecovery` and `FuzzRelayRecoveryAuthority`
+check late replies and admission against their owners' deadlines. Go saves
+failing inputs separately from Linux lab traces.
 
 ## when a case fails
 

@@ -36,7 +36,10 @@ export function readNetworkFailures(directory: string): DailyFailure[] {
       detail = "Missing or invalid phase timings.";
     }
     let reproduce = `SCENARIO=${name}`;
-    if (name.endsWith("-mixed")) {
+    if (
+      name.endsWith("-mixed") ||
+      ["nightly-mobility", "nightly-degradation", "nightly-composed"].includes(name)
+    ) {
       try {
         const { seed } = z
           .object({ scenario: z.literal(name), seed: z.string().regex(/^\d{1,20}$/) })

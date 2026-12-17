@@ -12,7 +12,7 @@ import (
 func (n *connectorNATNetwork) exercise(t *testing.T, ctx context.Context, scenario connectorNATScenario, exchange func()) {
 	t.Helper()
 	switch scenario.Exercise {
-	case "ladder", "mixed":
+	case "ladder", "mixed", "mobility", "degradation", "composed":
 		if len(scenario.Conditions) == 0 {
 			t.Fatal("empty network trace")
 		}
@@ -74,6 +74,7 @@ type networkInterval struct {
 	Exchanges    int
 	LastReply    time.Time
 	LongestReply time.Duration
+	FirstReply   time.Duration
 	Complete     bool
 	Paths        [2]peer.ConnectivityState
 }
@@ -105,6 +106,9 @@ func (n *connectorNATNetwork) progress(t *testing.T, ctx context.Context, action
 		exchange()
 		interval.Exchanges++
 		interval.LastReply = time.Now()
+		if interval.Exchanges == 1 {
+			interval.FirstReply = interval.LastReply.Sub(interval.Start)
+		}
 		interval.LongestReply = max(interval.LongestReply, interval.LastReply.Sub(start))
 		if start.Sub(interval.Start) >= duration {
 			interval.Complete = true

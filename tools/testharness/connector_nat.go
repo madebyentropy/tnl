@@ -408,6 +408,9 @@ func (h *connectorNATLab) preflight(ctx context.Context) error {
 	if h.testCase.Exercise == "handoff" || h.testCase.Exercise == "concurrent" || h.testCase.mobile() {
 		return h.prepareHandoff(ctx)
 	}
+	if h.testCase.Exercise == "ip-family" {
+		return h.prepareFamilies(ctx)
+	}
 	return nil
 }
 

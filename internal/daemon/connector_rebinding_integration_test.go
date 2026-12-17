@@ -30,6 +30,7 @@ type rebindingControl struct {
 	connectorstream.Control
 	t          *testing.T
 	selections atomic.Int32
+	activated  atomic.Int64
 	losePhase  atomic.Pointer[controlv1.ConnectorPeerPairRebindPhase]
 	lostPhase  atomic.Bool
 	mu         sync.Mutex
@@ -60,6 +61,9 @@ func (c *rebindingControl) RenewConnectorPeerPair(ctx context.Context, service s
 
 func (c *rebindingControl) RebindConnectorPeerPair(ctx context.Context, service, pair string, request controlv1.ConnectorPeerPairRebindRequest) (controlv1.ConnectorPeerPairRebindState, error) {
 	state, err := c.Control.RebindConnectorPeerPair(ctx, service, pair, request)
+	if err == nil && request.Phase == controlv1.ConnectorPeerPairActivate && state.Active != nil {
+		c.activated.Store(state.Active.DeliveryGeneration)
+	}
 	if phase := c.losePhase.Load(); err == nil && phase != nil && request.Phase == *phase && c.lostPhase.CompareAndSwap(false, true) {
 		<-ctx.Done()
 		return controlv1.ConnectorPeerPairRebindState{}, context.Cause(ctx)

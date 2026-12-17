@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Optional suite (handoff, mtu, ladder, mixed, mobility, degradation, composed, concurrent, regional)
+        description: Optional suite (handoff, mtu, ladder, mixed, mobility, degradation, composed, concurrent, regional, ip-family)
         type: string
       scenario:
         description: One nightly scenario instead of a suite

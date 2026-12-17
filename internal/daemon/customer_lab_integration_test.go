@@ -21,6 +21,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
+	"github.com/aws/aws-sdk-go-v2/service/lambdamicrovms"
+	vmtypes "github.com/aws/aws-sdk-go-v2/service/lambdamicrovms/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
@@ -115,6 +117,7 @@ func TestIntegrationAWSPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, host := customerLab(t)
+	web := newLabHTTP(t, f, host, 8443)
 	password := rand.Text()
 	if _, err = f.inspect.ExecContext(ctx, `CREATE ROLE lab_visitor LOGIN PASSWORD '`+password+`'`); err != nil {
 		t.Fatal("create application role")
@@ -139,8 +142,10 @@ func TestIntegrationAWSPostgres(t *testing.T) {
 			if compute == "microvm" {
 				name = "tnl-vm-" + *labRun
 			}
-			svc := assignLabPostgres(t, f, cfg, name, compute, net.JoinHostPort(host, "5432"), &revision)
-			exerciseLabPostgres(t, f, cfg, svc, name, compute, password)
+			svc, httpServices := assignLabPostgres(t, f, cfg, name, compute, net.JoinHostPort(host, "5432"), &revision, web)
+			exerciseLabPostgres(t, f, cfg, svc, name, compute, password, func(cold bool) {
+				web.exercise(t, httpServices, cold)
+			})
 		})
 	}
 }
@@ -165,7 +170,7 @@ func labWait(t *testing.T, timeout time.Duration, description string, check func
 	}
 }
 
-func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, name, compute, target string, revision *int64) controlv1.Service {
+func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, name, compute, target string, revision *int64, web *labHTTP) (controlv1.Service, labHTTPServices) {
 	t.Helper()
 	ctx := t.Context()
 	team := f.identity.teamID
@@ -184,7 +189,7 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 	}
 	// CloudFormation must reach steady state independently of approval.
 	if compute == "ecs" {
-		waitLabService(t, cfg, name)
+		waitLabService(t, cfg, name, 1)
 	}
 	paired, err := f.identity.routes.ApproveIntegration(ctx, team, ref)
 	if err != nil || !paired.Paired || !paired.CanUse {
@@ -192,7 +197,7 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 	}
 	t.Log("approved", review.ComputeResource)
 	trust := postgresLoadMetadata(t)
-	applied, err := f.identity.routes.ApplyProjectConfiguration(ctx, "lab", controlv1.ApplyProjectConfigurationRequest{
+	request := controlv1.ApplyProjectConfigurationRequest{
 		TeamId: team, Source: &testProjectSource, Deployment: compute, Via: &name, ExpectedRevision: *revision,
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"db": controlv1.Postgres},
 		Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Webhooks: map[string]controlv1.ProjectWebhook{},
@@ -200,12 +205,21 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 				Protocol: new(controlv1.Postgres), Target: target, Access: &controlv1.ProjectServiceAccess{Team: true},
 				TargetTls: &controlv1.ProjectTargetTLS{Hostname: trust.TargetTls.Hostname, CaPem: trust.TargetTls.Pem}, TargetSecurity: trust.TargetSecurity,
 			}}},
-	})
-	if err != nil || len(applied.Services) != 1 || applied.Services[0].ServiceId == nil || applied.AssignmentId == nil {
+	}
+	web.declare(&request)
+	applied, err := f.identity.routes.ApplyProjectConfiguration(ctx, "lab", request)
+	if err != nil || len(applied.Services) != 3 || applied.AssignmentId == nil {
 		t.Fatal("assign database", err)
 	}
 	*revision = applied.Revision
-	svc, err := f.identity.routes.GetService(ctx, *applied.Services[0].ServiceId)
+	httpServices := web.services(t, f, applied)
+	var database string
+	for _, service := range applied.Services {
+		if service.Service == "db" && service.ServiceId != nil {
+			database = *service.ServiceId
+		}
+	}
+	svc, err := f.identity.routes.GetService(ctx, database)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,10 +235,10 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 			t.Fatal("push or service read woke a publisher", err)
 		}
 	}
-	return svc
+	return svc, httpServices
 }
 
-func waitLabService(t *testing.T, cfg aws.Config, name string) {
+func waitLabService(t *testing.T, cfg aws.Config, name string, desired int32) {
 	t.Helper()
 	client := ecs.NewFromConfig(cfg)
 	labWait(t, 5*time.Minute, "healthy ECS service", func(ctx context.Context) (bool, error) {
@@ -233,11 +247,11 @@ func waitLabService(t *testing.T, cfg aws.Config, name string) {
 			return false, err
 		}
 		s := out.Services[0]
-		return s.RunningCount == 1 && s.DesiredCount == 1 && len(s.Deployments) == 1 && s.Deployments[0].RolloutState == types.DeploymentRolloutStateCompleted, nil
+		return s.RunningCount == desired && s.DesiredCount == desired && len(s.Deployments) == 1 && s.Deployments[0].RolloutState == types.DeploymentRolloutStateCompleted, nil
 	})
 }
 
-func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, svc controlv1.Service, name, compute, password string) {
+func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, svc controlv1.Service, name, compute, password string, exerciseHTTP func(bool)) {
 	t.Helper()
 	ctx := t.Context()
 	db, err := pgx.ParseConfig(f.databaseURL + "&channel_binding=disable")
@@ -252,9 +266,9 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 	if err != nil {
 		t.Fatal(err)
 	}
-	connect := func() func() {
+	connect := func(publisher string) (*pgx.ConnConfig, func()) {
 		t.Helper()
-		client, err := connectorstream.NewControl(f.identity.routes, f.identity.state, person.Identity.Id)
+		client, err := connectorstream.NewPublisherControl(f.identity.routes, f.identity.state, person.Identity.Id, publisher)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,15 +276,16 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 		start := time.Now()
 		listener, stop := startRuntimeConnector(t, f, svc, connectorstream.Config{Control: client, IdentityID: person.Identity.Id, RelayQUIC: quic, RelayWebSocket: tcp, ObserveWithdrawal: func(until time.Time) { warning <- until }})
 		addr := listener.Addr().(*net.TCPAddr)
-		db.Host, db.Port = addr.IP.String(), uint16(addr.Port)
+		local := db.Copy()
+		local.Host, local.Port = addr.IP.String(), uint16(addr.Port)
 		t.Log("connector ready in", time.Since(start))
-		return stop
+		return local, stop
 	}
-	open := func() *pgx.Conn {
+	open := func(local *pgx.ConnConfig) *pgx.Conn {
 		t.Helper()
 		call, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		conn, err := pgx.ConnectConfig(call, db.Copy())
+		conn, err := pgx.ConnectConfig(call, local.Copy())
 		if err != nil {
 			t.Fatal("PostgreSQL connect", err)
 		}
@@ -281,15 +296,16 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 		}
 		return conn
 	}
-	stop := connect()
+	local, stop := connect("")
 	defer stop()
-	a := open()
+	a := open(local)
 	defer a.Close(ctx)
 	transaction := newPostgresContinuityProbe(t, ctx, a)
 	transaction.check(t, ctx)
 	first := readRebindingObservation(t, f, svc.Id)
 	t.Log("transaction started", first.runID, "backend", transaction.pid)
 	if compute == "ecs" {
+		exerciseHTTP(false)
 		_, err = ecs.NewFromConfig(cfg).UpdateService(ctx, &ecs.UpdateServiceInput{Cluster: &name, Service: &name, ForceNewDeployment: true})
 		if err != nil {
 			t.Fatal(err)
@@ -306,16 +322,25 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 			t.Fatal(err)
 		}
 		stop()
-		labWait(t, 3*time.Minute, "idle VM relinquishing authority", func(ctx context.Context) (bool, error) {
-			var draining bool
-			err := f.inspect.QueryRowContext(ctx, `SELECT draining_at IS NOT NULL FROM control.microvm_activations`).Scan(&draining)
-			return draining, err
+		vms := lambdamicrovms.NewFromConfig(cfg)
+		labWait(t, 3*time.Minute, "first VM idle and terminated", func(ctx context.Context) (bool, error) {
+			var id string
+			err := f.inspect.QueryRowContext(ctx, `SELECT microvm_id FROM control.microvm_activations WHERE draining_at IS NOT NULL AND terminated_at IS NULL`).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			vm, err := vms.GetMicrovm(ctx, &lambdamicrovms.GetMicrovmInput{MicrovmIdentifier: &id})
+			return err == nil && aws.ToString(vm.MicrovmId) == id && vm.State == vmtypes.MicrovmStateTerminated, err
 		})
-		t.Log("VM drained; next selection must observe termination before replacement")
-		stop = connect()
+		t.Log("first VM terminated; public HTTP must observe termination before replacement")
+		exerciseHTTP(true)
+		local, stop = connect("")
 		defer stop()
 	}
-	b := open()
+	b := open(local)
 	defer b.Close(ctx)
 	replacement := newPostgresContinuityProbe(t, ctx, b)
 	replacement.check(t, ctx)
@@ -325,16 +350,25 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 	var publishers, orders, instances int
 	if err = f.inspect.QueryRowContext(ctx, `SELECT count(DISTINCT r.publisher_identity_id),count(DISTINCT o.id),count(DISTINCT p.compute_id)
 		FROM control.service_runs r JOIN control.integration_publishers p ON p.publisher_identity_id=r.publisher_identity_id
-		LEFT JOIN control.acme_orders o ON o.service_run_id=r.id WHERE r.service_id=$1`, svc.Id).Scan(&publishers, &orders, &instances); err != nil || publishers != 2 || instances != 2 || orders != 1 {
+		LEFT JOIN control.acme_orders o ON o.service_run_id=r.id WHERE r.service_id IN (
+			SELECT service_id FROM control.applied_project_services WHERE deployment_id=(
+				SELECT deployment_id FROM control.applied_project_services WHERE service_id=$1))`, svc.Id).Scan(&publishers, &orders, &instances); err != nil || publishers != 2 || instances != 2 || orders != 1 {
 		t.Fatal("expected two AWS publishers and one certificate order", publishers, instances, orders, err)
 	}
 	if compute == "ecs" {
+		oldTask := checkLabDrain(t, f, cfg, name, first.runID)
 		transaction.check(t, ctx)
 		transaction.commit(t, ctx)
 		if err = a.Close(ctx); err != nil {
 			t.Fatal(err)
 		}
-		waitLabService(t, cfg, name)
+		waitLabTaskStopped(t, cfg, name, oldTask)
+		waitLabService(t, cfg, name, 1)
+		exerciseHTTP(false)
+		exerciseLabScale(t, f, cfg, name, svc.Id, func(pin string) (*pgx.Conn, func()) {
+			pinned, stop := connect(pin)
+			return open(pinned), stop
+		})
 	}
 	replacement.check(t, ctx)
 	replacement.commit(t, ctx)

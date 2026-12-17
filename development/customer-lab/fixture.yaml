@@ -9,6 +9,10 @@ Parameters:
   Run:
     Type: String
     AllowedPattern: "[a-z0-9]{6,12}"
+  ZoneId:
+    Type: String
+    Description: Availability Zone ID supporting both Lambda MicroVMs and ARM64 Fargate
+    AllowedPattern: "[a-z0-9]+-az[0-9]+"
 Resources:
   Network:
     Type: AWS::EC2::VPC
@@ -20,6 +24,7 @@ Resources:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref Network
+      AvailabilityZoneId: !Ref ZoneId
       CidrBlock: 10.84.0.0/24
   Internet:
     Type: AWS::EC2::InternetGateway
@@ -79,6 +84,10 @@ Resources:
           ToPort: 5432
           SourceSecurityGroupId: !Ref Clients
         - IpProtocol: tcp
+          FromPort: 8443
+          ToPort: 8443
+          SourceSecurityGroupId: !Ref Clients
+        - IpProtocol: tcp
           FromPort: 9444
           ToPort: 9445
           SourceSecurityGroupId: !Ref Clients
@@ -134,8 +143,14 @@ Resources:
                 Action: lambda:InvokeFunction
                 Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:tnl-vm-${Run}-Launcher-*"
               - Effect: Allow
-                Action: [ecs:UpdateService, ecs:DescribeServices]
+                Action: lambda:GetMicrovm
+                Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:microvm-image:tnl-vm-${Run}"
+              - Effect: Allow
+                Action: [ecs:UpdateService, ecs:DescribeServices, ecs:ListServiceDeployments]
                 Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/tnl-ecs-${Run}/tnl-ecs-${Run}"
+              - Effect: Allow
+                Action: [ecs:GetTaskProtection, ecs:DescribeTasks]
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task/tnl-ecs-${Run}/*"
               - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub "arn:aws:s3:::${Artifacts}/fixture/${Run}.json"

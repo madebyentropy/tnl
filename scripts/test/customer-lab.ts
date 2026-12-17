@@ -14,6 +14,7 @@ const { values } = parseArgs({
   options: {
     bucket: { type: "string" },
     account: { type: "string" },
+    zone: { type: "string" },
   },
 });
 const run = randomBytes(6).toString("hex");
@@ -40,8 +41,23 @@ const account = z
   .string()
   .regex(/^\d{12}$/)
   .parse(values.account);
+const zone = z
+  .string()
+  .regex(/^[a-z0-9]+-az[0-9]+$/)
+  .parse(values.zone);
 if (capture("sts", "get-caller-identity", "--query", "Account") !== account)
   throw new Error("Select the customer-lab AWS profile");
+if (
+  capture(
+    "ec2",
+    "describe-availability-zones",
+    "--zone-ids",
+    zone,
+    "--query",
+    "AvailabilityZones[0].State",
+  ) !== "available"
+)
+  throw new Error(`Select an available customer-lab zone instead of ${zone}`);
 const owner = ["--expected-bucket-owner", account];
 aws("s3api", "head-bucket", "--bucket", bucket, ...owner);
 const uri = z
@@ -57,7 +73,7 @@ const uri = z
       "repositories[0].repositoryUri",
     ),
   );
-console.log(`Building ${network} in ${account}`);
+console.log(`Building ${network} in ${account}, ${zone}`);
 function build() {
   const flags = ["-trimpath", "-ldflags=-s -w"];
   const env = { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: "arm64" };
@@ -169,6 +185,7 @@ function waitStack(stack: string, action: "create" | "delete") {
 }
 const networkId = createStack(network, "development/customer-lab/fixture.yaml", {
   Run: run,
+  ZoneId: zone,
   Artifacts: bucket,
   Image: `${uri}@${fixtureImage}`,
 });

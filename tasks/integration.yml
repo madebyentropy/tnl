@@ -226,6 +226,18 @@ tasks:
           RESULTS: '{{default "bench-results/ingress-nat" .RESULTS}}'
           SHARD: '{{default "1/1" .SHARD}}'
 
+  network-nightly:
+    desc: Run longer connector and ingress network changes on retained application sessions
+    env:
+      SCENARIO: '{{default "nightly" .SCENARIO}}'
+      RESULTS: '{{default "bench-results/network-nightly" .RESULTS}}'
+      COUNT: '{{default "1" .COUNT}}'
+      NETWORK_SUITE: '{{.SUITE | default ""}}'
+      NETWORK_SEED: '{{.SEED | default ""}}'
+      NETWORK_REPLAY: '{{.REPLAY | default ""}}'
+    cmds:
+      - '{{.HARNESS}} connector-nat --tnl-network-suite="$NETWORK_SUITE" --tnl-network-seed="$NETWORK_SEED" --tnl-network-replay="$NETWORK_REPLAY"'
+
   connector-direct:nat:
     desc: Check verified Linux NAT profiles and retained TCP/PostgreSQL sessions (SCENARIO=all, COUNT=1, SHARD=1/4)
     vars:

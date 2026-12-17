@@ -43,9 +43,11 @@ func selectConnectorNATCases(selected, value string) ([]connectorNATCase, error)
 	inventory := connectorNATCases()
 	if selected == "ingress" || strings.HasPrefix(selected, "ingress-") {
 		inventory = ingressNATCases()
+	} else if selected == "nightly" || strings.HasPrefix(selected, "nightly-") {
+		inventory = nightlyNATCases()
 	}
 	for _, c := range inventory {
-		if selected == "" || selected == "all" || selected == "ingress" || selected == c.Name {
+		if selected == "" || selected == "all" || selected == "ingress" || selected == "nightly" || selected == c.Name {
 			cases = append(cases, c)
 		}
 	}

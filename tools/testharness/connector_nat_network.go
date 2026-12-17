@@ -81,6 +81,10 @@ func connectorNATRules(prefix, profile string, side, revision int) (string, erro
 	if !connectorNATProfileValid(profile) || (side != 0 && side != 1) || revision < 0 || revision > 1 {
 		return "", errors.New("invalid connector NAT profile, side, or revision")
 	}
+	return connectorNATRouterRules(prefix, profile, side, revision), nil
+}
+
+func connectorNATRouterRules(prefix, profile string, side, revision int) string {
 	lan := fmt.Sprintf("%s.%d.10", prefix, side+1)
 	wan := fmt.Sprintf("%s.0.%d", prefix, side+2)
 	translation := 0x4000 + revision*0x2000
@@ -198,7 +202,7 @@ table inet fence {
 		}
 	}
 	fmt.Fprintf(&nat, "  ip saddr %s counter snat to %s\n }\n}\n", lan, wan)
-	return "flush ruleset\n" + filter.String() + nat.String(), nil
+	return "flush ruleset\n" + filter.String() + nat.String()
 }
 
 func (h *connectorNATLab) nft(ctx context.Context, service, rules string) error {
@@ -263,7 +267,7 @@ ip -6 route replace unreachable default
 	return nil
 }
 
-func (h *connectorNATLab) routerDrops(ctx context.Context, router, name string) (uint64, error) {
+func (h *connectorNATLab) routerPackets(ctx context.Context, router, name string) (uint64, error) {
 	output, err := h.exec(ctx, router, "nft", "-j", "list", "counter", "inet", "fence", name)
 	if err != nil {
 		return 0, err
@@ -284,7 +288,15 @@ func (h *connectorNATLab) routerDrops(ctx context.Context, router, name string) 
 			return entry.Counter.Packets, nil
 		}
 	}
-	return 0, fmt.Errorf("%s missing drop counter %s", router, name)
+	return 0, fmt.Errorf("%s missing packet counter %s", router, name)
+}
+
+// replace through a different handle to discard old filters and queue counters.
+func netemQueue(shape string) string {
+	return fmt.Sprintf(`tc qdisc replace dev "$dev" root handle 99: pfifo
+tc qdisc replace dev "$dev" root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+tc qdisc replace dev "$dev" parent 1:3 handle 30: netem %s
+`, shape)
 }
 
 func (h *connectorNATLab) action(ctx context.Context, action string) error {
@@ -294,7 +306,7 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 		if action == "block" {
 			rules += fmt.Sprintf("add rule inet fence faults ip daddr %s.0.3 meta l4proto udp counter name fault_drop drop\nadd rule inet fence faults ip saddr %s.0.3 meta l4proto udp counter name fault_drop drop\n", h.prefix, h.prefix)
 		} else {
-			drops, err := h.routerDrops(ctx, "router-a", "fault_drop")
+			drops, err := h.routerPackets(ctx, "router-a", "fault_drop")
 			if err != nil {
 				return err
 			}
@@ -386,8 +398,7 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 				if action == "quality-recover" {
 					shape = "delay 100ms"
 				}
-				// replace through a different handle to discard old filters.
-				script += fmt.Sprintf("tc qdisc replace dev \"$dev\" root handle 99: pfifo\ntc qdisc replace dev \"$dev\" root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\ntc qdisc replace dev \"$dev\" parent 1:3 handle 30: netem %s\n", shape)
+				script += netemQueue(shape)
 				destinations := []string{peer}
 				priority := 1
 				if action == "quality-loss" {
@@ -411,6 +422,9 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 	case "evidence":
 		return h.evidence(ctx)
 	default:
+		if h.testCase.Exercise != "" {
+			return h.nightlyAction(ctx, action)
+		}
 		return fmt.Errorf("unknown connector NAT action %q", action)
 	}
 }

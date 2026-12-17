@@ -32,6 +32,9 @@ const (
 type harnessArguments struct {
 	TestShard      string
 	BuildDirectory string
+	NetworkSeed    string
+	NetworkSuite   string
+	NetworkReplay  string
 	Service        string
 	Command        []string
 }
@@ -51,7 +54,7 @@ func parseHarnessArguments(arguments []string) (harnessArguments, error) {
 		return nil
 	}})
 	for _, suite := range []string{"postgres", "postgres-pooler", "postgres-tls", "mysql", "mysql-tls", "redis", "deployment-database", "connector-wasm", "connections", "dns", "runtime", "publisher-install", "connector-nat"} {
-		root.AddCommand(&cobra.Command{Use: suite, RunE: func(cmd *cobra.Command, args []string) error {
+		command := &cobra.Command{Use: suite, RunE: func(cmd *cobra.Command, args []string) error {
 			parsed.Service = suite
 			switch suite {
 			case "connector-nat":
@@ -70,7 +73,13 @@ func parseHarnessArguments(arguments []string) (harnessArguments, error) {
 			}
 			_, err := parseTestShard(parsed.TestShard)
 			return err
-		}})
+		}}
+		if suite == "connector-nat" {
+			command.Flags().StringVar(&parsed.NetworkSeed, "tnl-network-seed", "", "Seed for mixed network scenarios.")
+			command.Flags().StringVar(&parsed.NetworkSuite, "tnl-network-suite", "", "Run one nightly network suite.")
+			command.Flags().StringVar(&parsed.NetworkReplay, "tnl-network-replay", "", "Replay a saved network trace.")
+		}
+		root.AddCommand(command)
 	}
 	root.SetArgs(arguments)
 	err := root.Execute()

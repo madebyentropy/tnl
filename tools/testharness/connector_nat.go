@@ -24,6 +24,8 @@ import (
 type connectorNATCase struct {
 	Name, Connector, Publisher, Topology, Fault string
 	PathSelection, Quality                      string
+	Exercise                                    string
+	Trace                                       *networkTrace
 	Direct                                      bool
 	Ingress                                     bool
 }
@@ -143,7 +145,7 @@ func runConnectorNAT(ctx context.Context, root string, arguments harnessArgument
 			return errors.New("COUNT must be between 1 and 20")
 		}
 	}
-	cases, err := selectConnectorNATCases(os.Getenv("SCENARIO"), arguments.TestShard)
+	cases, err := planNATCases(root, os.Getenv("SCENARIO"), arguments)
 	if err != nil {
 		return err
 	}
@@ -172,13 +174,19 @@ func runConnectorNAT(ctx context.Context, root string, arguments harnessArgument
 	}()
 	for round := range count {
 		for _, c := range cases {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(result, err)
+			}
 			fmt.Printf("connector NAT round=%d scenario=%s\n", round+1, c.Name)
 			if err := runConnectorNATCase(ctx, root, image, c, round); err != nil {
-				return fmt.Errorf("connector NAT %s round %d: %w", c.Name, round+1, err)
+				result = errors.Join(result, fmt.Errorf("connector NAT %s round %d: %w", c.Name, round+1, err))
+				if c.Exercise == "" {
+					return result
+				}
 			}
 		}
 	}
-	return nil
+	return result
 }
 
 func runConnectorNATCase(parent context.Context, root, image string, c connectorNATCase, round int) (result error) {
@@ -214,6 +222,16 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 	if err := os.MkdirAll(results, 0o700); err != nil {
 		return err
 	}
+	if c.Trace != nil {
+		fmt.Printf("network scenario=%s seed=%d replay=%s\n", c.Name, c.Trace.Seed, filepath.Join(results, "trace.json"))
+		data, err := json.MarshalIndent(c.Trace, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(results, "trace.json"), data, 0o600); err != nil {
+			return err
+		}
+	}
 	h := &connectorNATLab{root: root, image: image, private: private, results: results, project: "tnl-nat-" + hex.EncodeToString(nonce[:]), prefix: fmt.Sprintf("10.%d", 80+int(nonce[0])%150), processes: make(map[string]*connectorNATProcess), testCase: c}
 	lease, err := h.reservePrefix(ctx, int(nonce[0])%150)
 	if err != nil {
@@ -244,6 +262,12 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 	h.env = append(os.Environ(), "NAT_IMAGE="+image, "NAT_PRIVATE="+private, "NAT_PREFIX="+h.prefix, "NAT_V6="+strings.Split(h.prefix, ".")[1])
 	defer func() { result = errors.Join(result, h.phase("cleanup", h.close)) }()
 	manifest := map[string]any{"Name": c.Name, "Connector": c.Connector, "Publisher": c.Publisher, "Topology": c.Topology, "Fault": c.Fault, "Direct": c.Direct, "Prefix": h.prefix, "PathSelection": c.PathSelection, "Quality": c.Quality, "Ingress": c.Ingress}
+	if c.Exercise != "" {
+		manifest["Exercise"] = c.Exercise
+	}
+	if c.Trace != nil {
+		manifest["Conditions"] = c.Trace.Steps
+	}
 	if err := h.write("scenario.json", manifest); err != nil {
 		return err
 	}
@@ -313,7 +337,7 @@ func (h *connectorNATLab) preflight(ctx context.Context) error {
 			return err
 		}
 		if checkFlush {
-			drops, err := h.routerDrops(ctx, "router-a", "unmapped_udp")
+			drops, err := h.routerPackets(ctx, "router-a", "unmapped_udp")
 			if err != nil {
 				return err
 			}
@@ -380,6 +404,9 @@ func (h *connectorNATLab) preflight(ctx context.Context) error {
 	}
 	if err := h.clearProbeState(ctx); err != nil {
 		return err
+	}
+	if h.testCase.Exercise == "handoff" {
+		return h.prepareHandoff(ctx)
 	}
 	return nil
 }
@@ -641,7 +668,7 @@ func (h *connectorNATLab) close() error {
 		}
 		failures = append(failures, os.WriteFile(filepath.Join(h.results, service+"-network.log"), []byte(output), 0o600))
 	}
-	for _, name := range []string{"scenario.json", "connector.connectivity", "publisher.connectivity", "publisher.transports", "ingress.admission", "ingress.source", "topology-preflight-connector.json", "topology-preflight-publisher.json"} {
+	for _, name := range []string{"scenario.json", "timeline.json", "connector.connectivity", "publisher.connectivity", "publisher.transports", "ingress.admission", "ingress.source", "topology-preflight-connector.json", "topology-preflight-publisher.json"} {
 		data, err := os.ReadFile(filepath.Join(h.private, name))
 		if os.IsNotExist(err) {
 			continue

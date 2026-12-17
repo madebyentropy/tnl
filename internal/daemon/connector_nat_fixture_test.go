@@ -41,8 +41,13 @@ type connectorNATScenario struct {
 	Name, Connector, Publisher, Topology, Fault, Prefix string
 	PathSelection                                       pathselection.Mode
 	Quality                                             string
-	Direct                                              bool
-	Ingress                                             bool
+	Exercise                                            string
+	Conditions                                          []struct {
+		Name    string
+		Seconds int
+	}
+	Direct  bool
+	Ingress bool
 }
 
 func connectorNATWrite(t *testing.T, name string, value any) {
@@ -96,7 +101,10 @@ func connectorNATAwait(t *testing.T, ctx context.Context, name string, value any
 	}
 }
 
-type connectorNATNetwork struct{ sequence int }
+type connectorNATNetwork struct {
+	sequence int
+	timeline []networkInterval
+}
 
 func (n *connectorNATNetwork) apply(t *testing.T, ctx context.Context, action string) {
 	t.Helper()

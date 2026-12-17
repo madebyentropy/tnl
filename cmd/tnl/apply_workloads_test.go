@@ -86,6 +86,14 @@ func TestApplyDryRunDoesNotWriteWorkloadBinding(t *testing.T) {
 			body = authorityv1.DomainPage{}
 		case "GET /v1/projects/" + source.Key + "/configuration":
 			body = controlv1.AppliedProjectConfiguration{SourceFingerprint: source.Fingerprint, Revision: 1}
+		case "GET /v1/integrations":
+			if r.URL.Query().Get("team_id") != statusTestTeamOne {
+				t.Error("checked integration access on another team")
+			}
+			body = controlv1.IntegrationPage{Integrations: []controlv1.Integration{{
+				TeamId: statusTestTeamOne, Spec: controlv1.IntegrationSpec{Name: "office", Provider: "host", Compute: "host"},
+				Paired: true, CanUse: true,
+			}}}
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusBadRequest)
@@ -107,6 +115,7 @@ func TestApplyDryRunDoesNotWriteWorkloadBinding(t *testing.T) {
 	}
 	var preview applyDiff
 	if err := json.Unmarshal(output.Bytes(), &preview); err != nil || preview.Base != 1 ||
+		preview.Infrastructure == nil || preview.Infrastructure.Integration != "office" || preview.Infrastructure.Approval != "approved" ||
 		!slices.ContainsFunc(preview.Changes, func(change applyChange) bool {
 			return change.Resource == "workload" && change.Name == "build"
 		}) {

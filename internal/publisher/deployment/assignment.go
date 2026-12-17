@@ -4,6 +4,7 @@ package deployment
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
-	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
@@ -40,10 +40,6 @@ type AssignmentPublisher struct {
 	ServerDiscovery ServerDiscovery
 	ShutdownContext context.Context
 	PathSelection   pathselection.Mode
-}
-
-type ServerDiscovery interface {
-	Discovery(context.Context) (controlv1.ControlDiscovery, error)
 }
 
 func (AssignmentPublisher) String() string   { return "deployment publications" }
@@ -163,14 +159,59 @@ func (p AssignmentPublisher) publish(ctx context.Context, assignment controlv1.D
 	return targetplan.PublishPrivate(ctx, plan, run)
 }
 
-func assignmentTraffic(assignment controlv1.DeploymentPublisherServiceAssignment) *trafficlimits.Selection {
-	selected := assignment.Configuration.Traffic
-	if selected == nil {
-		return nil
+type IntegrationRuntime struct {
+	IntegrationProcess
+	host *Host
+	Demo *demo.Options
+}
+
+func (r IntegrationRuntime) ServeApps(ctx context.Context, project, environment string, serve func(context.Context, *AppPublisher) error) (result error) {
+	if r.host == nil || r.Demo != nil {
+		return ErrAssignment
 	}
-	return &trafficlimits.Selection{
-		Connections: selected.Connections, Rate: selected.Rate, RatePer: selected.RatePer, Burst: selected.Burst,
-		UploadBytes: selected.UploadBytes, DownloadBytes: selected.DownloadBytes,
-		TotalConnections: selected.TotalConnections, TotalUploadBytes: selected.TotalUploadBytes, TotalDownloadBytes: selected.TotalDownloadBytes,
+	process, err := r.host.track(ctx, &r)
+	if err != nil {
+		return err
 	}
+	defer func() { result = errors.Join(result, process.close()) }()
+	return r.IntegrationProcess.ServeApps(ctx, project, environment, serve)
+}
+
+// Serve composes socket targets and their native discovery and host state.
+func (r IntegrationRuntime) Serve(ctx context.Context) (result error) {
+	if r.host != nil {
+		process, err := r.host.track(ctx, &r)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, process.close()) }()
+	}
+	resolver, err := publisherdiscovery.New(nil, publisherdiscovery.Options{})
+	if err != nil {
+		return err
+	}
+	defer resolver.Close()
+	p := AssignmentPublisher{ServerDiscovery: r.Control, Discovery: resolver, Demo: r.Demo}
+	if r.Demo != nil {
+		// the demo toolbar keeps its feedback in host state. service TLS
+		// still uses the assignment's certificate store.
+		if r.host == nil {
+			return ErrAssignment
+		}
+		db, err := clientstate.Open(ctx, r.host.StateDir)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, db.Close()) }()
+		p.State, err = db.Server(ctx, r.Control.ControlURL())
+		if err != nil {
+			return err
+		}
+	}
+	return r.serve(ctx, func(ctx context.Context, a controlv1.DeploymentPublisherServiceAssignment, run publisherservice.RunConfig, native *publisheridentity.Native) error {
+		if p.State != nil {
+			run.State = p.State
+		}
+		return p.publish(ctx, a, nil, run, native)
+	})
 }

@@ -436,12 +436,12 @@ func testHTTPAssignment(t *testing.T, restricted bool, browserLogin *bool, dispo
 			env:        controlv1.AssignedEnvironment{Project: "test", Name: member.DeploymentName, Revision: 1, AssignmentId: scope.AssignmentId, EnvironmentId: scope.EnvironmentId, Services: []controlv1.DeploymentPublisherServiceAssignment{assignment}},
 			registered: func(k publisherproof.PublicKey) { proofMu.Lock(); public = k; proofMu.Unlock() },
 		}
-		serve = (publisherdeployment.IntegrationRuntime{Control: assigned, Authority: authority, Reference: id(opaqueid.IntegrationSetupPrefix), Certificates: records,
+		serve = (publisherdeployment.IntegrationRuntime{IntegrationProcess: publisherdeployment.IntegrationProcess{Control: assigned, Authority: authority, Reference: id(opaqueid.IntegrationSetupPrefix), Certificates: records,
 			Evidence: func(_ context.Context, origin string, r controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
 				return integrationproof.HostPublisher(origin, r, key, at)
 			},
 			Observe: func(s publisherdeployment.IntegrationStatus) { observe(s.Current && s.Ready == 1) },
-		}).Serve
+		}}).Serve
 	} else {
 		database, err := clientstate.OpenWithOptions(t.Context(), filepath.Join(t.TempDir(), "state"), clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
 		if err != nil {

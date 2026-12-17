@@ -6,11 +6,11 @@ import type { WasmPublisherHost } from "../connector/wasm_abi.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type { NamedPublicationOptions, Publication } from "../publisher/publication.js";
 import {
-  bindEnrollment,
-  enrollmentSourceSchema,
-  type PublisherEnrollment,
-} from "../enrollment_source.js";
-import { serviceNameSchema } from "../values.js";
+  httpsOriginSchema,
+  publisherEnvironmentSchema,
+  publisherProjectSchema,
+  serviceNameSchema,
+} from "../values.js";
 import {
   publisherResourcesSchema,
   publisherResourceSelection,
@@ -26,23 +26,27 @@ import {
   type PortablePublication,
 } from "./publication.js";
 
-export type { PublisherEnrollment } from "../enrollment_source.js";
+export interface AppAuthorization {
+  readonly project: string;
+  readonly environment: string;
+  readonly controlUrl: string;
+  /** public installation reference from the paired host. */
+  readonly reference: string;
+  /** forward each signed registration to the app's authenticated backend. */
+  readonly authorize: (registration: string, signal: AbortSignal) => Promise<string>;
+}
 
-export interface PublisherOptions {
+export interface PublisherOptions extends AppAuthorization {
   readonly pathSelection?: PathSelection;
   readonly resources?: PublisherResources;
-  readonly controlUrl?: string;
-  /** stable origin-local identity slot; defaults to "default". */
-  readonly instance?: string;
-  /** needed only on first enrollment or while recovering a lost redemption. */
-  readonly enrollment?: PublisherEnrollment;
   readonly publisherStorage?: PublisherStorage;
   readonly signal?: AbortSignal;
 }
 
-export interface EnrolledPublisher {
+export interface Publisher {
+  readonly closed: boolean;
   readonly publisherIdentityID: string;
-  readonly deploymentID: string;
+  readonly environmentID: string;
   readonly controlUrl: string;
   publish(
     name: string,
@@ -50,32 +54,32 @@ export interface EnrolledPublisher {
     options?: NamedPublicationOptions,
   ): Promise<Publication>;
   close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
-interface RawEnrolledPublisher {
+interface RawPublisher {
   readonly publisherIdentityID: string;
-  readonly deploymentID: string;
+  readonly environmentID: string;
   readonly controlUrl: string;
+  readonly closed: Promise<unknown>;
   publish(optionsJSON: string, host: WasmPublisherHost): Promise<unknown>;
   close(): Promise<unknown>;
 }
 
-function isEnrolledPublisher(value: unknown): value is RawEnrolledPublisher {
+function isPublisher(value: unknown, controlUrl: string): value is RawPublisher {
   return (
     typeof value === "object" &&
     value !== null &&
     "publisherIdentityID" in value &&
     typeof value.publisherIdentityID === "string" &&
     /^pub_[A-Za-z0-9]{22}$/.test(value.publisherIdentityID) &&
-    "deploymentID" in value &&
-    typeof value.deploymentID === "string" &&
-    /^dpl_[A-Za-z0-9]{22}$/.test(value.deploymentID) &&
+    "environmentID" in value &&
+    typeof value.environmentID === "string" &&
+    /^dpl_[A-Za-z0-9]{22}$/.test(value.environmentID) &&
     "controlUrl" in value &&
-    typeof value.controlUrl === "string" &&
-    (() => {
-      const url = URL.parse(value.controlUrl);
-      return url?.protocol === "https:" && url.origin === value.controlUrl;
-    })() &&
+    value.controlUrl === controlUrl &&
+    "closed" in value &&
+    value.closed instanceof Promise &&
     "publish" in value &&
     typeof value.publish === "function" &&
     "close" in value &&
@@ -83,12 +87,16 @@ function isEnrolledPublisher(value: unknown): value is RawEnrolledPublisher {
   );
 }
 
-const enrollmentSchema = z.strictObject({
+export const appSelectionSchema = z.strictObject({
+  project: publisherProjectSchema,
+  environment: publisherEnvironmentSchema,
+  controlUrl: httpsOriginSchema.refine((value) => value.length <= 2048),
+  reference: z.string().regex(/^setup_[A-Za-z0-9]{22}$/),
+});
+const publisherSchema = appSelectionSchema.extend({
   pathSelection: pathSelectionSchema.exactOptional(),
   resources: publisherResourcesSchema.exactOptional(),
-  controlUrl: z.url().max(2048).exactOptional(),
-  instance: serviceNameSchema.exactOptional(),
-  enrollment: enrollmentSourceSchema.exactOptional(),
+  authorize: z.custom<AppAuthorization["authorize"]>((value) => typeof value === "function"),
   publisherStorage: z
     .custom<PublisherStorage>(
       (v) =>
@@ -109,25 +117,19 @@ const enrollmentSchema = z.strictObject({
 
 const owners = new WeakSet<object>();
 
-export function isEnrolledOwner(owner: object): owner is EnrolledPublisher {
+export function isPublisherOwner(owner: object): owner is Publisher {
   return owners.has(owner);
 }
 
-// the go identity owner keeps signing material in opaque durable records.
-// this wrapper owns the runtime and joins publications before releasing its
-// cross-tab identity lock. it grants neither management nor connector access.
-export async function enrollPortablePublisher(
+// only certificate records outlive this runtime. the go process owns the
+// signing key until every run and assignment watch has joined.
+export async function openPortablePublisher(
   options: PublisherOptions,
   loadPublisher: () => ReturnType<typeof loadWasm>,
-): Promise<EnrolledPublisher> {
-  const parsed = enrollmentSchema.safeParse(options);
+): Promise<Publisher> {
+  const parsed = publisherSchema.safeParse(options);
   if (!parsed.success) throw new TnlError("sdk.configuration_invalid");
   const selected = parsed.data;
-  if (selected.controlUrl !== undefined) {
-    const server = new URL(selected.controlUrl);
-    if (server.protocol !== "https:" || server.origin !== selected.controlUrl)
-      throw new TnlError("sdk.configuration_invalid");
-  }
   const lifetime = new AbortController();
   const signal =
     selected.signal === undefined
@@ -139,7 +141,7 @@ export async function enrollPortablePublisher(
     selected.publisherStorage ?? (ownedStorage = createBrowserPublisherStorage()),
   );
   let runtime: Awaited<ReturnType<typeof loadWasm>> | undefined;
-  let raw: RawEnrolledPublisher | undefined;
+  let raw: RawPublisher | undefined;
   let invalid: { close(): Promise<unknown> } | undefined;
   let closed = false;
   let closing: Promise<void> | undefined;
@@ -195,24 +197,28 @@ export async function enrollPortablePublisher(
   try {
     runtime = await loadPublisher();
     signal.throwIfAborted();
-    if (typeof runtime.bridge.enrollPublisher !== "function")
-      throw new TnlError("sdk.wasm_invalid");
-    const value = await runtime.bridge.enrollPublisher(
+    if (typeof runtime.bridge.openPublisher !== "function") throw new TnlError("sdk.wasm_invalid");
+    const value = await runtime.bridge.openPublisher(
       JSON.stringify({
-        ...(selected.controlUrl === undefined ? {} : { control_url: selected.controlUrl }),
-        instance: selected.instance ?? "default",
+        project: selected.project,
+        environment: selected.environment,
+        control_url: selected.controlUrl,
+        reference: selected.reference,
         ...(selected.pathSelection === undefined ? {} : { path_selection: selected.pathSelection }),
       }),
       {
         storage,
         controlFetch: globalThis.fetch.bind(globalThis),
         signal,
-        ...(selected.enrollment === undefined
-          ? {}
-          : { enrollment: bindEnrollment(selected.enrollment, signal) }),
+        async authorize(request, attempt) {
+          const reply = await selected.authorize(request, AbortSignal.any([signal, attempt]));
+          if (typeof reply !== "string" || reply.length > 16_384)
+            throw new TnlError("sdk.response_invalid");
+          return reply;
+        },
       },
     );
-    if (!isEnrolledPublisher(value)) {
+    if (!isPublisher(value, selected.controlUrl)) {
       if (
         typeof value === "object" &&
         value !== null &&
@@ -228,9 +234,13 @@ export async function enrollPortablePublisher(
     const owner = value;
     signal.throwIfAborted();
     signal.addEventListener("abort", aborted, { once: true });
-    const handle: EnrolledPublisher = Object.freeze({
+    void owner.closed.then(aborted, aborted);
+    const handle: Publisher = Object.freeze({
+      get closed() {
+        return closed;
+      },
       publisherIdentityID: raw.publisherIdentityID,
-      deploymentID: raw.deploymentID,
+      environmentID: raw.environmentID,
       controlUrl: raw.controlUrl,
       async publish(
         name: string,
@@ -266,6 +276,7 @@ export async function enrollPortablePublisher(
         return work;
       },
       close,
+      [Symbol.asyncDispose]: close,
     });
     owners.add(handle);
     return handle;

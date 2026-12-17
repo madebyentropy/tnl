@@ -2,13 +2,13 @@ import "../validation.ts";
 import { WASM_PATH, parseRelease, readJSON } from "../release.ts";
 import { serveRelease } from "./serving.ts";
 import { RequestActivity } from "./activity.ts";
-import { CREDENTIALS_PATH, enrollmentKey } from "../enrollment.ts";
+import { CREDENTIALS_PATH, hostEvidence } from "../enrollment.ts";
 import { REPLACE_BEFORE_MS, hostTarget, turnLength } from "../policy.ts";
 import { hostCommand, type HostStart, type HostUpdate } from "./messages.ts";
 import { peerServer, readPeers } from "../peers/http.ts";
 import { startPublisher } from "./publish.ts";
 import { chooseCertificate, describeCertificate } from "./certificate.ts";
-import { request, requireStatus } from "../network.ts";
+import { request, requireStatus, retryOnce } from "../network.ts";
 import {
   canceledBy,
   HostingFailure,
@@ -120,28 +120,37 @@ async function host(command: HostStart) {
       (runID, diagnostic) => emit({ type: "admission_diagnostic", runID, diagnostic }),
     );
     const supplied = chooseCertificate(command.inherited, command.bootstrap, Date.now());
+    let renewal = false;
     stage = "publisher_start";
     running = await startPublisher(
       command.config,
-      async (signal) => {
-        stage = "enrollment";
+      async (registration, signal) => {
+        if (!renewal) stage = "enrollment";
         try {
-          const response = await request(new URL(CREDENTIALS_PATH, command.pageOrigin), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              releaseID: release.id,
-              requestID,
-              bootstrap: command.bootstrap,
-              inviter: command.firstHostToContact?.origin,
-            }),
-            signal,
+          // a lost response can be retried with the same invitation and key.
+          // a refusal must never turn a renewal back into a new admission.
+          const body = JSON.stringify({
+            releaseID: release.id,
+            registration,
+            renewal,
+            requestID,
+            bootstrap: command.bootstrap,
+            inviter: command.firstHostToContact?.origin,
           });
-          const key = enrollmentKey.parse(
-            await readJSON(await requireStatus(response), 1024, signal),
-          );
-          stage = "publisher_start";
-          return key;
+          const evidence = await retryOnce(signal, async () => {
+            const response = await request(new URL(CREDENTIALS_PATH, command.pageOrigin), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body,
+              signal,
+            });
+            return hostEvidence.parse(
+              await readJSON(await requireStatus(response), 16_384, signal),
+            );
+          });
+          if (!renewal) stage = "publisher_start";
+          renewal = true;
+          return JSON.stringify(evidence);
         } catch (cause) {
           throw hostingFailure("enrollment", cause);
         }

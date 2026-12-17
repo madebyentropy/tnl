@@ -2,18 +2,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, expectTypeOf, test } from "vitest";
-import type { Deployment } from "../../src/internal/connector/client.js";
+import type { Publisher } from "../../src/browser.js";
 import {
   DurableObjectPublisher,
   createDurableObjectPublisherStorage,
   type DurableObjectPublisherOptions,
-  type DurablePublisherDeployment,
+  type DurablePublisher,
 } from "../../src/durable-object.js";
 import type { FetchHandler } from "../../src/internal/publisher/fetch_types.js";
 import type {
   NamedPublicationOptions,
   Publication,
-  TemporaryPublicationOptions,
 } from "../../src/internal/publisher/publication.js";
 import { portableDeferred, portableSQLite } from "../helpers/portable-sqlite.js";
 
@@ -29,20 +28,22 @@ function sqlite(filename?: string) {
   return fixture;
 }
 const configuration = {
-  project: "project",
-  deployment: "preview",
+  project: "team/project",
+  environment: "preview",
+  controlUrl: "https://control.example.test",
+  reference: `setup_${"a".repeat(22)}`,
   service: "app",
   options: { telemetry: false },
 } as const;
 const intentKey = "@tnl/publisher-owner/v1";
 
-test("the lifetime owner accepts the existing typed deployment API", () => {
-  expectTypeOf<Deployment<{ app: { protocol: "http" } }>>().toExtend<DurablePublisherDeployment>();
+test("the lifetime owner accepts a portable app publisher", () => {
+  expectTypeOf<Publisher>().toExtend<DurablePublisher>();
 });
 
 function runtime() {
   let created = 0;
-  let identities = 0;
+  let authorizations = 0;
   let published = 0;
   let closed = 0;
   let handler: FetchHandler | undefined;
@@ -53,24 +54,23 @@ function runtime() {
   let onPublish: ((signal: AbortSignal | undefined) => Promise<void>) | undefined;
   let closeFailures = false;
   const signals: (AbortSignal | undefined)[] = [];
-  const createDeployment: DurableObjectPublisherOptions["createDeployment"] = async ({
-    identity,
+  const createPublisher: DurableObjectPublisherOptions["createPublisher"] = async ({
+    authorize,
+    signal,
   }) => {
     created++;
-    expect(new TextDecoder().decode(identity)).toBe("private identity");
+    expect(await authorize("registration", signal)).toBe("private response");
     complete = portableDeferred();
     ended = portableDeferred();
-    const deployment: DurablePublisherDeployment = {
+    const publisher: DurablePublisher = {
       async publish(
-        nameOrHandler: string | FetchHandler,
-        handlerOrOptions?: FetchHandler | TemporaryPublicationOptions,
+        name: string,
+        target: FetchHandler,
         options?: NamedPublicationOptions,
       ): Promise<Publication> {
-        const target = typeof nameOrHandler === "string" ? handlerOrOptions : nameOrHandler;
-        if (typeof target !== "function") throw new Error("missing handler");
+        expect(name).toBe(configuration.service);
         handler = target;
-        const selected = typeof nameOrHandler === "string" ? options : handlerOrOptions;
-        const signal = typeof selected === "object" ? selected.signal : undefined;
+        const signal = options?.signal;
         signals.push(signal);
         await onPublish?.(signal);
         if (failure !== undefined) throw failure;
@@ -97,21 +97,21 @@ function runtime() {
         ended.resolve();
       },
     };
-    return deployment;
+    return publisher;
   };
   return {
-    createDeployment,
+    createPublisher,
     options: (text = "deployed handler"): DurableObjectPublisherOptions => ({
       configuration,
-      identity: () => {
-        identities++;
-        return new TextEncoder().encode("private identity");
+      authorize: async () => {
+        authorizations++;
+        return "private response";
       },
       handler: () => () => new Response(text),
-      createDeployment,
+      createPublisher,
       restartIntervalMs: 1000,
     }),
-    counts: () => ({ created, identities, published, closed }),
+    counts: () => ({ created, authorizations, published, closed }),
     handler: () => handler,
     signals,
     disconnect: () => {
@@ -160,7 +160,7 @@ test("the owner retains an injected publication after start returns", async () =
   await expect((await initiate()).text()).resolves.toBe("started");
   request.abort();
   await owner.resume();
-  expect(engine.counts()).toEqual({ created: 1, identities: 1, published: 1, closed: 0 });
+  expect(engine.counts()).toEqual({ created: 1, authorizations: 1, published: 1, closed: 0 });
   expect(engine.signals[0]?.aborted).toBe(false);
   expect(fixture.alarm()).toEqual(expect.any(Number));
   const reply = await engine.handler()?.(new Request("https://service.example"));
@@ -171,7 +171,7 @@ test("the owner retains an injected publication after start returns", async () =
   expect(engine.signals[0]?.aborted).toBe(true);
 });
 
-test("an alarm reconstructs code and a fresh runtime from durable intent and identity", async () => {
+test("an alarm authorizes a fresh runtime from durable intent and deployed code", async () => {
   const directory = await mkdtemp(join(tmpdir(), "tnl-publisher-owner-"));
   directories.push(directory);
   const filename = join(directory, "publisher.sqlite");
@@ -190,7 +190,7 @@ test("an alarm reconstructs code and a fresh runtime from durable intent and ide
   await second.alarm();
   expect(secondRuntime.counts()).toEqual({
     created: 1,
-    identities: 0,
+    authorizations: 1,
     published: 1,
     closed: 0,
   });
@@ -201,17 +201,28 @@ test("an alarm reconstructs code and a fresh runtime from durable intent and ide
   const rows = secondState.database
     .prepare("SELECT key FROM tnl_publisher_records_v1 ORDER BY key")
     .all();
-  expect(rows).toEqual([
-    { key: "7:default:@tnl/publisher-identity/v1" },
-    { key: `7:default:${intentKey}` },
-  ]);
-  expect(JSON.stringify(second)).not.toContain("private identity");
+  expect(rows).toEqual([{ key: `7:default:${intentKey}` }]);
+  expect(JSON.stringify(second)).not.toContain("private response");
   await second.stop();
   const thirdRuntime = runtime();
   const third = new DurableObjectPublisher(sqlite(filename).state, thirdRuntime.options());
   await third.ready;
   await third.alarm();
   expect(thirdRuntime.counts().created).toBe(0);
+});
+
+test("saved intent cannot move to a new installation on restart", async () => {
+  const fixture = sqlite();
+  const first = new DurableObjectPublisher(fixture.state, runtime().options());
+  await first.start();
+  const replacement = runtime();
+  const next = new DurableObjectPublisher(fixture.state, {
+    ...replacement.options(),
+    configuration: { ...configuration, reference: `setup_${"b".repeat(22)}` },
+  });
+  await expect(next.ready).rejects.toMatchObject({ code: "sdk.publisher_storage_invalid" });
+  expect(replacement.counts().authorizations).toBe(0);
+  await first.stop();
 });
 
 test("publication handle close persists stop before closing sockets", async () => {
@@ -411,7 +422,7 @@ test("only whitelisted publication intent is serialized", async () => {
     intentKey,
     new TextEncoder().encode(
       JSON.stringify({
-        version: 1,
+        version: 2,
         status: "running",
         configuration: invalid.configuration,
       }),

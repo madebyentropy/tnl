@@ -4,7 +4,8 @@ import {
   type DurableObjectPublisherState,
   type DurableObjectWasmPublisherOptions,
 } from "./durable-object.js";
-import { durablePublisherDeployment } from "./internal/portable/durable-deployment.js";
+import { openPortablePublisher } from "./internal/portable/publisher.js";
+import { loadWasm } from "./internal/connector/wasm_loader.js";
 
 export {
   createDurableObjectPublisherStorage,
@@ -29,6 +30,21 @@ export function durablePublisher(
 ): DurableObjectPublisher {
   return new DurableObjectPublisher(state, {
     ...options,
-    createDeployment: (context) => durablePublisherDeployment(context, module),
+    createPublisher: ({ configuration, storage, authorize, signal }) => {
+      const { project, environment, controlUrl, reference, pathSelection } = configuration;
+      return openPortablePublisher(
+        {
+          project,
+          environment,
+          controlUrl,
+          reference,
+          authorize,
+          signal,
+          publisherStorage: storage,
+          ...(pathSelection === undefined ? {} : { pathSelection }),
+        },
+        () => loadWasm(module),
+      );
+    },
   });
 }

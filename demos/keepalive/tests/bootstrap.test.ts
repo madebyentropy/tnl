@@ -280,6 +280,8 @@ it("retries only the interrupted file and does not retry incorrect bytes", async
     .mockResolvedValueOnce(
       Response.json({
         controlURL: "https://control.tnl.dev",
+        project: "team/site",
+        reference: `setup_${"A".repeat(22)}`,
         siteOrigin: "https://keepthisalive.com",
         startHost: new URL(origin).hostname,
       }),

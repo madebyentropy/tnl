@@ -21,8 +21,6 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-var ErrAssignment = errors.New("deployment assignment does not match the enrolled project, deployment or revision")
-
 type Control interface {
 	processidentity.Control
 	ServerURL() string
@@ -348,9 +346,5 @@ func temporary(err error) bool {
 			return false
 		}
 	}
-	if errors.Is(err, clientcontrol.ErrUnavailable) || errors.Is(err, clientcontrol.ErrRateLimited) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	reason, _ := failure.ReasonOf(err)
-	return reason == failure.ServerUnavailable || reason == failure.ServerRateLimited
+	return temporaryControlError(err)
 }

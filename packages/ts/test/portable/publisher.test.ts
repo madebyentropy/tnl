@@ -7,9 +7,16 @@ import type { PublisherStorage } from "../../src/internal/portable/storage.js";
 const mocks = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("../../src/internal/connector/wasm_loader.js", () => ({ loadWasm: mocks.load }));
 
-const deploymentID = `dpl_${"D".repeat(22)}`;
+const environmentID = `dpl_${"D".repeat(22)}`;
 const publisherIdentityID = `pub_${"P".repeat(22)}`;
 const controlUrl = "https://control.example.test";
+const options = {
+  project: "team/project",
+  environment: "production",
+  controlUrl,
+  reference: `setup_${"A".repeat(22)}`,
+  authorize: async (_request: string, _signal: AbortSignal) => "evidence",
+};
 
 function fixture() {
   const events: string[] = [];
@@ -47,9 +54,11 @@ function fixture() {
       events.push("run:joined");
     },
   }));
+  const ended = Promise.withResolvers<void>();
   const owner = {
     publisherIdentityID,
-    deploymentID,
+    environmentID,
+    closed: ended.promise,
     controlUrl,
     publish,
     async close() {
@@ -57,11 +66,9 @@ function fixture() {
     },
   };
   const bridge = {
-    enrollPublisher: vi.fn(
-      async (
-        _selection: string,
-        _host: Parameters<NonNullable<WasmBridge["enrollPublisher"]>>[1],
-      ) => owner,
+    openPublisher: vi.fn(
+      async (_selection: string, _host: Parameters<NonNullable<WasmBridge["openPublisher"]>>[1]) =>
+        owner,
     ),
     close: vi.fn(async () => {
       events.push("runtime:close");
@@ -69,7 +76,7 @@ function fixture() {
     }),
   };
   mocks.load.mockResolvedValue({ bridge, exited: exited.promise });
-  return { events, live, publisherStorage, records, bridge, publish };
+  return { events, live, ended, publisherStorage, records, bridge, publish };
 }
 
 afterEach(() => {
@@ -81,11 +88,11 @@ test.each(["auto", "prefer-direct"] as const)(
   async (pathSelection) => {
     const f = fixture();
     const owner = await publisher({
-      controlUrl,
+      ...options,
       publisherStorage: f.publisherStorage,
       pathSelection,
     });
-    expect(JSON.parse(f.bridge.enrollPublisher.mock.calls[0]?.[0] ?? "")).toMatchObject({
+    expect(JSON.parse(f.bridge.openPublisher.mock.calls[0]?.[0] ?? "")).toMatchObject({
       path_selection: pathSelection,
     });
     await owner.close();
@@ -96,38 +103,63 @@ test("rejects an invalid publisher preference before loading WASM", async () => 
   const f = fixture();
   await expect(
     // @ts-expect-error invalid JavaScript options are rejected at runtime.
-    publisher({ controlUrl, publisherStorage: f.publisherStorage, pathSelection: "direct-first" }),
+    publisher({ ...options, publisherStorage: f.publisherStorage, pathSelection: "direct-first" }),
   ).rejects.toMatchObject({ code: "sdk.configuration_invalid" });
   expect(mocks.load).not.toHaveBeenCalled();
 });
 
-test("enrollment exposes named publication only and joins the run before releasing its identity", async () => {
+test.each([
+  { enrollment: "old" },
+  { instance: "old" },
+  { environment: "local" },
+  { reference: "bad" },
+  { controlUrl: `${controlUrl}/path` },
+  { project: "unqualified" },
+  { authorize: undefined },
+])("invalid app selection fails before loading wasm: %j", async (invalid) => {
+  const input = Object.assign({}, options, invalid);
+  await expect(publisher(input)).rejects.toMatchObject({ code: "sdk.configuration_invalid" });
+  expect(mocks.load).not.toHaveBeenCalled();
+});
+
+test("app publication joins the run before releasing its identity and interrupts authorization", async () => {
   const f = fixture();
-  const enrollment = vi.fn(() => "private-bootstrap");
-  const enrolled = await publisher({
-    controlUrl,
+  const authorize = vi.fn(options.authorize);
+  const owner = await publisher({
+    ...options,
     publisherStorage: f.publisherStorage,
-    enrollment,
+    authorize,
     resources: { connectorPeers: 512, connector: { streams: 512, receiveBytes: 64 << 20 } },
   });
-  expect(enrolled.publisherIdentityID).toBe(publisherIdentityID);
-  expect(enrolled).not.toHaveProperty("connect");
-  expect(enrollment).not.toHaveBeenCalled();
-  const call = f.bridge.enrollPublisher.mock.calls[0];
+  expect(owner.publisherIdentityID).toBe(publisherIdentityID);
+  expect(owner.environmentID).toBe(environmentID);
+  expect(owner).not.toHaveProperty("connect");
+  expect(authorize).not.toHaveBeenCalled();
+  const call = f.bridge.openPublisher.mock.calls[0];
   if (call === undefined) throw new Error("publisher bridge was not called");
   const [selection, host] = call;
-  expect(JSON.parse(selection)).toEqual({ control_url: controlUrl, instance: "default" });
-  expect(await host.enrollment?.()).toBe("private-bootstrap");
-  expect(enrollment).toHaveBeenCalledOnce();
-  await publishService(enrolled, "web", () => new Response("application"));
+  expect(JSON.parse(selection)).toEqual({
+    control_url: controlUrl,
+    project: options.project,
+    environment: options.environment,
+    reference: options.reference,
+  });
+  const attempt = new AbortController();
+  expect(await host.authorize("signed registration", attempt.signal)).toBe("evidence");
+  attempt.abort();
+  expect(authorize.mock.calls[0]?.[1].aborted).toBe(true);
+  await host.authorize("renewal", new AbortController().signal);
+  expect(authorize.mock.calls[1]?.[1].aborted).toBe(false);
+  await publishService(owner, "web", () => new Response("application"));
   expect(JSON.parse(f.publish.mock.calls[0]?.[0] ?? "")).toEqual({
     service: "web",
     resources: { connector_peers: 512, connector: { streams: 512, receive_bytes: 64 << 20 } },
   });
-  const closing = enrolled.close();
-  expect(enrolled.close()).toBe(closing);
+  const closing = owner.close();
+  expect(authorize.mock.calls[1]?.[1].aborted).toBe(true);
+  expect(owner.close()).toBe(closing);
   await vi.waitFor(() => expect(f.events).toEqual(["run:closing"]));
-  await expect(enrolled.publish("web", () => new Response())).rejects.toMatchObject({
+  await expect(owner.publish("web", () => new Response())).rejects.toMatchObject({
     code: "sdk.client_closed",
   });
   f.live.resolve();
@@ -135,12 +167,22 @@ test("enrollment exposes named publication only and joins the run before releasi
   expect(f.events).toEqual(["run:closing", "run:joined", "owner:close", "runtime:close"]);
 });
 
-test("enrollment rejects malformed deployment handles and still joins their cleanup", async () => {
+test("loss of the process lease closes the runtime even with no service runs", async () => {
   const f = fixture();
-  const bridge = f.bridge.enrollPublisher;
+  const owner = await publisher({ ...options, publisherStorage: f.publisherStorage });
+  f.ended.reject(new Error("lease expired"));
+  await vi.waitFor(() => expect(owner.closed).toBe(true));
+  await owner.close();
+  expect(f.events).toEqual(["owner:close", "runtime:close"]);
+});
+
+test("the app rejects malformed environment handles and still joins their cleanup", async () => {
+  const f = fixture();
+  const bridge = f.bridge.openPublisher;
   bridge.mockImplementation(async () => ({
     publisherIdentityID,
-    deploymentID: "malformed",
+    environmentID: "malformed",
+    closed: f.ended.promise,
     controlUrl,
     publish: f.publish,
     async close() {
@@ -148,26 +190,29 @@ test("enrollment rejects malformed deployment handles and still joins their clea
     },
   }));
   await expect(
-    publisher({ controlUrl, publisherStorage: f.publisherStorage }),
+    publisher({ ...options, publisherStorage: f.publisherStorage }),
   ).rejects.toMatchObject({
     code: "sdk.wasm_invalid",
   });
   expect(f.events).toEqual(["owner:close", "runtime:close"]);
 });
 
-test("enrollment storage scopes cannot collide with certificate scopes", async () => {
+test("assignment certificates cannot collide with legacy scopes or reopen enrollment slots", async () => {
   const f = fixture();
   const host = createPublisherStorageHost(f.publisherStorage);
   const signal = new AbortController().signal;
-  const enrollment = JSON.stringify({ publisher_slot: "default" });
+  const assignment = JSON.stringify({ assignment_certificates: 1 });
+  await expect(
+    host.read(JSON.stringify({ publisher_slot: "default" }), "identity.json", 32, signal),
+  ).rejects.toMatchObject({ code: "sdk.publisher_storage_invalid" });
   const certificate = JSON.stringify({
     control_url: controlUrl,
     team_id: "team",
     publisher_identity_id: publisherIdentityID,
   });
-  await host.write(enrollment, "identity.json", Uint8Array.of(1), signal);
+  await host.write(assignment, "identity.json", Uint8Array.of(1), signal);
   await host.write(certificate, "identity.json", Uint8Array.of(2), signal);
-  expect(await host.read(enrollment, "identity.json", 32, signal)).toEqual(Uint8Array.of(1));
+  expect(await host.read(assignment, "identity.json", 32, signal)).toEqual(Uint8Array.of(1));
   expect(await host.read(certificate, "identity.json", 32, signal)).toEqual(Uint8Array.of(2));
   expect(f.records.size).toBe(2);
 });

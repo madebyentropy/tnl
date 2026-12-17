@@ -282,6 +282,7 @@ func (h Host) track(ctx context.Context, r *IntegrationRuntime) (tracker *hostTr
 		t.done <- err
 	}()
 	observe := r.Observe
+	r.trackLease = true
 	var last HostProcess
 	r.Observe = func(s IntegrationStatus) {
 		if observe != nil {

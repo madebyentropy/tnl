@@ -46,17 +46,17 @@ func (publisherOptions) GoString() string { return "private publisher options" }
 
 func registerPublisher(api js.Value) {
 	var functions methodSet
+	bind(api, "openPublisher", &functions, func(args []js.Value) (any, error) {
+		if len(args) != 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeObject || args[1].IsNull() {
+			return nil, errArguments
+		}
+		return openAppPublisher(args[0].String(), args[1])
+	})
 	bind(api, "publish", &functions, func(args []js.Value) (any, error) {
 		if len(args) != 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeObject || args[1].IsNull() {
 			return nil, errArguments
 		}
 		return startPublisher(args[0].String(), args[1])
-	})
-	bind(api, "enrollPublisher", &functions, func(args []js.Value) (any, error) {
-		if len(args) != 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeObject || args[1].IsNull() {
-			return nil, errArguments
-		}
-		return openEnrolledPublisher(args[0].String(), args[1])
 	})
 }
 
@@ -147,15 +147,15 @@ func startPublisher(encoded string, host js.Value) (js.Value, error) {
 	return startPublisherUsing(encoded, host, nil)
 }
 
-func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublisher) (_ js.Value, result error) {
+func startPublisherUsing(encoded string, host js.Value, session *publisherSession) (_ js.Value, result error) {
 	transferred := false
-	if enrolled != nil {
-		if !enrolled.begin() {
+	if session != nil {
+		if !session.begin() {
 			return js.Undefined(), errArguments
 		}
 		defer func() {
 			if !transferred {
-				enrolled.work.Done()
+				session.work.Done()
 			}
 		}()
 	}
@@ -171,18 +171,18 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	if selectionErr != nil {
 		return js.Undefined(), errArguments
 	}
-	if enrolled != nil {
-		if options.PathSelection != "" && mode != enrolled.pathSelection {
+	if session != nil {
+		if options.PathSelection != "" && mode != session.pathSelection {
 			return js.Undefined(), errArguments
 		}
-		mode = enrolled.pathSelection
+		mode = session.pathSelection
 	}
 	relayStreams, resourceErr := resources.RelayStreamCapacity()
 	if resourceErr != nil {
 		return js.Undefined(), errArguments
 	}
-	if enrolled == nil && options.Deployment == "" || options.Service != "" && options.Temporary != nil ||
-		enrolled != nil && (options.Service == "" || options.Temporary != nil || options.Credential != "" || options.Project != "" || options.Deployment != "") {
+	if session == nil && options.Deployment == "" || options.Service != "" && options.Temporary != nil ||
+		session != nil && (options.Service == "" || options.Temporary != nil || options.Credential != "" || options.Project != "" || options.Deployment != "") {
 		return js.Undefined(), errArguments
 	}
 	certificateSource, err := publisherCertificateSource(host)
@@ -191,7 +191,7 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	}
 	var credential auth.DeploymentCredential
 	server := ""
-	if enrolled == nil {
+	if session == nil {
 		credential, err = auth.ParseDeploymentCredential(options.Credential)
 		if err != nil {
 			return js.Undefined(), err
@@ -201,7 +201,7 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 		}
 		server = credential.ControlURL
 	} else {
-		server = enrolled.server
+		server = session.server
 	}
 	handler, err := newPublisherFetchHandler(publisherGet(host, "fetch"))
 	if err != nil {
@@ -209,10 +209,10 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	}
 	var ctx context.Context
 	var cancel context.CancelFunc
-	if enrolled == nil {
+	if session == nil {
 		ctx, cancel = context.WithDeadline(runtimeContext, credential.Approval.ExpiresAt)
 	} else {
-		ctx, cancel = context.WithCancel(enrolled.ctx)
+		ctx, cancel = context.WithCancel(session.ctx)
 	}
 	owner := newPublisherOwner(ctx, cancel)
 	stopHandler := handler.bindStop(ctx)
@@ -237,7 +237,7 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	}
 	unwatch = watch
 	var prepared *publisherdeployment.PreparedHandler
-	if enrolled == nil {
+	if session == nil {
 		controlFetch := publisherGet(host, "controlFetch")
 		if controlFetch.IsUndefined() {
 			controlFetch = js.Global().Get("fetch")
@@ -270,7 +270,7 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 		}
 		prepared, err = publisherdeployment.PrepareHandler(ctx, preparation)
 	} else {
-		prepared, err = publisherdeployment.PrepareEnrolledHandler(ctx, enrolled.deployment, enrolled.apps, options.Service, handler)
+		prepared, err = session.apps.PrepareHandler(ctx, options.Service, handler)
 	}
 	if err != nil {
 		if prepared != nil {
@@ -290,7 +290,9 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	runtimeWork.Add(1)
 	runtimeMu.Unlock()
 	ready, closed := newPublisherDeferred(), newPublisherDeferred()
-	prepared.Config.CertificateStore = storage
+	if prepared.Config.CertificateStore == nil {
+		prepared.Config.CertificateStore = storage
+	}
 	prepared.Config.ShutdownDeadline = owner.deadline
 	prepared.Config.Resources = resources
 	prepared.Config.PathSelection = mode
@@ -347,12 +349,27 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	transferred = true
 	go func() {
 		defer runtimeWork.Done()
-		if enrolled != nil {
-			defer enrolled.work.Done()
+		if session != nil {
+			defer session.work.Done()
+		}
+		var stopFence func() bool
+		fenced := make(chan struct{})
+		if prepared.Authority != nil {
+			stopFence = context.AfterFunc(prepared.Authority, func() {
+				defer close(fenced)
+				owner.stop()
+			})
 		}
 		_, err := publisherWork(func() (js.Value, error) {
+			if prepared.Authority != nil && prepared.Authority.Err() != nil {
+				return js.Undefined(), publisherdeployment.ErrAssignment
+			}
 			return js.Undefined(), publisherservice.Publish(ctx, prepared.Config)
 		})
+		if stopFence != nil && !stopFence() {
+			<-fenced
+			err = errors.Join(err, publisherdeployment.ErrAssignment)
+		}
 		if ctx.Err() == context.Canceled && failure.Only(err, context.Canceled) {
 			err = nil
 		}

@@ -120,7 +120,7 @@ async function copySite(
 
 async function getHostingConfig(signal: AbortSignal) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-  // this endpoint only reads configuration; enrollment is a separate request.
+  // this endpoint only reads configuration; authorization is a separate request.
   return retryOnce(deadline, async () => {
     const attempt = AbortSignal.any([deadline, AbortSignal.timeout(4_000)]);
     const response = await request(CONFIG_PATH, {
@@ -144,8 +144,7 @@ export async function hostTab(
   signal.throwIfAborted();
   const locks = navigator.locks;
   if (locks === undefined) throw new HostingUnavailable();
-  // the publisher SDK holds its own instance lock for the whole turn. don't
-  // take an invitation if another tab in this profile would block startup.
+  // take only one invitation at a time in this browser profile.
   return locks.request("keepalive-host", { ifAvailable: true }, async (lock) => {
     signal.throwIfAborted();
     if (lock === null) throw new HostingInAnotherTab();

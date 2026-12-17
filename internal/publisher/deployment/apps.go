@@ -1,5 +1,3 @@
-//go:build !js || !wasm
-
 package deployment
 
 import (
@@ -21,16 +19,24 @@ type appOwner struct {
 	serve                      func(context.Context, *AppPublisher) error
 }
 
-// ServeApps runs the private SDK listener under the same process lease and
-// assignment watch as a host publisher. only the app can supply a listener.
-func (r IntegrationRuntime) ServeApps(ctx context.Context, project, environment string, serve func(context.Context, *AppPublisher) error) error {
+func selectApp(project, environment string) (controlv1.IntegrationAppSelection, error) {
 	team, key, ok := strings.Cut(project, "/")
 	if !ok || !naming.ValidAuthorityLabel(team) || !naming.ValidProjectKey(key) || !naming.ValidServiceName(environment) ||
-		environment == "local" || serve == nil || r.host == nil || r.Withdraw != nil || r.ActivationID != "" || r.Demo != nil {
+		environment == "local" {
+		return controlv1.IntegrationAppSelection{}, ErrAssignment
+	}
+	return controlv1.IntegrationAppSelection{Team: team, Project: key, Environment: environment}, nil
+}
+
+// ServeApps runs an SDK listener or handler under the same process lease
+// and assignment watch as a socket publisher.
+func (r IntegrationProcess) ServeApps(ctx context.Context, project, environment string, serve func(context.Context, *AppPublisher) error) error {
+	app, err := selectApp(project, environment)
+	if err != nil || serve == nil || r.Withdraw != nil || r.ActivationID != "" {
 		return ErrAssignment
 	}
-	r.apps = &appOwner{team: team, project: key, environment: environment, serve: serve}
-	return r.Serve(ctx)
+	r.apps = &appOwner{team: app.Team, project: app.Project, environment: app.Environment, serve: serve}
+	return r.serve(ctx, nil)
 }
 
 // names select once. renaming keeps a running app attached to the original

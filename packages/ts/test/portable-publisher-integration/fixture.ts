@@ -4,14 +4,11 @@ import { portableDiagnosticsSchema } from "../portable-integration/errors.ts";
 
 // this descriptor is private test input, not browser-safe project metadata.
 export const fixtureSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   project: z.string().regex(/^[^/]+\/[^/]+$/),
   deployment: z.string().min(1),
   token: z.string().min(1),
-  publisher_identity_id: z.string().regex(/^pub_[A-Za-z0-9]{22}$/),
-  sibling_token: z.string().min(1),
-  sibling_publisher_identity_id: z.string().regex(/^pub_[A-Za-z0-9]{22}$/),
-  enrollment: z.string().min(1),
+  reference: z.string().regex(/^setup_[A-Za-z0-9]{22}$/),
   control_url: z.url(),
   control_dial_address: z.string().min(1),
   control_root_pem: z.string().min(1),
@@ -38,6 +35,31 @@ export const fixtureSchema = z.strictObject({
   post_quantum_probe: postQuantumProbeSchema,
 });
 export type PublisherFixture = z.output<typeof fixtureSchema>;
+
+export function appAuthorization(
+  fixture: PublisherFixture,
+  send = (request: Request) => fetch(request),
+) {
+  return {
+    project: fixture.project,
+    environment: fixture.deployment,
+    controlUrl: fixture.control_url,
+    reference: fixture.reference,
+    async authorize(registration: string, signal: AbortSignal) {
+      const response = await send(
+        new Request(fixture.api_url + "/authorize", {
+          method: "POST",
+          body: registration,
+          headers: { "Content-Type": "application/json", "X-Tnl-Fixture-Token": fixture.api_token },
+          redirect: "manual",
+          signal,
+        }),
+      );
+      check(response.ok, `app authorization returned HTTP ${response.status}`);
+      return response.text();
+    },
+  };
+}
 
 export class PublisherFixtureAssertion extends Error {}
 
@@ -88,6 +110,8 @@ export function publisherFailures(error: unknown, phase: string, depth = 0): unk
 }
 
 export const observationSchema = z.strictObject({
+  publisher_identity_id: z.string(),
+  latest_run_closed: z.boolean(),
   service_id: z.string().min(1),
   service_run_id: z.string(),
   run_number: z.number().int().nonnegative(),
@@ -97,6 +121,7 @@ export const observationSchema = z.strictObject({
   status: z.number().int().nonnegative(),
   body: z.string(),
   certificate_sha256: z.string(),
+  supplied_sha256: z.string(),
   publisher_runtime: z.string(),
 });
 export type Observation = z.output<typeof observationSchema>;

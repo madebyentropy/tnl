@@ -2,11 +2,67 @@ package certificatestore
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/testutil/certificatetest"
 )
+
+func TestSharedSuppliedCertificateDoesNotReplaceWildcardOrSibling(t *testing.T) {
+	ctx := t.Context()
+	records := FileRecords{Files: newHostStorage()}
+	plan := hostCache(t, records.Files).plan
+	plan.Identifiers = []string{"*.apps.example"}
+	const assignment = "ia_0123456789abcdefghijkl"
+	const host = "web.apps.example"
+	open := func(id string) *CertificateCache {
+		t.Helper()
+		cache, err := NewShared(records, "https://control.example", "tm_0123456789abcdefghijkl", id, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cache
+	}
+	a, b := open(assignment), open(assignment)
+	pending, err := a.Pending(ctx, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	issuer := certificatetest.New(t, now)
+	stage := func(cache *CertificateCache, until time.Time) Material {
+		t.Helper()
+		leaf := issuer.Issue(t, []string{host}, now, until, nil)
+		material, err := cache.StageSupplied(ctx, host, leaf.Chain, leaf.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return material
+	}
+	first := stage(a, now.Add(time.Hour))
+	next := stage(b, now.Add(2*time.Hour))
+	if err := a.PromoteSupplied(ctx, host, first.Fingerprint); !errors.Is(err, ErrRecordChanged) {
+		t.Fatal("stale acknowledgement displaced a newer candidate", err)
+	}
+	for _, cache := range []*CertificateCache{b, open(assignment)} {
+		if err := cache.PromoteSupplied(ctx, host, next.Fingerprint); err != nil {
+			t.Fatal("promotion did not survive retry", err)
+		}
+	}
+	if current, ok, err := a.CurrentSupplied(ctx, host); err != nil || !ok || current.Fingerprint != next.Fingerprint {
+		t.Fatal("lost acknowledged material", err)
+	}
+	if _, ok, err := a.CurrentSupplied(ctx, "other.apps.example"); err != nil || ok {
+		t.Fatal("sibling inherited another app's supplied certificate", err)
+	}
+	if _, ok, err := open("ia_0123456789abcdefghijkm").CurrentSupplied(ctx, host); err != nil || ok {
+		t.Fatal("replacement assignment inherited supplied material", err)
+	}
+	if restored, err := b.Pending(ctx, "other.apps.example"); err != nil || !bytes.Equal(restored.CSRDER, pending.CSRDER) {
+		t.Fatal("supplied material replaced the pending wildcard", err)
+	}
+}
 
 func TestSuppliedCertificateDurableTransitions(t *testing.T) {
 	files := newHostStorage()

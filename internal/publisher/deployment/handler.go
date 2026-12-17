@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -50,11 +51,33 @@ func (HandlerOptions) GoString() string { return "deployment handler options" }
 // supplies protected certificate storage, runs service.Publish with Config,
 // joins that run, then calls Cleanup even when preparation returned an error.
 type PreparedHandler struct {
-	Service controlv1.Service
-	Config  publisherservice.RunConfig
-	mu      sync.Mutex
-	native  *publisheridentity.Native
-	request *controlv1.AllocateServiceRequest
+	Service   controlv1.Service
+	Config    publisherservice.RunConfig
+	Authority context.Context
+	release   func(context.Context) error
+	mu        sync.Mutex
+	native    *publisheridentity.Native
+	request   *controlv1.AllocateServiceRequest
+}
+
+// PrepareHandler lends an inline HTTP handler the same assignment and
+// certificate store as a native app listener. the run owns no target socket.
+func (p *AppPublisher) PrepareHandler(ctx context.Context, name string, handler http.Handler) (*PreparedHandler, error) {
+	if handler == nil {
+		return nil, publisheridentity.ErrScope
+	}
+	app, err := p.Prepare(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	saved := app.Service
+	if saved.Endpoint == nil || !serviceendpoint.Valid("http", saved.Endpoint.Hostname, saved.Endpoint.Port, saved.Endpoint.Public) ||
+		publisheridentity.MatchServiceDeclaration(saved, "http", nil) != nil {
+		return nil, errors.Join(publisheridentity.ErrScope, app.Release(ctx))
+	}
+	app.Config.Handler = handler
+	app.Config.ShutdownContext = app.Authority
+	return &PreparedHandler{Service: saved, Config: app.Config, Authority: app.Authority, release: app.Release}, nil
 }
 
 func (*PreparedHandler) String() string   { return "prepared deployment handler" }
@@ -98,19 +121,6 @@ func PrepareHandler(ctx context.Context, options HandlerOptions) (*PreparedHandl
 	return prepareHandler(native, saved, prepared, options.Handler)
 }
 
-// PrepareEnrolledHandler selects only a current assignment from an enrolled
-// publisher. it does not manufacture registered deployment-credential approval.
-func PrepareEnrolledHandler(ctx context.Context, identity *publisheridentity.Deployment, apps publisheridentity.DeploymentAppControl, name string, handler http.Handler) (*PreparedHandler, error) {
-	if handler == nil {
-		return nil, publisheridentity.ErrScope
-	}
-	native, saved, err := identity.HTTPApp(ctx, apps, name)
-	if err != nil {
-		return nil, err
-	}
-	return prepareHandler(native, saved, &PreparedHandler{native: native}, handler)
-}
-
 func prepareHandler(native *publisheridentity.Native, saved controlv1.Service, prepared *PreparedHandler, handler http.Handler) (*PreparedHandler, error) {
 	if saved.Endpoint == nil || !serviceendpoint.Valid("http", saved.Endpoint.Hostname, saved.Endpoint.Port, saved.Endpoint.Public) {
 		return prepared, publisheridentity.ErrScope
@@ -142,6 +152,9 @@ func prepareHandler(native *publisheridentity.Native, saved controlv1.Service, p
 func (p *PreparedHandler) Cleanup(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.release != nil {
+		return p.release(ctx)
+	}
 	if p.request == nil {
 		return nil
 	}

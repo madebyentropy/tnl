@@ -3,6 +3,7 @@ import { HOST_PARENT } from "../src/peers/host.ts";
 import { digest, WASM_PATH, WORKER_PATH } from "../src/release.ts";
 import { hostUpdate, type HostUpdate } from "../src/hosting/messages.ts";
 import { BOOTSTRAP_TURN_MS } from "../src/policy.ts";
+import { CREDENTIALS_PATH, credentialRequest } from "../src/enrollment.ts";
 
 vi.mock("../src/hosting/publish.ts", () => ({ startPublisher: vi.fn() }));
 
@@ -94,6 +95,8 @@ async function verifyWorkerStop(trigger: "stop" | "resume" | "stop_then_expire")
           files,
           config: {
             controlURL: "https://control.tnl.dev",
+            project: "team/site",
+            reference: `setup_${"A".repeat(22)}`,
             siteOrigin: "https://keepthisalive.com",
             startHost: "start.keepthisalive.com",
           },
@@ -111,6 +114,40 @@ async function verifyWorkerStop(trigger: "stop" | "resume" | "stop_then_expire")
         throw new Error("worker stopped before hosting");
       }),
     ]);
+    if (trigger === "stop") {
+      const authorize = vi.mocked(startPublisher).mock.calls[0]?.[1];
+      if (!authorize) throw new Error("missing browser authorizer");
+      const evidence = { host_key: "public", host_assertion: "one.two.three" };
+      const attempts: string[] = [];
+      const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+        expect(new URL(String(url)).pathname).toBe(CREDENTIALS_PATH);
+        attempts.push(String(init?.body));
+        if (attempts.length === 1) throw new TypeError("lost reply");
+        if (attempts.length === 3) return new Response(null, { status: 503 });
+        if (attempts.length === 5) return new Response(null, { status: 403 });
+        return Response.json(evidence);
+      });
+      vi.stubGlobal("fetch", fetch);
+      const signal = new AbortController().signal;
+      for (const registration of ["start", "renew"]) {
+        const reply = authorize(registration, signal);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(await reply).toBe(JSON.stringify(evidence));
+      }
+      await expect(authorize("denied", signal)).rejects.toMatchObject({
+        diagnostic: { stage: "enrollment", reason: "http" },
+      });
+      expect(fetch).toHaveBeenCalledTimes(5);
+      expect(attempts[0]).toEqual(attempts[1]);
+      expect(attempts[2]).toEqual(attempts[3]);
+      const bodies = attempts.map((body) => credentialRequest.parse(JSON.parse(body)));
+      expect(bodies.map((body) => body.renewal)).toEqual([false, false, true, true, true]);
+      expect(new Set(bodies.map((body) => body.requestID)).size).toBe(1);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(null, { status: 503 })),
+      );
+    }
     await vi.advanceTimersByTimeAsync(34_000);
     await refreshing.promise;
     if (application === undefined) throw new Error("missing publisher application");

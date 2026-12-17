@@ -36,6 +36,19 @@ private app API for that process. Only HTTP services declared with `app: true`
 can use its listeners. `tnl publisher serve` handles the other targets.
 Both paths use the assignment's certificate store.
 
+Browser and Cloudflare handlers use the same `publisher/deployment` process
+in Go/Wasm. The application backend checks each registration and renewal
+before `tnl.AppAuthorizer` countersigns it on a paired host. The installation
+key stays on that host. The process key stays in the running Wasm instance.
+
+```text
+browser or Worker       app backend on paired host       control
+       |-- signed registration -->|                         |
+       |<-- host signature -------|                         |
+       |-- registration with both signatures -------------->|
+       |<-- process lease and one environment assignment ---|
+```
+
 ## how visitors reach the app
 
 Here is the relay path for a public endpoint:

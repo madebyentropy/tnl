@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"embed"
 	"errors"
@@ -67,19 +68,20 @@ var migrationFiles embed.FS
 // Database is the PostgreSQL connection pool for control state. its database
 // details remain private to this package.
 type Database struct {
-	controlOutageTolerance  atomic.Int64
-	serviceRunLeaseDuration atomic.Int64
-	oidcAdmissions          map[string]configuredAdmission
-	projectPublisherLimits  map[string]int
-	pool                    *pgxpool.Pool
-	publicationAdmission    *publicationAdmission
-	storageKey              *storagekey.Keyring
-	managedURLMode          naming.ManagedURLMode
-	diagnosticsMu           sync.Mutex
-	watchBookmarks          watchBookmarkCache
-	ingressReads            ingressReadCache
-	activity                *queryActivity
-	connections             *connectionActivity
+	controlOutageTolerance   atomic.Int64
+	serviceRunLeaseDuration  atomic.Int64
+	oidcAdmissions           map[string]configuredAdmission
+	projectPublisherLimits   map[string]int
+	pool                     *pgxpool.Pool
+	publicationAdmission     *publicationAdmission
+	storageKey               *storagekey.Keyring
+	suppliedCertificateRoots *x509.CertPool
+	managedURLMode           naming.ManagedURLMode
+	diagnosticsMu            sync.Mutex
+	watchBookmarks           watchBookmarkCache
+	ingressReads             ingressReadCache
+	activity                 *queryActivity
+	connections              *connectionActivity
 }
 
 // Migrate initializes or upgrades the control schema through a direct PostgreSQL URL.
@@ -241,6 +243,8 @@ type PoolConfig struct {
 	AllowClassicalTLS         bool
 	DisablePreparedStatements bool
 	PublicationAdmission      PublicationAdmissionConfig
+	// nil uses system trust. isolated control fixtures supply their own issuer.
+	SuppliedCertificateRoots *x509.CertPool
 }
 
 // Open uses the default serving pool with prepared statements.
@@ -284,6 +288,9 @@ func (p PoolConfig) Open(ctx context.Context, currentStorageKey, previousStorage
 	database := &Database{
 		pool: pool, storageKey: keyring, managedURLMode: mode, activity: activity, connections: connections,
 		publicationAdmission: admission,
+	}
+	if p.SuppliedCertificateRoots != nil {
+		database.suppliedCertificateRoots = p.SuppliedCertificateRoots.Clone()
 	}
 	var missingGuestKey bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.guest_trials

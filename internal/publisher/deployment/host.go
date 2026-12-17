@@ -246,7 +246,12 @@ func (h Host) Runtime(ctx context.Context, storage HostCertificates) (r Integrat
 	}
 	r.Control, r.Authority, r.Reference, r.Certificates = c, a, p.Setup.Reference, records
 	r.host = &h
-	r.Evidence = func(_ context.Context, origin string, req controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
+	r.Evidence = p.evidence(files)
+	return r, nil
+}
+
+func (p HostPairing) evidence(files *state.PrivateDirectory) Evidence {
+	return func(_ context.Context, origin string, req controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
 		if origin != p.Server || req.Reference != p.Setup.Reference || req.ActivationId != "" {
 			return controlv1.IntegrationEvidence{}, ErrHostConflict
 		}
@@ -255,7 +260,9 @@ func (h Host) Runtime(ctx context.Context, storage HostCertificates) (r Integrat
 			return controlv1.IntegrationEvidence{}, err
 		}
 		defer clear(key)
+		if fingerprint, err := integrationproof.HostFingerprint(key); err != nil || fingerprint != p.Fingerprint {
+			return controlv1.IntegrationEvidence{}, ErrHostConflict
+		}
 		return integrationproof.HostPublisher(origin, req, key, at)
 	}
-	return r, nil
 }

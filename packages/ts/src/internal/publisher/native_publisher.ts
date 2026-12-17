@@ -5,7 +5,11 @@ import { TnlError } from "../../errors.js";
 import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { launchEnvironment } from "../tracing.js";
-import { serviceNameSchema } from "../values.js";
+import {
+  publisherEnvironmentSchema,
+  publisherProjectSchema,
+  serviceNameSchema,
+} from "../values.js";
 import {
   publisherResourcesSchema,
   publisherResourceEnvironment,
@@ -40,8 +44,8 @@ const controlSchema = z
 const optionsSchema = z.strictObject({
   pathSelection: pathSelectionSchema.exactOptional(),
   resources: publisherResourcesSchema.exactOptional(),
-  project: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\/[a-z][a-z0-9-]{0,62}$/),
-  environment: serviceNameSchema.refine((name) => name !== "local"),
+  project: publisherProjectSchema,
+  environment: publisherEnvironmentSchema,
   integration: serviceNameSchema.exactOptional(),
   controlUrl: controlSchema.exactOptional(),
   signal: z.instanceof(AbortSignal).exactOptional(),

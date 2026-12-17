@@ -85,11 +85,11 @@ export interface WasmBridge {
     signal: AbortSignal,
   ): Promise<unknown>;
   publish?(optionsJSON: string, host: WasmPublisherHost): Promise<unknown>;
-  enrollPublisher?(
+  openPublisher?(
     optionsJSON: string,
     host: {
       readonly controlFetch: TnlFetch;
-      readonly enrollment?: () => Promise<string>;
+      readonly authorize: (request: string, signal: AbortSignal) => Promise<string>;
       readonly storage: PublisherStorageHost;
       readonly signal: AbortSignal;
     },

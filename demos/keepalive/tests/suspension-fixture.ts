@@ -1,5 +1,6 @@
-import { deployment, publish } from "@madebyentropy/tnl/browser";
+import { publisher, publish } from "@madebyentropy/tnl/browser";
 import {
+  appAuthorization,
   check,
   fixtureCall,
   fixtureSchema,
@@ -76,10 +77,11 @@ export async function startSuspensionHost(input: unknown, sibling: boolean, firs
     },
     lifetime.signal,
   );
-  const owner = deployment(fixture.deployment, {
-    project: fixture.project,
-    services: { exact: { protocol: "http" } },
-    token: sibling ? fixture.sibling_token : fixture.token,
+  const owner = await publisher(appAuthorization(fixture)).catch(async (error: unknown) => {
+    lifetime.abort();
+    hop.restore();
+    await peers.stop();
+    throw error;
   });
   const stop = async () => {
     lifetime.abort();
@@ -93,13 +95,16 @@ export async function startSuspensionHost(input: unknown, sibling: boolean, firs
     const publication = await publish(owner, "exact", peers.fetch, { signal: lifetime.signal });
     const host = parseHost({
       origin: publication.publisherURL,
-      publisherID: sibling ? fixture.sibling_publisher_identity_id : fixture.publisher_identity_id,
+      publisherID: owner.publisherIdentityID,
       runID: publication.run?.serviceRunID,
       runNumber: publication.run?.runNumber,
     });
     check(host, "suspension host omitted its exact run");
     const inviter = first === undefined ? undefined : parseHost(first);
-    check(first === undefined || inviter, "invalid first suspension host");
+    check(
+      sibling === (first !== undefined) && (first === undefined || inviter),
+      "invalid first suspension host",
+    );
     await peers.start(
       host,
       Date.now(),

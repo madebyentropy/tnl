@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  campaignLease,
   publisherArrivals,
   publisherAudienceTarget,
   publisherCampaignConfig,
@@ -281,6 +282,27 @@ test("arrival owner failures retain their cause and stop further work", async ()
   ).rejects.toMatchObject({ errors: [cause] });
 });
 
+test("capture only app leases scoped to the campaign team and one environment", () => {
+  const scope = { teamID: "tm_fixture", environmentID: "dpl_fixture" };
+  const assignment = { environment_id: scope.environmentID, grant_id: "private" };
+  const lease = {
+    team_id: scope.teamID,
+    display_id: "p-abcdefghijkl",
+    publisher_identity_id: "pub_" + "a".repeat(22),
+    assignments: [assignment],
+  };
+  const parsed = campaignLease(scope, lease);
+  expect(parsed.assignments).toEqual([{ environment_id: scope.environmentID }]);
+  for (const invalid of [
+    { team_id: "tm_other" },
+    { assignments: [] },
+    { assignments: [assignment, assignment] },
+    { assignments: [{ environment_id: "dpl_other" }] },
+    { display_id: lease.publisher_identity_id },
+  ])
+    expect(() => campaignLease(scope, { ...lease, ...invalid })).toThrow();
+});
+
 test("publisher config accepts an exact HTTPS control origin and rejects URL credentials", () => {
   const config = {
     browserBuild: { releaseID: "a".repeat(64), publisherRevision: "b".repeat(40) },
@@ -291,14 +313,16 @@ test("publisher config accepts an exact HTTPS control origin and rejects URL cre
     controlTokenFile: "/private/control-token",
     controlURL: "https://control.fixture.test",
     serviceID: "svc_fixture",
-    deploymentID: "dpl_fixture",
-    projectKey: "fixture",
+    integrationID: "int_fixture",
+    environmentID: "dpl_fixture",
     teamID: "tm_fixture",
     seedProfile: "/path/to/profile",
-    seedPublisherID: "pub_fixture",
     certificateFingerprint: "a".repeat(64),
   };
   expect(publisherCampaignConfig.parse(config)).toEqual(config);
+  expect(() =>
+    publisherCampaignConfig.parse({ ...config, seedPublisherID: "pub_fixture" }),
+  ).toThrow();
   expect(publisherCampaignConfig.parse({ ...config, audience: 10_000 })).toMatchObject({
     audience: 10_000,
   });

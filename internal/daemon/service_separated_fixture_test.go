@@ -123,7 +123,10 @@ func newServiceRuntimeFixturePlan(t *testing.T, standalone bool, opened chan<- p
 	if err := controlstate.Migrate(t.Context(), databaseURL); err != nil {
 		t.Fatal(err)
 	}
-	database, err := controlstate.Open(t.Context(), databaseURL, serviceRuntimeStorageKey, "", naming.ManagedURLModeSimple)
+	dnsProvider := newPrivateFixtureDNS(t, owner)
+	pebble := startIntegrationPebble(t, 0, dnsProvider.address, owner)
+	pool := controlstate.PoolConfig{URL: databaseURL, SuppliedCertificateRoots: pebble.roots}
+	database, err := pool.Open(t.Context(), serviceRuntimeStorageKey, "", naming.ManagedURLModeSimple)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +161,7 @@ func newServiceRuntimeFixturePlan(t *testing.T, standalone bool, opened chan<- p
 	publicControlListener := serviceRuntimeListener(t, owner)
 	publicControlAddress := publicControlListener.Addr().String()
 	serveIntegrationControlProxy(t, owner, publicControlListener, config.ControlListen, controlTLS)
-	pebble, dnsProvider := privateFixtureACME(t, owner, database, &config)
+	privateFixtureACME(t, pebble, database, &config)
 	if defaults {
 		config.IngressLeaseDuration, config.RelayLeaseDuration = 30*time.Second, 30*time.Second
 		config.LeaseRenewalInterval, config.ControlRetryInterval = 10*time.Second, time.Second

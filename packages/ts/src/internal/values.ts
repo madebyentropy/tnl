@@ -2,6 +2,10 @@ import * as z from "zod";
 import { toASCII } from "tr46";
 
 export const serviceNameSchema = z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/);
+export const publisherProjectSchema = z
+  .string()
+  .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\/[a-z][a-z0-9-]{0,62}$/);
+export const publisherEnvironmentSchema = serviceNameSchema.refine((name) => name !== "local");
 export function isServiceName(value: unknown): value is string {
   return serviceNameSchema.safeParse(value).success;
 }

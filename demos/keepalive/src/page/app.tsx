@@ -18,7 +18,7 @@ import type { HostState } from "../hosting/tab.ts";
 import { HEARTBEAT_MS } from "../peers/presence.ts";
 import { fleet } from "../fleet.ts";
 import { NoReachableHost } from "../network.ts";
-import { turnSounds, turnWarning, protectHostingTab } from "./attention.ts";
+import { turnSounds, turnWarning } from "./attention.ts";
 import { createVisitorCheck, type Observation } from "./visitor.ts";
 
 const visitorKey = ["visitor"] as const;
@@ -146,10 +146,6 @@ function App(props: { bootstrap: boolean }) {
     if (!ticking()) return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     onCleanup(() => clearInterval(timer));
-  });
-  const active = createMemo(() => hosting() !== undefined);
-  createEffect(() => {
-    if (active()) onCleanup(protectHostingTab());
   });
   createEffect(() => {
     if (!unavailable()) return;

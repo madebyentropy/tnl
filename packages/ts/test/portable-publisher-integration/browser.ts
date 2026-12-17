@@ -1,6 +1,17 @@
-import { connect, deployment, publish } from "@madebyentropy/tnl/browser";
+import {
+  connect,
+  environment,
+  publish,
+  publisher as openPublisher,
+} from "@madebyentropy/tnl/browser";
 import * as z from "zod";
-import { check, fixtureCall, fixtureSchema, publisherFailures } from "./fixture.ts";
+import {
+  appAuthorization,
+  check,
+  fixtureCall,
+  fixtureSchema,
+  publisherFailures,
+} from "./fixture.ts";
 import { publisherHandler } from "./handler.ts";
 import { installPublisherFixtureHost, runtimeStarts } from "./host.ts";
 import type { PublicationDiagnostic } from "@madebyentropy/tnl";
@@ -12,27 +23,19 @@ export async function smoke(input: unknown) {
   );
   const fixture = fixtureSchema.parse(input);
   installPublisherFixtureHost(fixture);
-  const options = {
-    project: fixture.project,
-    token: fixture.token,
-    services: {
-      web: { protocol: "http" },
-      restricted: { protocol: "http" },
-      private: { protocol: "http" },
-      exact: { protocol: "http" },
-    },
-  } as const;
-  const publisher = deployment(fixture.deployment, options);
-  const siblingPublisher = deployment(fixture.deployment, {
-    ...options,
-    token: fixture.sibling_token,
+  const authorization = appAuthorization(fixture);
+  const publisher = await openPublisher(authorization);
+  const siblingPublisher = await openPublisher(authorization).catch(async (error: unknown) => {
+    await publisher.close();
+    throw error;
   });
-  // a distinct deployment owns another actual go runtime for connector traffic.
-  const connector = deployment(fixture.deployment, {
+  const client = {
     project: fixture.project,
     token: fixture.token,
     services: { web: { protocol: "http" }, private: { protocol: "http" } },
-  });
+  } as const;
+  const connector = environment(fixture.deployment, client);
+  const temporaryOwner = environment(fixture.deployment, client);
   const publisherRuntime = crypto.randomUUID();
   const handler = publisherHandler(publisherRuntime);
   const diagnostics: PublicationDiagnostic[] = [];
@@ -43,6 +46,11 @@ export async function smoke(input: unknown) {
     console.info(`publisher fixture phase: ${value}`);
   };
   const operation = async () => {
+    check(
+      publisher.environmentID === siblingPublisher.environmentID &&
+        publisher.publisherIdentityID !== siblingPublisher.publisherIdentityID,
+      "sibling processes must have independent identities on the same assignment",
+    );
     step("publish");
     const publication = await publish(publisher, "web", handler.handle, {
       onDiagnostic: (event) => {
@@ -268,7 +276,10 @@ export async function smoke(input: unknown) {
     );
     const siblingProof = await fixtureCall(fixture, "/observe", sibling.publisherURL);
     check(
-      siblingProof.status === 200 && siblingProof.publisher_runtime === siblingRuntime,
+      siblingProof.status === 200 &&
+        siblingProof.publisher_runtime === siblingRuntime &&
+        siblingProof.certificate_sha256 === aliasProof.certificate_sha256 &&
+        siblingProof.orders === aliasProof.orders,
       "sibling alias selected another publisher",
     );
     step("named-close");
@@ -334,7 +345,7 @@ export async function smoke(input: unknown) {
     );
 
     step("temporary");
-    const temporary = await publish(publisher, handler.handle, { access: "anonymous" });
+    const temporary = await publish(temporaryOwner, handler.handle, { access: "anonymous" });
     check(temporary.url !== undefined, "public temporary publication omitted its URL");
     const temporaryProof = await fixtureCall(fixture, "/observe", temporary.url);
     check(
@@ -348,7 +359,7 @@ export async function smoke(input: unknown) {
       removed.deleted && removed.active_runs === 0,
       "temporary publication survived joined close",
     );
-    const privateTemporary = await publish(publisher, handler.handle, { public: false });
+    const privateTemporary = await publish(temporaryOwner, handler.handle, { public: false });
     check(!("url" in privateTemporary), "private temporary publication exposed a public URL");
     await privateTemporary.close();
     await privateTemporary.wait();
@@ -380,6 +391,7 @@ export async function smoke(input: unknown) {
     connector.close(),
     siblingPublisher.close(),
     publisher.close(),
+    temporaryOwner.close(),
   ]);
   const failures = [
     ...(result?.status === "rejected" ? publisherFailures(result.reason, phase) : []),

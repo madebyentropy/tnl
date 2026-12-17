@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import {
   control,
-  type DeploymentPublisher,
-  listPublishers,
-  revokePublisher,
+  type IntegrationPublisherObservation,
+  listIntegrationPublishers,
 } from "@madebyentropy/tnl/control";
 import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -40,6 +39,7 @@ import {
   unknownCampaignPath,
 } from "../tests/campaign-path.ts";
 import {
+  campaignLease,
   publisherCampaignConfig,
   retirePublisherSlot,
   publisherRoundRobin,
@@ -115,9 +115,9 @@ const endsAt = Date.now() + config.minutes * 60_000;
 const deadline = setTimeout(() => stop("deadline"), endsAt - Date.now());
 const startIntervalSeconds = config.startIntervalSeconds ?? 3;
 const paceStart = publisherStartPacer(startIntervalSeconds * 1_000);
-// browser volunteers own individual identities, not integration leases. keep
-// the controller's management access local and reread it for long campaigns.
-const deploymentPath = { project_key: config.projectKey, deployment: config.deploymentID };
+// inventory is integration-wide. only registrations captured from these
+// browsers belong to this run. keep the admin session on the controller.
+const integrationPath = { integration_id: config.integrationID };
 const query = { team_id: config.teamID };
 const management = (signal: AbortSignal) => {
   const auth = readFileSync(config.controlTokenFile, "utf8").trim();
@@ -131,25 +131,22 @@ const management = (signal: AbortSignal) => {
 };
 const object = z.record(z.string(), z.unknown());
 async function inventory(signal: AbortSignal) {
-  const publishers: DeploymentPublisher[] = [];
+  const publishers = new Map<string, IntegrationPublisherObservation>();
   const cursors = new Set<string>();
   let after: string | undefined;
   do {
-    const result = await listPublishers({
+    const result = await listIntegrationPublishers({
       ...management(signal),
-      path: deploymentPath,
-      query: { ...query, limit: 100, ...(after ? { after } : {}) },
+      path: integrationPath,
+      query: { ...query, ...(after ? { cursor: after } : {}) },
     });
     assert(result.response?.status === 200 && result.data, "cannot list browser publishers");
     for (const publisher of result.data.publishers) {
       assert(
-        publisher.team_id === config.teamID &&
-          publisher.project_key === config.projectKey &&
-          publisher.deployment_id === config.deploymentID &&
-          /^pub_[A-Za-z0-9]+$/.test(publisher.publisher_identity_id),
-        "publisher outside the campaign scope",
+        /^p-[a-z2-7]{12}$/.test(publisher.publisher) && !publishers.has(publisher.publisher),
+        "invalid publisher inventory",
       );
-      publishers.push(publisher);
+      publishers.set(publisher.publisher, publisher);
     }
     after = result.data.next_cursor;
     if (after !== undefined) {
@@ -175,12 +172,11 @@ const browsers: Browser[] = [];
 const sessions: ReturnType<typeof startWorker>[] = [];
 const runs = new Map<string, string>();
 const closed = new Set<string>();
-const identities = new Set<string>();
-const enrolled = new Set<string>();
+const leases = new Map<string, { display: string; slot: number }>();
+const used = new Set<string>();
 const captures = new Set<Promise<void>>();
 const failures: unknown[] = [];
-let before: DeploymentPublisher[] = [];
-let existing = new Set<string>();
+const existing = new Set<string>();
 let seed: Slot | undefined;
 let seedStopped = false;
 let peak = 0;
@@ -222,7 +218,9 @@ const own = () => {
       controlURL: config.controlURL,
       serviceID: config.serviceID,
       runs: Object.fromEntries(runs),
-      identities: [...identities],
+      integrationID: config.integrationID,
+      teamID: config.teamID,
+      leases: Object.fromEntries(leases),
     }),
     { mode: 0o600 },
   );
@@ -230,7 +228,7 @@ const own = () => {
 };
 const cleanupPhase = (stage: string) => {
   cleanupStage = stage;
-  emit("cleanup_phase", { stage, runs: runs.size, identities: identities.size });
+  emit("cleanup_phase", { stage, runs: runs.size, leases: leases.size });
 };
 const hosts = (worker: LoadWorker) =>
   slots.flatMap((slot) => (slot.worker?.id === worker.id && slot.host ? [slot.host] : []));
@@ -261,17 +259,23 @@ async function capture(slot: Slot, response: Response) {
     emit("control_response", { slot: slot.id, status: response.status() });
     return;
   }
-  if (url.pathname === "/v1/publisher/deployments/enroll") {
-    const reply = object.parse(await response.json());
-    const id = z
-      .string()
-      .check(z.regex(/^pub_[A-Za-z0-9]+$/))
-      .parse(reply.publisher_identity_id ?? object.parse(reply.member).publisher_identity_id);
-    if (!existing.has(id)) {
-      identities.add(id);
-      enrolled.add(id);
+  if (url.pathname === "/v1/publisher/integrations") {
+    const { publisher_identity_id: id, display_id: display } = campaignLease(
+      config,
+      await response.json(),
+    );
+    const previous = leases.get(id);
+    if (previous) {
+      assert(
+        previous.slot === slot.id && previous.display === display,
+        "publisher changed on renewal",
+      );
+    } else {
+      assert(!existing.has(display), "browser reused a publisher");
+      existing.add(display);
+      leases.set(id, { display, slot: slot.id });
       own();
-      emit("identity", { slot: slot.id, publisherID: id });
+      emit("publisher_registered", { slot: slot.id, publisherID: id, display });
     }
   }
   if (url.pathname === `/v1/services/${config.serviceID}/runs`) {
@@ -377,7 +381,21 @@ async function turn(slot: Slot, bootstrap = false) {
     const host = parseHost(result.published, fleet.parent);
     assert(host && result.endedAt === null, "browser turn ended before publication");
     assert(host.runID !== slot.retiringRunID, "browser run retired before probe selection");
-    assert.equal(host.publisherID === config.seedPublisherID, bootstrap);
+    await Promise.allSettled(captures);
+    const lease = leases.get(host.publisherID);
+    assert(
+      lease &&
+        lease.slot === slot.id &&
+        !used.has(host.publisherID) &&
+        host.origin === `https://${lease.display}.${fleet.parent}` &&
+        slot.runs.has(host.runID),
+      "turn does not match a fresh registration and owned run",
+    );
+    used.add(host.publisherID);
+    if (bootstrap) {
+      const inventoryEntry = (await inventory(lifetime.signal)).get(lease.display);
+      assert(inventoryEntry?.services === 1, "seed missing from the selected integration");
+    }
     slot.host = host;
     stage = "hosting";
     emit("published", { slot: slot.id, region: slot.worker?.region ?? "seed", host });
@@ -607,12 +625,7 @@ emit("start", {
   release: release.id,
 });
 try {
-  before = await inventory(lifetime.signal);
-  existing = new Set(before.map((publisher) => publisher.publisher_identity_id));
-  assert(
-    before.some((p) => p.publisher_identity_id === config.seedPublisherID && !p.revoked_at),
-    "missing or revoked seed publisher",
-  );
+  for (const display of (await inventory(lifetime.signal)).keys()) existing.add(display);
   const response = await fetch(`https://${fleet.site}/__keepalive/peers`, {
     signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),
   });
@@ -713,42 +726,19 @@ try {
   };
   cleanupPhase("runs");
   await Promise.all([...runs.keys()].map((id) => clean(() => closeRun(id, cleanup))));
-  const pending = [...identities];
-  cleanupPhase("identities");
-  await Promise.all(
-    Array.from({ length: 8 }, async () => {
-      for (let id = pending.pop(); id; id = pending.pop()) {
-        const publisherID = id;
-        await clean(async () => {
-          const result = await revokePublisher({
-            ...management(cleanup),
-            path: { ...deploymentPath, publisher: publisherID },
-            query,
-          });
-          assert.equal(result.response?.status, 204, "cannot revoke browser publisher");
-          identities.delete(publisherID);
-          own();
-          emit("identity_revoked", { publisherID });
-        });
-      }
-    }),
-  );
   try {
     cleanupPhase("inventory");
-    const after = await inventory(cleanup);
-    for (const id of enrolled)
-      assert(after.find((publisher) => publisher.publisher_identity_id === id)?.revoked_at);
-    for (const previous of before) {
-      const retained = after.find(
-        (publisher) => publisher.publisher_identity_id === previous.publisher_identity_id,
-      );
-      assert(
-        retained &&
-          retained.key_id === previous.key_id &&
-          retained.revoked_at === previous.revoked_at,
-      );
-      assert.deepEqual(retained.services, previous.services);
-    }
+    await clean(async () => {
+      const after = await inventory(cleanup);
+      for (const { display } of leases.values()) {
+        const live = after.get(display);
+        assert(
+          !live || (live.state === "idle" && live.services === 0 && live.connections === 0),
+          "owned publisher still serving",
+        );
+      }
+    });
+    cleanup.throwIfAborted();
     const directory = statSync(config.seedProfile);
     assert.equal(directory.ino, seedDirectory.ino);
     assert.equal(directory.dev, seedDirectory.dev);
@@ -757,10 +747,9 @@ try {
     assert(noReachableHost(response), "demo fleet still has a reachable publisher");
     await response.body?.cancel();
     assert.equal(runs.size, 0);
-    assert.equal(identities.size, 0);
     emit("cleanup_verified", {
       seedPreserved: true,
-      existingIdentitiesPreserved: true,
+      ownedPublishersIdleOrExpired: true,
       fleetEmpty: true,
     });
   } catch (cause) {
@@ -775,7 +764,7 @@ try {
     peakStartup,
     peakVerified: peak,
     closedRuns: closed.size,
-    newIdentities: enrolled.size,
+    newIdentities: leases.size,
     readerTotals,
     readerRegions: Object.fromEntries(readerRegions),
     routing: routing.snapshot(),

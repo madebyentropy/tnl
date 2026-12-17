@@ -30,7 +30,9 @@ test("browser publications retain the existing handle and exact HTTP service nam
 });
 
 test("worker publication selects a named target without a custom runtime factory", async () => {
-  const owner = await publisher({ exports: {} }, { enrollment: () => "enrollment" });
+  const owner = await publisher({ exports: {} });
+  // @ts-expect-error requests cannot supply credentials to the durable object.
+  publisher({ exports: {} }, { enrollment: () => "enrollment" });
   expectTypeOf(await publishWorker(owner, "web")).toEqualTypeOf<WorkerPublication>();
   expectTypeOf(
     await publishWorker(owner, "admin", { entrypoint: "Admin" }),

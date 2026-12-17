@@ -14,11 +14,11 @@ import type {
 import { portableOperation } from "./internal/connector/portable_operations.js";
 import { loadWasm } from "./internal/connector/wasm_loader.js";
 import {
-  enrollPortablePublisher,
-  isEnrolledOwner,
-  type EnrolledPublisher,
+  openPortablePublisher,
+  isPublisherOwner,
+  type Publisher,
   type PublisherOptions,
-} from "./internal/portable/enrollment.js";
+} from "./internal/portable/publisher.js";
 
 export * from "./index.js";
 export {
@@ -27,10 +27,10 @@ export {
 } from "./internal/connector/portable_operations.js";
 export { createBrowserPublisherStorage } from "./internal/portable/storage-browser.js";
 export type {
-  EnrolledPublisher,
+  Publisher,
   PublisherOptions,
-  PublisherEnrollment,
-} from "./internal/portable/enrollment.js";
+  AppAuthorization,
+} from "./internal/portable/publisher.js";
 export {
   PublisherStorageError,
   type PublisherStorage,
@@ -42,8 +42,8 @@ export {
 const loadConnector = () => loadWasm(new URL("./wasm/connector.wasm", import.meta.url));
 const loadPublisher = () => loadWasm(new URL("./wasm/publisher.wasm", import.meta.url));
 
-export function publisher(options: PublisherOptions = {}) {
-  return enrollPortablePublisher(options, loadPublisher);
+export function publisher(options: PublisherOptions) {
+  return openPortablePublisher(options, loadPublisher);
 }
 
 export const connect = ((owner: object, name: string, options?: ConnectOptions) =>
@@ -63,13 +63,13 @@ export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, d
     options,
   );
 
-export const publish: Publish<TnlStreamConnectionRegistry> & EnrolledPublisherPublish = async (
+export const publish: Publish<TnlStreamConnectionRegistry> & AppPublish = async (
   owner: object,
   first: string | FetchHandler,
   second?: FetchHandler | TemporaryPublicationOptions,
   third?: NamedPublicationOptions,
 ) => {
-  if (isEnrolledOwner(owner)) {
+  if (isPublisherOwner(owner)) {
     if (typeof first !== "string" || typeof second !== "function")
       throw new TnlError("sdk.configuration_invalid");
     return owner.publish(first, second, third);
@@ -80,12 +80,12 @@ export const publish: Publish<TnlStreamConnectionRegistry> & EnrolledPublisherPu
     : operations.publish(first, second as TemporaryPublicationOptions | undefined);
 };
 
-type EnrolledPublisherPublish = (
-  owner: EnrolledPublisher,
+type AppPublish = (
+  owner: Publisher,
   name: string,
   handler: FetchHandler,
   options?: NamedPublicationOptions,
-) => ReturnType<EnrolledPublisher["publish"]>;
+) => ReturnType<Publisher["publish"]>;
 
 declare const process: { readonly env?: { readonly TNL_PROJECT_RUNTIME?: string } } | undefined;
 

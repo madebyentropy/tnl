@@ -243,6 +243,8 @@ async function fixture(
       } else if (url.pathname === "/__keepalive/config") {
         await json({
           controlURL: "https://control.example.test",
+          project: "team/site",
+          reference: `setup_${"A".repeat(22)}`,
           siteOrigin: state.failWorkerStop
             ? "https://fail-stop.example.test"
             : "https://keepalive.example.test",

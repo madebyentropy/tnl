@@ -31,13 +31,23 @@ export const publisherCampaignConfig = z.strictObject({
   controlTokenFile: z.string().check(z.minLength(1)),
   controlURL: z.url({ protocol: /^https$/ }).check(z.refine((url) => new URL(url).origin === url)),
   serviceID: z.string().check(z.regex(/^svc_[A-Za-z0-9]+$/)),
-  deploymentID: z.string().check(z.regex(/^dpl_[A-Za-z0-9]+$/)),
-  projectKey: z.string().check(z.minLength(1)),
-  teamID: z.string().check(z.minLength(1)),
+  integrationID: z.string().check(z.regex(/^int_[A-Za-z0-9]+$/)),
+  environmentID: z.string().check(z.regex(/^dpl_[A-Za-z0-9]+$/)),
+  teamID: z.string().check(z.regex(/^tm_[A-Za-z0-9]+$/)),
   seedProfile: z.string().check(z.minLength(1)),
-  seedPublisherID: z.string().check(z.regex(/^pub_[A-Za-z0-9]+$/)),
   certificateFingerprint: z.string().check(z.regex(/^[a-f0-9]{64}$/)),
 });
+
+export function campaignLease(scope: { teamID: string; environmentID: string }, value: unknown) {
+  return z
+    .object({
+      team_id: z.literal(scope.teamID),
+      publisher_identity_id: hostSchema.shape.publisherID,
+      display_id: z.string().check(z.regex(/^p-[a-z2-7]{12}$/)),
+      assignments: z.tuple([z.object({ environment_id: z.literal(scope.environmentID) })]),
+    })
+    .parse(value);
+}
 
 export const publisherWorkerJob = z.strictObject({
   id: z.string(),

@@ -139,11 +139,11 @@ func runtimeForTest(t *testing.T, count int) (IntegrationRuntime, *runtimeFixtur
 			Services: []controlv1.DeploymentPublisherServiceAssignment{{Service: "orders", ServiceId: id(opaqueid.ServicePrefix), TrustRevision: 1, GrantId: a.GrantId,
 				Configuration: controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.Postgres), Target: "orders.internal:5432"}}}}
 	}
-	return IntegrationRuntime{Control: f, Authority: f, Reference: id(opaqueid.IntegrationSetupPrefix),
+	return IntegrationRuntime{IntegrationProcess: IntegrationProcess{Control: f, Authority: f, Reference: id(opaqueid.IntegrationSetupPrefix),
 		Certificates: certificatestore.FileRecords{}, Evidence: func(context.Context, string, controlv1.IntegrationPublisherRequest, time.Time) (controlv1.IntegrationEvidence, error) {
 			return controlv1.IntegrationEvidence{}, nil
 		},
-	}, f
+	}}, f
 }
 
 func TestDisposableAppPublisherFollowsAssignmentNotNames(t *testing.T) {

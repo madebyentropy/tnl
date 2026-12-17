@@ -1,10 +1,11 @@
+//go:build !js || !wasm
+
 package integrationproof
 
 import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,7 +24,6 @@ import (
 const awsDate = "20060102T150405Z"
 
 var (
-	ErrUnavailable   = errors.New("AWS could not confirm the integration")
 	regionPattern    = regexp.MustCompile(config.AWSRegionPattern)
 	accountPattern   = regexp.MustCompile(`^[0-9]{12}$`)
 	keyPattern       = regexp.MustCompile(`^ASIA[A-Z0-9]{16}$`)

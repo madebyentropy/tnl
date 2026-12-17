@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import { afterEach, expect, test, vi } from "vitest";
 import { createClient } from "../helpers/portable-client.js";
-import { connect, deployment as browserDeployment, publish } from "../../src/browser.js";
+import { connect, deployment as browserDeployment, publish, publisher } from "../../src/browser.js";
 import { response } from "../../src/index.js";
 import type { WasmPublisherHost } from "../../src/internal/connector/wasm_abi.js";
 import type { PublisherStorage } from "../../src/internal/portable/storage.js";
@@ -10,7 +10,6 @@ import {
   type DurableObjectPublisherState,
   type DurableObjectWasmPublisherOptions,
 } from "../../src/durable-object.js";
-import { durablePublisherDeployment } from "../../src/internal/portable/durable-deployment.js";
 import { portableSQLite } from "../helpers/portable-sqlite.js";
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), browserStorage: vi.fn() }));
@@ -84,7 +83,24 @@ function fixture() {
     };
     return { encoded, host, ready, closed, raw };
   }
+  const openPublisher = vi.fn(
+    async (
+      _options: string,
+      host: { authorize: (registration: string, signal: AbortSignal) => Promise<string> },
+    ): Promise<unknown> => {
+      await host.authorize("signed registration", new AbortController().signal);
+      return {
+        publisherIdentityID: `pub_${"P".repeat(22)}`,
+        environmentID: `dpl_${"D".repeat(22)}`,
+        controlUrl: "https://control.example.test",
+        closed: exited.promise,
+        publish: bridge.publish,
+        close: async () => {},
+      };
+    },
+  );
   const bridge = {
+    openPublisher,
     createDeployment: vi.fn(async () => connector),
     publish: vi.fn(async (encoded: string, host: WasmPublisherHost): Promise<unknown> => {
       const value = publication(encoded, host);
@@ -120,10 +136,18 @@ function createDurableObjectPublisher(
   state: DurableObjectPublisherState,
   options: DurableObjectWasmPublisherOptions,
 ) {
-  const module = new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
   return new DurableObjectPublisher(state, {
     ...options,
-    createDeployment: (context) => durablePublisherDeployment(context, module),
+    createPublisher: ({ configuration, authorize, signal, storage }) =>
+      publisher({
+        project: configuration.project,
+        environment: configuration.environment,
+        reference: configuration.reference,
+        controlUrl: configuration.controlUrl,
+        authorize,
+        signal,
+        publisherStorage: storage,
+      }),
   });
 }
 
@@ -737,14 +761,20 @@ test("closed publications do not consume retained-publication capacity forever",
   await remote.close();
 });
 
-test("the durable convenience factory uses persisted identity, SQLite host storage, and the same publisher ABI", async () => {
+test("a durable restart reauthorizes and reopens SQLite certificate storage through the publisher ABI", async () => {
   const sqlite = portableSQLite();
   try {
     const f = fixture();
-    const identity = vi.fn(() => new TextEncoder().encode("private-credential"));
+    const authorize = vi.fn(async () => "private-evidence");
     const options = {
-      configuration: { project: "acme/shop", deployment: "production", service: "app" },
-      identity,
+      configuration: {
+        project: "acme/shop",
+        environment: "production",
+        service: "app",
+        controlUrl: "https://control.example.test",
+        reference: `setup_${"A".repeat(22)}`,
+      },
+      authorize,
       handler: () => () => new Response("durable"),
     };
     const first = createDurableObjectPublisher(sqlite.state, options);
@@ -753,11 +783,7 @@ test("the durable convenience factory uses persisted identity, SQLite host stora
     expect(f.bridge.publish).toHaveBeenCalledOnce();
     const host = f.publications[0]?.host;
     if (host === undefined) throw new Error("missing durable host");
-    const scope = JSON.stringify({
-      control_url: "https://control.example.test",
-      team_id: "tm_team",
-      publisher_identity_id: "pub_identity",
-    });
+    const scope = JSON.stringify({ assignment_certificates: 1 });
     const release = await host.storage.lock(scope, "certificate", new AbortController().signal);
     await host.storage.write(
       scope,
@@ -773,7 +799,7 @@ test("the durable convenience factory uses persisted identity, SQLite host stora
     const second = createDurableObjectPublisher(sqlite.state, options);
     await second.ready;
     const restarted = await second.start();
-    expect(identity).toHaveBeenCalledOnce();
+    expect(authorize).toHaveBeenCalledTimes(2);
     const restored = secondRuntime.publications[0]?.host;
     if (restored === undefined) throw new Error("missing restarted host");
     expect(
@@ -782,7 +808,7 @@ test("the durable convenience factory uses persisted identity, SQLite host stora
     await restarted.close();
     expect(
       JSON.stringify(sqlite.database.prepare("SELECT key FROM tnl_publisher_records_v1").all()),
-    ).not.toContain("private-credential");
+    ).not.toContain("private-evidence");
   } finally {
     sqlite.close();
   }

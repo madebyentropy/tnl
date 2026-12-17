@@ -41,13 +41,8 @@ export function createPublisherStorageHost(storage: PublisherStorage): Publisher
       throw new PublisherStorageError("sdk.publisher_storage_invalid");
     const count = Object.keys(scope).length;
     let canonical: string;
-    if (
-      count === 1 &&
-      "publisher_slot" in scope &&
-      typeof scope.publisher_slot === "string" &&
-      /^[a-z][a-z0-9-]{0,62}$/.test(scope.publisher_slot)
-    ) {
-      canonical = JSON.stringify(["enrollment", scope.publisher_slot, key]);
+    if (count === 1 && "assignment_certificates" in scope && scope.assignment_certificates === 1) {
+      canonical = JSON.stringify(["assignment_certificates", 1, key]);
     } else if (
       count === 3 &&
       "control_url" in scope &&

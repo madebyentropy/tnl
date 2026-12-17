@@ -27,7 +27,8 @@ var ErrRecordChanged = errors.New("certificate record changed during publication
 
 type sharedRecord struct {
 	Records
-	key, assignment string
+	key, assignment  string
+	suppliedHostname string
 	// remember the exact failed order before asking to replace it. another
 	// publisher can have promoted or replaced it during the control call.
 	mu       sync.Mutex

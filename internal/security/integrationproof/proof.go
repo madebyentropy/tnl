@@ -23,6 +23,7 @@ const (
 )
 
 var ErrProof = errors.New("integration proof is invalid")
+var ErrUnavailable = errors.New("could not confirm the integration")
 
 type Installation struct {
 	ResourceID, RuntimeIdentity, RuntimeRoleID, ComputeResource, LauncherARN string

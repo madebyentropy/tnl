@@ -13,6 +13,7 @@ export {
   portableDeployment as environment,
 } from "./internal/connector/portable_operations.js";
 export { TnlPublisher } from "./internal/portable/cloudflare-publisher.js";
+export type { AppAuthorization } from "./internal/portable/publisher.js";
 export { publisher, publish } from "./internal/portable/cloudflare-publisher-client.js";
 export type {
   WorkerPublication,

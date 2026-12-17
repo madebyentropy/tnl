@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -16,12 +15,9 @@ import (
 
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/ingress"
-	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
-	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -52,7 +48,8 @@ func TestIntegrationEndpointProductionPath(t *testing.T) {
 			projectLabel := "storefront"
 			protocol := controlv1.ServiceProtocolHTTP
 			targetAddress := strings.TrimPrefix(target.URL, "http://")
-			applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), project, controlv1.ApplyProjectConfigurationRequest{Deployment: group, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource, ProjectLabel: &projectLabel, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Protocol: &protocol, Target: targetAddress, Public: new(true)}}, Webhooks: map[string]controlv1.ProjectWebhook{}}})
+			pair, publisher := pairedRuntime(t, f)
+			applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), project, controlv1.ApplyProjectConfigurationRequest{Deployment: group, Via: &pair.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource, ProjectLabel: &projectLabel, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Protocol: &protocol, Target: targetAddress, Public: new(true)}}, Webhooks: map[string]controlv1.ProjectWebhook{}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,68 +58,19 @@ func TestIntegrationEndpointProductionPath(t *testing.T) {
 			binding := applied.Configuration.Services["api"]
 			binding.Public = new(false)
 			applied.Configuration.Services["api"] = binding
-			applied, err = f.identity.routes.ApplyProjectConfiguration(t.Context(), project, controlv1.ApplyProjectConfigurationRequest{Deployment: group, ServiceDeclarations: applied.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: applied.Revision, Configuration: applied.Configuration})
+			applied, err = f.identity.routes.ApplyProjectConfiguration(t.Context(), project, controlv1.ApplyProjectConfigurationRequest{Deployment: group, Via: &pair.Name, ServiceDeclarations: applied.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: applied.Revision, Configuration: applied.Configuration})
 			if err != nil {
 				t.Fatal(err)
 			}
-			public, key, err := publisherproof.GenerateKey(rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			enrollment, err := f.identity.routes.CreateDeploymentPublisherEnrollment(t.Context(), f.identity.teamID, project, group, "endpoint-enrollment", controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{"api"}, MaxMembers: new(1), ExpiresIn: new(600)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			member, err := f.identity.routes.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.EnrollmentKey, public)
-			if err != nil {
-				t.Fatal(err)
-			}
-			owner, err := publisheridentity.NewDeployment(publisheridentity.NativeControl{Services: f.identity.routes, Runtime: f.identity.routes}, f.identity.routes, f.identity.authority, f.identity.routes.ControlURL(), member, key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			assignments, err := owner.Poll(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			assignment := assignments.Services[0]
-			native, err := owner.Service(assignment)
-			if err != nil {
-				t.Fatal(err)
-			}
-			service, err := native.SavedService(t.Context())
+			service, err := f.identity.routes.GetService(t.Context(), *applied.Services[0].ServiceId)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if service.Endpoint == nil || applied.Services[0].Hostname == nil || *applied.Services[0].Hostname != service.Endpoint.Hostname || service.Endpoint.Port == 0 || service.Endpoint.Public {
 				t.Fatal("missing private TLS metadata or retained public reservation", service)
 			}
-			identity := authorityv1.PublisherEnrollmentResult{ClientId: member.PublisherIdentityId, KeyId: member.KeyId, TeamId: member.TeamId, GrantId: assignment.GrantId, Kind: authorityv1.Service, ServiceId: &assignment.ServiceId}
+			serveAssignedPublisher(t, f, publisher, t.Context())
 			quic, tcp := f.connectors()
-			publisherCtx, stopPublisher := context.WithCancel(t.Context())
-			publisherReady, publisherDone := make(chan struct{}), make(chan error, 1)
-			go func() {
-				publisherDone <- publisherservice.Publish(publisherCtx, publisherservice.RunConfig{Control: native, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: targetAddress, Metadata: publisheridentity.ServiceMetadata(service), HeartbeatInterval: 100 * time.Millisecond, Ready: func() error { close(publisherReady); return nil }, RelayQUIC: quic, RelayWebSocket: tcp})
-			}()
-			t.Cleanup(func() {
-				stopPublisher()
-				select {
-				case err := <-publisherDone:
-					if err != nil {
-						t.Error(err)
-					}
-				case <-time.After(15 * time.Second):
-					t.Error("publisher did not join")
-				}
-			})
-			select {
-			case <-publisherReady:
-			case err := <-publisherDone:
-				publisherDone <- err
-				t.Fatal(err)
-			case <-time.After(15 * time.Second):
-				t.Fatal("managed publisher not ready")
-			}
 			person, err := f.identity.authority.IdentityContext(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -237,7 +185,7 @@ func checkManagedPublicEndpointTLS(t *testing.T, f *privateSeparatedFixture, ser
 		binding := applied.Configuration.Services["api"]
 		binding.Public = &public
 		applied.Configuration.Services["api"] = binding
-		result, err := f.identity.routes.ApplyProjectConfiguration(ctx, "managed-runtime", controlv1.ApplyProjectConfigurationRequest{Deployment: applied.Deployment, ServiceDeclarations: applied.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: applied.Revision, Configuration: applied.Configuration})
+		result, err := f.identity.routes.ApplyProjectConfiguration(ctx, "managed-runtime", controlv1.ApplyProjectConfigurationRequest{Deployment: applied.Deployment, Via: applied.Via, ServiceDeclarations: applied.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: applied.Revision, Configuration: applied.Configuration})
 		if err != nil {
 			t.Fatal(err)
 		}

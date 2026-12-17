@@ -78,8 +78,9 @@ func TestIntegrationWorkloadColdPOSTRestoration(t *testing.T) {
 		},
 		Services: []string{"api"}, MaxDurationSeconds: 120,
 	}}
+	pair, publisher := pairedRuntime(t, f)
 	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{
-		Deployment: group, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol},
+		Deployment: group, Via: &pair.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol},
 		TeamId: f.identity.teamID, Source: &testProjectSource,
 		Configuration: controlv1.ProjectConfiguration{
 			Workloads: &policies, Settings: &controlv1.DeploymentSettings{},
@@ -110,7 +111,7 @@ func TestIntegrationWorkloadColdPOSTRestoration(t *testing.T) {
 	})
 	// establish the real session before publishers take their initial policy
 	// snapshot. this case tests cold connections, not session-propagation latency.
-	startWorkloadPublishers(t, f, group, "wss")
+	startWorkloadPublisher(t, f, publisher, "wss")
 	inventory, err := job.ListServices(t.Context())
 	if err != nil || len(inventory.Services) != 1 || inventory.Services[0].Service != "api" {
 		t.Fatal("cold POST workload did not select its exact service", err)

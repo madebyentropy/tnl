@@ -75,13 +75,19 @@ func assignedPostgres(t *testing.T, f *privateSeparatedFixture, target string) (
 
 func startAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, p *handoffProtection, withdraw <-chan time.Time) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	r.Protection, r.Withdraw = p, withdraw
+	serveAssignedPublisher(t, f, r, context.Background())
+}
+
+func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, parent context.Context) {
+	t.Helper()
+	// the topology joins visitors before publishers, then stops the relays.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	ready := make(chan struct{})
 	onReady := sync.OnceFunc(func() { close(ready) })
 	failed, done := make(chan error, 1), make(chan error, 1)
-	r.Protection, r.Withdraw = p, withdraw
 	r.Observe = func(s deployment.IntegrationStatus) {
-		if s.Current && s.Ready == 1 {
+		if s.Current && s.Ready > 0 && s.Ready == s.Services {
 			onReady()
 		}
 	}

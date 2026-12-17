@@ -5,18 +5,89 @@ import contextvars
 import os
 from collections.abc import Hashable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from test_workload_connections import NativeFixture
 
 import tnl
-from tnl._client import _Factory
+from tnl._client import _Binding, _Factory
 
 
 @dataclass
 class Client:
     binding: str
+
+
+def test_withdrawal_retires_only_the_old_pool_and_fences_late_getters() -> None:
+    async def scenario() -> None:
+        started, created, draining, release = (asyncio.Event() for _ in range(4))
+        deadline = datetime.now(UTC)
+        key = _Binding("a")
+        closed: list[Client] = []
+
+        async def acquire() -> tuple[Hashable, str]:
+            return key, f"{key.transport}{key.sequence}"
+
+        async def create(value: str) -> Client:
+            if value == "a0":
+                started.set()
+                await created.wait()
+            return Client(value)
+
+        async def drain(pool: Client, until: datetime) -> None:
+            assert pool.binding == "a0" and until == deadline
+            draining.set()
+            await release.wait()
+
+        get: _Factory[str, Client] = _Factory(
+            acquire, create=create, close=closed.append, drain=drain
+        )
+        late = asyncio.create_task(get())
+        await started.wait()
+        key = _Binding("a", 2, deadline)
+        current = await get()
+        created.set()
+        with pytest.raises(tnl.TnlError, match="withdrawn"):
+            await late
+        await asyncio.wait_for(draining.wait(), 1)
+        key = _Binding("a", 1, deadline)
+        with pytest.raises(tnl.TnlError, match="withdrawn"):
+            await get()
+        key = _Binding("b")
+        other = await get()
+        assert not closed
+        release.set()
+        await get.aclose()
+        assert closed == [current, other]
+
+    asyncio.run(scenario())
+
+
+def test_failed_drain_is_reported_and_only_failed_pool_retries_close() -> None:
+    async def scenario() -> None:
+        key = _Binding("a")
+        closed: list[Client] = []
+        failure = RuntimeError("drain failed")
+
+        async def acquire() -> tuple[Hashable, str]:
+            return key, str(key.sequence)
+
+        def drain(_pool: Client, _until: datetime) -> None:
+            raise failure
+
+        get = _Factory(acquire, create=Client, close=closed.append, drain=drain)
+        old = await get()
+        key = _Binding("a", 1, datetime.now(UTC))
+        current = await get()
+        with pytest.raises(RuntimeError) as caught:
+            await get.aclose()
+        assert caught.value is failure
+        await get.aclose()
+        assert closed == [current, old]
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("phase", ["create", "close"])

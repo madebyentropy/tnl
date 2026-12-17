@@ -3,6 +3,7 @@ import * as z from "zod";
 import { parseValue } from "../validation.js";
 import {
   deadlineSchema,
+  handoffSchema,
   hostnameSchema,
   httpsOriginSchema,
   pathTextSchema,
@@ -29,6 +30,7 @@ const address = {
   port: portSchema,
   expires_at: deadlineSchema,
   transport_id: transportIDSchema,
+  handoff: handoffSchema.exactOptional(),
 };
 const http = { ...address, ssl: tlsSchema, url: httpsOriginSchema };
 

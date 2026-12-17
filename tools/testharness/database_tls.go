@@ -119,6 +119,11 @@ func startDatabaseTLS(ctx context.Context, service string) (_ *databaseTLSFixtur
 	if err != nil {
 		return nil, err
 	}
+	// the mapped socket is IPv4-only. localhost may resolve to ::1 first
+	// on Linux, and the publisher pins its target before dialing it.
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
 	mapped, err := fixture.container.MappedPort(ctx, port)
 	if err != nil {
 		return nil, err

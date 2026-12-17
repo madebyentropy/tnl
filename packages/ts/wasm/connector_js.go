@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -133,9 +134,22 @@ func (h *deploymentHandle) enter() error {
 	h.pending.Add(1)
 	return nil
 }
-func metadata(connection connectorSession) map[string]any {
-	service := connection.Metadata()
-	return map[string]any{"key": service.Id, "protocol": string(service.Protocol), "hostname": service.Endpoint.Hostname}
+func (h *connectionHandle) metadata() map[string]any {
+	service := h.connection.Metadata()
+	result := map[string]any{"key": h.binding, "protocol": string(service.Protocol), "hostname": service.Endpoint.Hostname}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sequence > 0 {
+		result["handoff"] = map[string]any{"sequence": h.sequence, "drain_until": h.drainUntil.UTC().Format(time.RFC3339Nano)}
+	}
+	return result
+}
+
+func (h *connectionHandle) withdraw(until time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sequence++
+	h.drainUntil = until
 }
 func (h *deploymentHandle) export() js.Value {
 	object := js.Global().Get("Object").New()
@@ -207,6 +221,7 @@ func (h *deploymentHandle) export() js.Value {
 			current.mu.Unlock()
 			old := current.connection.Metadata()
 			if usable && sameBinding(old, selected) {
+				current.object.Set("metadata", current.metadata())
 				return current.object, nil
 			}
 			if err := current.close(); err != nil {
@@ -214,16 +229,18 @@ func (h *deploymentHandle) export() js.Value {
 			}
 		}
 		lifetime, cancel := context.WithCancel(h.ctx)
+		child := &connectionHandle{owner: h, name: name, binding: rand.Text(), stop: cancel, streams: map[*streamHandle]struct{}{}, bodies: map[*responseBody]struct{}{}}
 		connection, err := h.deployment.Connect(lifetime, ctx, name, connectorstream.Config{
-			Resources:     h.resources,
-			PathSelection: h.pathSelection,
-			ServiceTLS:    h.trust, WebSocketOnly: true, RelayWebSocket: muxsession.WebSocketConnector{},
+			ObserveWithdrawal: child.withdraw,
+			Resources:         h.resources,
+			PathSelection:     h.pathSelection,
+			ServiceTLS:        h.trust, WebSocketOnly: true, RelayWebSocket: muxsession.WebSocketConnector{},
 		})
 		if err != nil {
 			cancel()
 			return nil, operationError(ctx, err)
 		}
-		child := &connectionHandle{owner: h, connection: connection, name: name, stop: cancel, streams: map[*streamHandle]struct{}{}, bodies: map[*responseBody]struct{}{}}
+		child.connection = connection
 		child.object = child.export()
 		h.mu.Lock()
 		closed := h.closed || h.ctx.Err() != nil
@@ -280,6 +297,9 @@ type connectionHandle struct {
 	connection connectorSession
 	stop       func()
 	name       string
+	binding    string
+	sequence   int64
+	drainUntil time.Time
 	object     js.Value
 	mu         sync.Mutex
 	closed     bool
@@ -313,7 +333,7 @@ func (h *connectionHandle) enter() error {
 }
 func (h *connectionHandle) export() js.Value {
 	object := js.Global().Get("Object").New()
-	object.Set("metadata", metadata(h.connection))
+	object.Set("metadata", h.metadata())
 	bind(object, "open", &h.methods, func(args []js.Value) (any, error) {
 		if len(args) > 1 {
 			return nil, errArguments

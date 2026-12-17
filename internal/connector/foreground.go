@@ -12,7 +12,6 @@ import (
 	"time"
 
 	clientproject "github.com/madebyentropy/tnl/internal/client/project"
-	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/failure"
@@ -171,7 +170,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 	}
 	if flags.Stdio {
 		finishStartup(nil)
-		return runConnectStdio(observability.Independent(ctx), session, service, input, output, o.Telemetry, flags.PathSelection, flags.Publisher)
+		return o.runConnectStdio(observability.Independent(ctx), session, service, input, output, flags.PathSelection, flags.Publisher)
 	}
 	identity := session.identity.Identity.Id
 	var registry *installedjobs.Registry
@@ -256,7 +255,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 			return session.store.ListenServiceAt(ctx, job.IdentityID, job.ServiceID, job.Target)
 		},
 		serve: func(ctx context.Context, listener net.Listener, job installedjobs.Job, ready func() error) error {
-			return serveConnector(ctx, session, listener, job, ready, o.Telemetry, o.ShutdownDeadline, o.ShutdownContext)
+			return o.serveConnector(ctx, session, listener, job, ready)
 		},
 		ready: func(job installedjobs.Job) error {
 			finishStartup(nil)
@@ -334,13 +333,15 @@ func runConnectorLifecycle(ctx context.Context, listener net.Listener, job insta
 	}
 }
 
-func serveConnector(ctx context.Context, session *Session, listener net.Listener, job installedjobs.Job, ready func() error, telemetry *clienttelemetry.Collector, deadline func() time.Time, shutdown context.Context) error {
+func (o Operations) serveConnector(ctx context.Context, session *Session, listener net.Listener, job installedjobs.Job, ready func() error) error {
 	configuration, err := connectConfiguration(ctx, session, job)
 	if err != nil {
 		return err
 	}
 	configuration.Ready = ready
-	configuration.Telemetry = telemetry
+	configuration.Telemetry = o.Telemetry
+	configuration.ObserveWithdrawal = o.ObserveWithdrawal
+	deadline, shutdown := o.ShutdownDeadline, o.ShutdownContext
 	var bounded context.Context
 	if deadline != nil {
 		// the stream owner retains its narrower authority and transport fences.
@@ -466,7 +467,7 @@ func (o Operations) RunInstalled(ctx context.Context, job installedjobs.Job, rea
 		return err
 	}
 	defer listener.Close()
-	return serveConnector(ctx, session, listener, job, ready, o.Telemetry, o.ShutdownDeadline, o.ShutdownContext)
+	return o.serveConnector(ctx, session, listener, job, ready)
 }
 
 // a configured service or --protocol constrains every restart. a direct

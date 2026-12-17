@@ -209,6 +209,13 @@ type TLSOptions struct {
 func (TLSOptions) String() string   { return "private native TLS options" }
 func (TLSOptions) GoString() string { return "private native TLS options" }
 
+// Handoff records the latest withdrawal on this transport. the deadline
+// applies to the previous peer, never to the replacement's authorization.
+type Handoff struct {
+	Sequence   int64     `json:"sequence"`
+	DrainUntil time.Time `json:"drain_until"`
+}
+
 // Connection is sent only over capability-authenticated IPC. Host is always the
 // local dial address; SSL.ServerName and URL retain the approved managed name.
 // connector admission never exports an application client certificate or key.
@@ -223,6 +230,7 @@ type Connection struct {
 	Context     string      `json:"context,omitempty"`
 	ExpiresAt   time.Time   `json:"expires_at"`
 	TransportID string      `json:"transport_id"`
+	Handoff     *Handoff    `json:"handoff,omitempty"`
 }
 
 func (Connection) String() string   { return "private connector connection" }
@@ -230,6 +238,9 @@ func (Connection) GoString() string { return "private connector connection" }
 
 func (c Connection) Validate() error {
 	if c.Schema != Schema || !opaqueid.Valid(c.TransportID, "ctg_") {
+		return ErrInvalid
+	}
+	if h := c.Handoff; h != nil && (h.Sequence < 1 || h.Sequence > 1<<53-1 || h.DrainUntil.IsZero()) {
 		return ErrInvalid
 	}
 	if !c.ExpiresAt.After(time.Now()) {

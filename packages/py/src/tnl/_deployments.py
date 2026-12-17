@@ -10,6 +10,7 @@ import ssl
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import ClassVar, Literal
 from urllib.parse import urlsplit
@@ -18,7 +19,7 @@ from starlette.types import ASGIApp
 
 from ._asgi import AccessPolicy, Limits, Publication, _join_cleanup, start_publication
 from ._certificate import ServiceCertificateSource
-from ._client import ClientFactory, _Factory
+from ._client import ClientFactory, _Binding, _Factory
 from ._connections import (
     Connection,
     ConnectionAcquisition,
@@ -207,7 +208,9 @@ class Deployment:
                 binding += (connection.url,)
             if isinstance(connection, KubernetesConnection):
                 binding += (connection.kubeconfig, connection.context)
-            return binding, connection
+            if connection._handoff is not None:
+                return _Binding(binding, *connection._handoff), connection
+            return _Binding(binding), connection
 
         work = asyncio.create_task(prepare())
         self._pending.add(work)
@@ -429,6 +432,7 @@ class Deployment:
         *,
         create: Callable[[DeploymentConnection], T | Awaitable[T]],
         close: Callable[[T], None | Awaitable[None]],
+        drain: Callable[[T, datetime], None | Awaitable[None]] | None = None,
     ) -> ClientFactory[T]:
         self._validate(name)
         if len(self._factories) >= 64:
@@ -441,6 +445,7 @@ class Deployment:
             lambda: self._acquire(name),
             create=create,
             close=close,
+            drain=drain,
             on_closed=retired,
             shutdown_deadline=lambda: self._shutdown_until,
             acquisition_stopped=lambda error: (
@@ -609,9 +614,10 @@ def client[T](
     *,
     create: Callable[[DeploymentConnection], T | Awaitable[T]],
     close: Callable[[T], None | Awaitable[None]],
+    drain: Callable[[T, datetime], None | Awaitable[None]] | None = None,
 ) -> ClientFactory[T]:
     """scope a driver's creation and cleanup to one deployment service."""
-    return owner.client(name, create=create, close=close)
+    return owner.client(name, create=create, close=close, drain=drain)
 
 
 def create_client(

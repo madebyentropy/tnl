@@ -5,28 +5,66 @@ import { cancellable, shutdownBudget } from "./cancellation.js";
 type Entry<Client> = {
   readonly created: Promise<Client>;
   cleanup?: Promise<void>;
+  draining?: boolean;
   settled?: boolean;
   failure?: { readonly cause: unknown };
 };
 
+export type Handoff = { readonly sequence: number; readonly drain_until: number };
+
 // native selects the exact binding; this cache owns only ordinary driver values.
 // expiry is deliberately absent from its key: native owns renewable authority.
 export function clientFactory<Connection, Client>(
-  acquire: (
-    closedError: TnlError,
-  ) => Promise<{ readonly key: string; readonly connection: Connection }>,
+  acquire: (closedError: TnlError) => Promise<{
+    readonly key: string;
+    readonly connection: Connection;
+    readonly handoff?: Handoff;
+  }>,
   options: TnlClientOptions<Connection, Client>,
   parent?: () => number | undefined,
 ): TnlClientFactory<Client> {
-  if (typeof options?.create !== "function" || typeof options.close !== "function")
+  if (
+    typeof options?.create !== "function" ||
+    typeof options.close !== "function" ||
+    (options.drain !== undefined && typeof options.drain !== "function")
+  )
     throw new TnlError("sdk.configuration_invalid");
   const entries = new Map<string, Entry<Client>>();
+  const sequences = new Map<string, number>();
   const pending = new Set<Promise<Client>>();
   const closedError = new TnlError("sdk.client_closed");
   let closed = false;
   let closing: Promise<void> | undefined;
   let until: number | undefined;
   const lifetime = new AbortController();
+
+  function cleanup(
+    key: string,
+    entry: Entry<Client>,
+    drain?: (value: Client) => void | PromiseLike<void>,
+  ) {
+    delete entry.failure;
+    entry.settled = false;
+    entry.draining = drain !== undefined;
+    entry.cleanup = entry.created
+      .then(async (value) => {
+        if (drain !== undefined) await drain(value);
+        else await options.close(value);
+        if (entries.get(key) === entry) entries.delete(key);
+      })
+      .then(
+        () => {
+          entry.settled = true;
+        },
+        (cause: unknown) => {
+          entry.settled = true;
+          entry.failure = { cause };
+          throw cause;
+        },
+      );
+    void entry.cleanup.catch(() => {});
+    return entry.cleanup;
+  }
 
   const get = (): Promise<Client> => {
     if (closed) return Promise.reject(closedError);
@@ -36,7 +74,23 @@ export function clientFactory<Connection, Client>(
       if (closed) throw closedError;
       const binding = await acquire(closedError);
       if (closed) throw closedError;
-      let entry = entries.get(binding.key);
+      // another request may select a different identity and later return to
+      // this one. only a withdrawal on this exact transport retires a pool.
+      const previous = sequences.get(binding.key) ?? 0;
+      const sequence = binding.handoff?.sequence ?? 0;
+      if (sequence < previous) throw new TnlError("sdk.connection_unavailable");
+      if (binding.handoff && sequence > previous) {
+        sequences.set(binding.key, sequence);
+        const oldKey = JSON.stringify([binding.key, previous]);
+        const old = entries.get(oldKey);
+        const { drain_until } = binding.handoff;
+        if (old && options.drain) {
+          const drain = options.drain;
+          cleanup(oldKey, old, (client) => drain(client, new Date(drain_until)));
+        }
+      }
+      const key = JSON.stringify([binding.key, sequence]);
+      let entry = entries.get(key);
       if (entry === undefined) {
         const created: Promise<Client> = Promise.resolve().then(async () => {
           if (closed) throw closedError;
@@ -44,13 +98,15 @@ export function clientFactory<Connection, Client>(
         });
         entry = { created };
         const selected = entry;
-        entries.set(binding.key, selected);
+        entries.set(key, selected);
         void created.catch(() => {
-          if (!closed && entries.get(binding.key) === selected) entries.delete(binding.key);
+          if (!closed && entries.get(key) === selected) entries.delete(key);
         });
       }
       const value = await cancellable(lifetime.signal, () => entry.created);
       if (closed) throw closedError;
+      if (sequence !== (sequences.get(binding.key) ?? 0))
+        throw new TnlError("sdk.connection_unavailable");
       return value;
     });
     pending.add(operation);
@@ -77,27 +133,11 @@ export function clientFactory<Connection, Client>(
         const cleanups = retained.map(([key, entry]) => {
           if (
             entry.cleanup === undefined ||
-            (entry.failure !== undefined && !budget.signal.aborted)
-          ) {
-            delete entry.failure;
-            entry.settled = false;
-            entry.cleanup = entry.created
-              .then(async (value) => {
-                await options.close(value);
-                if (entries.get(key) === entry) entries.delete(key);
-              })
-              .then(
-                () => {
-                  entry.settled = true;
-                },
-                (cause: unknown) => {
-                  entry.settled = true;
-                  entry.failure = { cause };
-                  throw cause;
-                },
-              );
-            void entry.cleanup.catch(() => {});
-          }
+            (!entry.draining && entry.failure !== undefined && !budget.signal.aborted)
+          )
+            return cleanup(key, entry);
+          // report a failed drain once before a later close retries cleanup.
+          entry.draining = false;
           return entry.cleanup;
         });
         const joining = Promise.allSettled([...pending, ...cleanups]);

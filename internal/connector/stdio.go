@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
@@ -19,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func runConnectStdio(ctx context.Context, session *Session, service controlv1.ServiceSummary, input *os.File, output io.Writer, telemetry *clienttelemetry.Collector, mode pathselection.Mode, publisher string) error {
+func (o Operations) runConnectStdio(ctx context.Context, session *Session, service controlv1.ServiceSummary, input *os.File, output io.Writer, mode pathselection.Mode, publisher string) error {
 	configuration, err := connectConfiguration(ctx, session, installedjobs.Job{ServiceID: service.Id, Publisher: publisher,
 		IdentityID: session.identity.Identity.Id, Protocol: config.ProtocolTCP, TrustRevision: service.TrustRevision, Endpoint: service.Endpoint})
 	if err != nil {
@@ -29,7 +28,8 @@ func runConnectStdio(ctx context.Context, session *Session, service controlv1.Se
 	if err != nil {
 		return err
 	}
-	configuration.Telemetry = telemetry
+	configuration.Telemetry = o.Telemetry
+	configuration.ObserveWithdrawal = o.ObserveWithdrawal
 	configuration.PathSelection = mode
 	return connectorstream.Stream(ctx, local, configuration)
 }

@@ -101,6 +101,9 @@ class _ConnectionSettings:
     port: int
     expires_at: datetime
     _transport_id: str = field(default="", kw_only=True, repr=False, compare=False)
+    _handoff: tuple[int, datetime] | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
 
     def __repr__(self) -> str:
         return "<tnl connection (private)>"
@@ -159,16 +162,21 @@ def _text(value: object) -> str:
     return value
 
 
-def _expiry(value: object) -> datetime:
+def _timestamp(value: object) -> datetime:
     try:
         result = datetime.fromisoformat(_text(value).replace("Z", "+00:00"))
         if result.tzinfo is None:
             raise _error("invalid")
-        if result <= datetime.now(UTC):
-            raise _error("expired")
         return result
     except ValueError:
         raise _error("invalid") from None
+
+
+def _expiry(value: object) -> datetime:
+    result = _timestamp(value)
+    if result <= datetime.now(UTC):
+        raise _error("expired")
+    return result
 
 
 def _snapshot(value: object) -> Connection:
@@ -185,11 +193,20 @@ def _snapshot(value: object) -> Connection:
             "context",
             "expires_at",
             "transport_id",
+            "handoff",
         },
     )
     if type(obj.get("schema")) is not int or obj["schema"] != 1:
         raise _error("invalid")
     transport = _text(obj.get("transport_id"))
+    handoff = None
+    if "handoff" in obj:
+        observation = _object(obj["handoff"], {"sequence", "drain_until"})
+        sequence = observation.get("sequence")
+        if type(sequence) is not int or not 1 <= sequence < 2**53:
+            raise _error("invalid")
+        # the previous peer may have finished before the next selection.
+        handoff = (sequence, _timestamp(observation.get("drain_until")))
     if (
         not transport.startswith("ctg_")
         or len(transport) != 26
@@ -207,7 +224,7 @@ def _snapshot(value: object) -> Connection:
     if protocol == "tcp":
         if any(key in obj for key in ("ssl", "url", "kubeconfig", "context")):
             raise _error("invalid")
-        return TCPConnection(*plain, _transport_id=transport)
+        return TCPConnection(*plain, _transport_id=transport, _handoff=handoff)
     tls = _object(obj.get("ssl"), {"servername", "rejectUnauthorized", "ca"})
     if tls.get("rejectUnauthorized") is not True:
         raise _error("invalid")
@@ -224,8 +241,8 @@ def _snapshot(value: object) -> Connection:
         if any(key in obj for key in ("url", "kubeconfig", "context")):
             raise _error("invalid")
         if protocol == "postgres":
-            return PostgresConnection(*fields, _transport_id=transport)
-        return MySQLConnection(*fields, _transport_id=transport)
+            return PostgresConnection(*fields, _transport_id=transport, _handoff=handoff)
+        return MySQLConnection(*fields, _transport_id=transport, _handoff=handoff)
     url = _text(obj.get("url"))
     try:
         parsed = urlsplit(url)
@@ -243,7 +260,7 @@ def _snapshot(value: object) -> Connection:
     except ValueError:
         raise _error("invalid") from None
     if protocol == "http" and not any(key in obj for key in ("kubeconfig", "context")):
-        return HTTPConnection(*fields, url, _transport_id=transport)
+        return HTTPConnection(*fields, url, _transport_id=transport, _handoff=handoff)
     if protocol == "kubernetes":
         return KubernetesConnection(
             *fields,
@@ -251,6 +268,7 @@ def _snapshot(value: object) -> Connection:
             _text(obj.get("kubeconfig")),
             _text(obj.get("context")),
             _transport_id=transport,
+            _handoff=handoff,
         )
     raise _error("invalid")
 

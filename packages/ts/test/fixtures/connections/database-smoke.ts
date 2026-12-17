@@ -55,7 +55,6 @@ async function exercise<Client>(
   assert.equal(closed.length, 2);
   await assert.rejects(get(), { code: "sdk.client_closed" });
   await assert.rejects(pid(first));
-  console.log("closed");
 }
 
 try {
@@ -119,6 +118,41 @@ try {
       },
       closed,
     );
+    // withdraw on one transport with both an idle socket and a transaction.
+    const pools = driverClient(
+      selectedDeployment,
+      "database",
+      pgAdapter({
+        ...credentials,
+        max: 2,
+        connectionTimeoutMillis: 5_000,
+      }),
+    );
+    const old = await pools();
+    const held = await old.connect();
+    try {
+      await held.query("BEGIN");
+      await held.query("CREATE TEMP TABLE preserved AS SELECT pg_backend_pid() AS pid");
+      await old.query("SELECT 1");
+      assert.equal(old.idleCount, 1);
+      console.log("withdraw");
+      assert.equal((await lines.next()).value, "next");
+      const current = await pools();
+      assert.notEqual(current, old);
+      assert.equal(old.ending, true);
+      assert.equal(old.idleCount, 0);
+      const next = await current.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      const previous = await held.query<{ pid: number }>(
+        "SELECT pid FROM preserved WHERE pid = pg_backend_pid()",
+      );
+      assert.equal(previous.rowCount, 1);
+      assert.notEqual(previous.rows[0]?.pid, next.rows[0]?.pid);
+      await held.query("COMMIT");
+    } finally {
+      held.release();
+      await pools.close();
+    }
+    assert.equal(old.ended, true);
   } else {
     assert("stream" in options);
     const { host, port, ssl, stream } = options;
@@ -177,6 +211,7 @@ try {
       closed,
     );
   }
+  console.log("closed");
 } finally {
   input.close();
   await selectedDeployment.close();

@@ -153,6 +153,41 @@ func TestConnectionPreparationNewTransportIdentity(t *testing.T) {
 	}
 }
 
+func TestConnectionHandoffKeepsListenerAndFencesStaleWithdrawals(t *testing.T) {
+	b, service := connectionPreparationFixture(t)
+	owner := &ownedServiceListener{}
+	b.listeners["api"] = owner
+	prepare := func() *servicePreparation {
+		p := &servicePreparation{service: service, state: preparingService{}}
+		owner.attempt = p
+		serving := &servingService{connection: connectorruntime.Connection{Schema: 1, Protocol: "http", Host: "127.0.0.1", Port: 25443}}
+		if err := b.publishServiceLocked("api", owner, p, serving, serviceKubeconfig{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first := prepare()
+	before, err := b.Prepared("api")
+	if err != nil || before.Handoff != nil {
+		t.Fatal(err)
+	}
+	for i, until := range []time.Time{time.Now().Add(time.Hour), time.Now().Add(-time.Second)} {
+		b.withdrawPeer("api", first, until)
+		after, err := b.Prepared("api")
+		if err != nil || after.Handoff == nil || after.Handoff.Sequence != int64(i+1) || !after.Handoff.DrainUntil.Equal(until) ||
+			after.TransportID != before.TransportID || after.Port != before.Port || !after.ExpiresAt.Equal(before.ExpiresAt) || *after.SSL != *before.SSL {
+			t.Fatal("withdrawal changed the listener, trust or authority", err)
+		}
+		after.Handoff.Sequence = 999
+	}
+	prepare()
+	b.withdrawPeer("api", first, time.Now())
+	next, err := b.Prepared("api")
+	if err != nil || next.Handoff != nil || next.TransportID == before.TransportID {
+		t.Fatal("old withdrawal retired the replacement listener", err)
+	}
+}
+
 func TestConnectionPreparationPublicationSessionFence(t *testing.T) {
 	for _, scenario := range []string{"current", "old-session", "unapproved-service"} {
 		t.Run(scenario, func(t *testing.T) {

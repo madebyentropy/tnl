@@ -22,7 +22,7 @@ func PythonFacade(configuration config.Project, configPath string) (map[string][
 		return nil, errors.New("project configuration is required for declarations")
 	}
 	var source strings.Builder
-	source.WriteString(pythonGenerated + "from __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable, Mapping\nfrom typing import Literal, Never, Protocol, cast, overload\n\nfrom starlette.types import ASGIApp\n\nimport tnl as _tnl\n\n")
+	source.WriteString(pythonGenerated + "from __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable, Mapping\nfrom datetime import datetime\nfrom typing import Literal, Never, Protocol, cast, overload\n\nfrom starlette.types import ASGIApp\n\nimport tnl as _tnl\n\n")
 	static := !strings.EqualFold(filepath.Ext(configPath), ".ts")
 	protocols, err := configuration.ServiceProtocols()
 	if err != nil {
@@ -79,7 +79,7 @@ func PythonFacade(configuration config.Project, configPath string) (map[string][
 			nameType = "Never"
 		}
 		fmt.Fprintf(&source, "    async def connect(self, name: %s) -> _tnl.Connection | _tnl.LocalConnection: ...\n", nameType)
-		fmt.Fprintf(&source, "    def client[T](self, name: %s, *, create: Callable[[_tnl.Connection | _tnl.LocalConnection], T | Awaitable[T]], close: Callable[[T], None | Awaitable[None]]) -> _tnl.ClientFactory[T]: ...\n", nameType)
+		fmt.Fprintf(&source, "    def client[T](self, name: %s, *, create: Callable[[_tnl.Connection | _tnl.LocalConnection], T | Awaitable[T]], close: Callable[[T], None | Awaitable[None]], drain: Callable[[T, datetime], None | Awaitable[None]] | None = None) -> _tnl.ClientFactory[T]: ...\n", nameType)
 	} else {
 		for _, protocol := range ordered {
 			if len(ordered) > 1 {
@@ -91,7 +91,7 @@ func PythonFacade(configuration config.Project, configPath string) (map[string][
 			if len(ordered) > 1 {
 				source.WriteString("    @overload\n")
 			}
-			fmt.Fprintf(&source, "    def client[T](self, name: Literal[%s], *, create: Callable[[%s], T | Awaitable[T]], close: Callable[[T], None | Awaitable[None]]) -> _tnl.ClientFactory[T]: ...\n", strings.Join(groups[protocol], ", "), connectionTypes[protocol])
+			fmt.Fprintf(&source, "    def client[T](self, name: Literal[%s], *, create: Callable[[%s], T | Awaitable[T]], close: Callable[[T], None | Awaitable[None]], drain: Callable[[T, datetime], None | Awaitable[None]] | None = None) -> _tnl.ClientFactory[T]: ...\n", strings.Join(groups[protocol], ", "), connectionTypes[protocol])
 		}
 	}
 	source.WriteString("    async def aclose(self) -> None: ...\n\n")

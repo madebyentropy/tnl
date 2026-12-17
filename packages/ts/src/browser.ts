@@ -51,6 +51,7 @@ export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, d
   portableOperation(owner, "connector", loadConnector).client(name, {
     create: (connection) => driver.create(connection as Parameters<typeof driver.create>[0]),
     close: driver.close,
+    ...(driver.drain === undefined ? {} : { drain: driver.drain }),
   });
 
 export const publish: Publish<TnlStreamConnectionRegistry> & EnrolledPublisherPublish = async (

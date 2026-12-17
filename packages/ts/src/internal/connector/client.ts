@@ -10,7 +10,7 @@ import type {
   TnlConnectionRegistry,
   ServiceFacts,
 } from "../../project.js";
-import { clientFactory } from "./client_factory.js";
+import { clientFactory, type Handoff } from "./client_factory.js";
 import type { ConnectionSnapshot } from "./snapshot.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { protocolSchema, serviceNameSchema } from "../values.js";
@@ -425,11 +425,15 @@ export function createClient<const Services extends ServiceFacts = Record<never,
             value,
           ): {
             key: string;
+            handoff?: Handoff;
             connection: Connection<Services, Name, Selected extends "local" ? true : false>;
           } => {
             if (closed) throw closedError;
             return {
               key: value.key,
+              ...("handoff" in value && value.handoff !== undefined
+                ? { handoff: value.handoff }
+                : {}),
               connection: value.connection as Connection<
                 Services,
                 Name,
@@ -592,8 +596,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
           const factory = clientFactory(
             async (factoryClosedError) => {
               try {
-                const value = await acquire(service);
-                return { key: value.key, connection: value.connection };
+                return await acquire(service);
               } catch (cause) {
                 // only the parent's exact intentional stop becomes factory
                 // closure. independent acquisition and driver failures survive.

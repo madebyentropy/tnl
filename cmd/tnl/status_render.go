@@ -414,7 +414,7 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 		}
 		state := observation.State
 		if observation.DrainUntil != nil {
-			state += " until " + observation.DrainUntil.Local().Format("15:04 MST")
+			state += " until " + drainDeadline(*observation.DrainUntil, time.Now())
 		}
 		if detail {
 			view.details = append(view.details, clioutput.Fields(clioutput.Field{Label: "Publisher", Value: publisher}, clioutput.Field{Label: "Last observed", Value: state}))

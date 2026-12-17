@@ -62,6 +62,7 @@ export function client<
   return owners.get(owner).client(name, {
     create: (connection) => driver.create(connection as Registry[Services[Name]["protocol"]]),
     close: driver.close,
+    ...(driver.drain === undefined ? {} : { drain: driver.drain }),
   });
 }
 

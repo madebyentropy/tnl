@@ -101,6 +101,34 @@ function deployment() {
 afterEach(() => loader.load.mockReset());
 
 describe("automatic browser/worker Go connector binding", () => {
+  test("hands off a pool on the same portable connection without interrupting its streams", async () => {
+    const f = fixture();
+    const remote = deployment();
+    const close = vi.fn();
+    const drain = vi.fn();
+    const get = remote.client("db", { create: (connection) => connection, close, drain });
+    const previous = await get();
+    const stream = await previous.open();
+    const deadline = new Date(Date.now() + 60_000);
+    const raw = f.connections.get("db");
+    if (!raw) throw new Error("missing connection");
+    Object.assign(raw, {
+      metadata: {
+        key: "binding:db",
+        protocol: "postgres",
+        hostname: "db.example.test",
+        handoff: { sequence: 1, drain_until: deadline.toISOString() },
+      },
+    });
+    const next = await get();
+    expect(next).not.toBe(previous);
+    expect(drain).toHaveBeenCalledExactlyOnceWith(previous, deadline);
+    expect(f.events).not.toContain("db:stream-close");
+    await stream.close();
+    await remote.close();
+    expect(close).toHaveBeenCalledExactlyOnceWith(next);
+  });
+
   test.each(["auto", "prefer-direct"] as const)(
     "passes %s to the portable connector without native environment",
     async (pathSelection) => {

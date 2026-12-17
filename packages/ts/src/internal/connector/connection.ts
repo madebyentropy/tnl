@@ -301,6 +301,7 @@ export function managedFetch(
   let pool: Pool | undefined;
   let dispatcher: Dispatcher | undefined;
   let poolKey: string | undefined;
+  const handoffs = new Map<string, number>();
   const retired = new Set<Pool>();
   const uploads = new Set<(reason?: unknown) => Promise<void>>();
   const copies = new Set<Promise<void>>();
@@ -378,11 +379,16 @@ export function managedFetch(
       const { Pool, buildConnector, fetch: transportFetch } = await import("undici/index.js");
       lifetime.throwIfAborted();
       if (closed) throw new TnlError("sdk.client_closed");
+      const sequence = "handoff" in snapshot ? (snapshot.handoff?.sequence ?? 0) : 0;
+      const previous = handoffs.get(snapshot.transportID) ?? 0;
+      if (sequence < previous) throw new TnlError("sdk.connection_unavailable");
+      if (sequence > previous) handoffs.set(snapshot.transportID, sequence);
       const nextKey = JSON.stringify([
         snapshot.host,
         snapshot.port,
         snapshot.ssl,
         snapshot.transportID,
+        sequence,
       ]);
       if (pool === undefined || poolKey !== nextKey) {
         if (pool !== undefined) {
@@ -803,7 +809,7 @@ export function deploymentConnector(
           }
           fetch = transport;
         }
-        const { expires: _expires, ...binding } = prepared.snapshot;
+        const { expires: _expires, handoff, ...binding } = prepared.snapshot;
         const openerKey = JSON.stringify([name, protocol]);
         let open = openers.get(openerKey);
         if (open === undefined) {
@@ -816,6 +822,7 @@ export function deploymentConnector(
         }
         return {
           key: JSON.stringify([prepared.file, binding]),
+          ...(handoff === undefined ? {} : { handoff }),
           connection: settings(prepared.snapshot, open, fetch),
           protocol,
         };

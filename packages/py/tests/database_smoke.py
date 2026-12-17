@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from psycopg_pool import AsyncConnectionPool
@@ -87,6 +88,32 @@ async def main() -> None:
             else:
                 raise AssertionError("closed factory reused a database pool")
             assert first.closed and second.closed
+            drained = asyncio.Event()
+
+            async def drain(pool: AsyncConnectionPool, deadline: datetime) -> None:
+                assert deadline > datetime.now(UTC)
+                await pool.close()
+                drained.set()
+
+            pools = deployment.client("database", create=create, close=close, drain=drain)
+            old = await pools()
+            async with old.connection() as held:
+                await held.execute("CREATE TEMP TABLE preserved AS SELECT pg_backend_pid() AS pid")
+                print("withdraw", flush=True)
+                assert await asyncio.to_thread(input) == "next"
+                current = await pools()
+                await asyncio.wait_for(drained.wait(), 5)
+                assert current is not old and old.closed
+                replacement = await pid(current)
+                cursor = await held.execute(
+                    "SELECT pid FROM preserved WHERE pid = pg_backend_pid()"
+                )
+                row = await cursor.fetchone()
+                assert row is not None and row[0] != replacement
+                await held.commit()
+            assert held.closed
+            await pools.aclose()
+            assert current.closed
             print("closed", flush=True)
         finally:
             await get.aclose()

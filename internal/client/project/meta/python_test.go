@@ -110,7 +110,7 @@ get_database = deployment(create_client(project="team/project"), "production").c
 assert_type(get_database, native.ClientFactory[DatabaseClient])
 get_async_database = deployment(create_client(project="team/project"), "production").client("database", create=create_async_database, close=close_database)
 assert_type(get_async_database, native.ClientFactory[DatabaseClient])
-get_keyword_database = production.client(name="database", create=create_database, close=close_database)
+get_keyword_database = production.client(name="database", create=create_database, close=close_database, drain=lambda pool, deadline: close_database(pool))
 assert_type(get_keyword_database, native.ClientFactory[DatabaseClient])
 
 async def use_clients() -> None:

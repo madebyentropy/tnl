@@ -102,6 +102,9 @@ export interface TnlStreamConnectionRegistry {
 export type TnlClientOptions<Connection, Client> = Readonly<{
   create(connection: Connection): Client | PromiseLike<Client>;
   close(client: Client): void | PromiseLike<void>;
+  /** on publisher withdrawal, close idle connections and let checked-out work finish.
+   * replaces close for that pool. the deadline belongs to the retiring publisher. */
+  drain?(client: Client, deadline: Date): void | PromiseLike<void>;
 }>;
 
 /** each call selects current native authority before returning its cached client. */

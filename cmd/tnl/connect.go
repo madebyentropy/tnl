@@ -112,7 +112,15 @@ func runConnectStart(ctx context.Context, flags connectStartCommand, output, dia
 	}
 	operations := connectorOperations()
 	operations.Telemetry = flags.telemetry
+	operations.ObserveWithdrawal = func(until time.Time) {
+		_ = writeResult(diagnostics, clioutput.Text("Publisher draining. Finish work on existing connections by "+drainDeadline(until, time.Now())+"."))
+	}
 	return operations.Start(ctx, options, os.Stdin, output, diagnostics)
+}
+
+func drainDeadline(until, now time.Time) string {
+	remaining := max(0, until.Sub(now)).Truncate(time.Second)
+	return until.Local().Format("15:04:05 MST") + " (" + remaining.String() + " remaining)"
 }
 
 func validateConnectMode(flags connectStartCommand) error {

@@ -8,7 +8,7 @@ import type {
   TnlTLSStream,
   ServiceFacts,
 } from "../../project.js";
-import { hostnameSchema, protocolSchema, serviceNameSchema } from "../values.js";
+import { handoffSchema, hostnameSchema, protocolSchema, serviceNameSchema } from "../values.js";
 import { clientFactory } from "./client_factory.js";
 import type { WasmRuntime } from "./wasm_loader.js";
 import type { DeploymentOptions, HTTPNames, ServiceNames as Names } from "./deployment_types.js";
@@ -167,6 +167,7 @@ const optionsSchema = z
   );
 const metadataSchema = z.strictObject({
   key: z.string().min(1).max(4096),
+  handoff: handoffSchema.exactOptional(),
   protocol: protocolSchema,
   hostname: hostnameSchema,
 });
@@ -492,6 +493,7 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
               // exact declared name/protocol before the generic indexed result.
               return {
                 key: metadata.data.key,
+                ...(metadata.data.handoff === undefined ? {} : { handoff: metadata.data.handoff }),
                 connection: settings(value, metadata.data) as Connection<Services, Name>,
               };
             } catch (error) {

@@ -517,6 +517,10 @@ func (b *connectorConnectionBackend) SnapshotFor(name, assertion string) (connec
 		ssl := *c.SSL
 		c.SSL = &ssl
 	}
+	if c.Handoff != nil {
+		h := *c.Handoff
+		c.Handoff = &h
+	}
 	if assertion != "" {
 		digest := sha256.Sum256([]byte(assertion))
 		proof, found := s.assertions[hex.EncodeToString(digest[:])]

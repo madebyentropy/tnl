@@ -39,6 +39,7 @@ export interface WasmByteStream {
 
 export interface WasmConnectionMetadata {
   readonly key: string;
+  readonly handoff?: { readonly sequence: number; readonly drain_until: string };
   readonly protocol: ServiceProtocol;
   readonly hostname: string;
 }

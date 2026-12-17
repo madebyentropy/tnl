@@ -130,6 +130,7 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 type databaseSmokeBackend struct {
 	mu          sync.RWMutex
 	transport   string
+	handoff     *connectorruntime.Handoff
 	deadline    time.Time
 	metadata    meta.PublicMetadata
 	connections map[string]connectorruntime.Connection
@@ -165,6 +166,7 @@ func (b *databaseSmokeBackend) Connect(_ context.Context, name string) (connecto
 	if b.transport != "" {
 		connection.TransportID = "ctg_" + strings.Repeat(b.transport, 22)
 	}
+	connection.Handoff = b.handoff
 	// every read has a new permission deadline without changing its binding.
 	connection.ExpiresAt = minTimeForDatabaseSmoke(b.deadline, time.Now().Add(time.Minute))
 	return connection, nil
@@ -183,6 +185,7 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 	t.Helper()
 	backend.mu.Lock()
 	backend.transport = "a"
+	backend.handoff = nil
 	backend.mu.Unlock()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -231,7 +234,13 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 		}
 	}()
 	scanner := bufio.NewScanner(output)
-	for _, step := range []struct{ event, transport string }{{"binding-a", "b"}, {"binding-b", "a"}, {"closed", ""}} {
+	type step struct{ event, transport string }
+	steps := []step{{"binding-a", "b"}, {"binding-b", "a"}}
+	if protocol == "postgres" {
+		steps = append(steps, step{"withdraw", "a"})
+	}
+	steps = append(steps, step{"closed", ""})
+	for _, step := range steps {
 		if !scanner.Scan() || scanner.Text() != step.event {
 			cancel()
 			err := command.Wait()
@@ -243,6 +252,9 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 		}
 		backend.mu.Lock()
 		backend.transport = step.transport
+		if step.event == "withdraw" {
+			backend.handoff = &connectorruntime.Handoff{Sequence: 1, DrainUntil: time.Now().UTC().Add(time.Hour)}
+		}
 		backend.mu.Unlock()
 		if _, err := io.WriteString(input, "next\n"); err != nil {
 			t.Fatal(err)

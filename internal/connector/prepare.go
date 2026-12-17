@@ -230,6 +230,9 @@ func (b *connectorConnectionBackend) prepareListener(ctx context.Context, name s
 	connection.Port = owner.listener.Addr().(*net.TCPAddr).Port
 	configuration := connectorstream.Config{Control: control, ServiceID: service.Id, IdentityID: identity, Protocol: string(service.Protocol), TrustRevision: run.TrustRevision, Endpoint: endpoint, ServiceTLS: verification, CleanupContext: b.cleanup, Ready: func() error { close(ready); return nil }}
 	configuration.Telemetry = b.telemetry
+	configuration.ObserveWithdrawal = func(until time.Time) {
+		b.withdrawPeer(name, p, until)
+	}
 	configuration.PathSelection = b.scope.PathSelection
 	configuration.ControlURL = b.scope.Server
 	b.workers.Go(func() {
@@ -285,6 +288,27 @@ func (b *connectorConnectionBackend) prepareListener(ctx context.Context, name s
 	}
 	prepared = true
 	return p, nil
+}
+
+// only the current listener attempt may retire its pools. keep its address,
+// transport identity and authorization; new sockets already wait for the new peer.
+func (b *connectorConnectionBackend) withdrawPeer(name string, p *servicePreparation, until time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	owner := b.listeners[name]
+	if b.closed || owner == nil || owner.attempt != p {
+		return
+	}
+	serving, ok := p.state.(*servingService)
+	if !ok {
+		return // no SDK could have borrowed a client before publication.
+	}
+	next := &connectorruntime.Handoff{Sequence: 1, DrainUntil: until.UTC()}
+	if previous := serving.connection.Handoff; previous != nil {
+		next.Sequence = previous.Sequence + 1
+	}
+	serving.connection.Handoff = next
+	b.publishLocked()
 }
 
 func (b *connectorConnectionBackend) finishPreparationLocked(name string, owner *ownedServiceListener, p *servicePreparation, err error) {

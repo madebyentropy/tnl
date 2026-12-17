@@ -17,6 +17,16 @@ export function pg(options: PgOptions): TnlClientOptions<Connection, Pool> {
     throw new TnlError("sdk.configuration_invalid");
   const config = { ...options };
   const sockets = new WeakMap<Pool, Set<DriverSocket>>();
+  // pg stops issuing clients, closes idle sockets and waits for release.
+  async function close(pool: Pool) {
+    await pool.end();
+    // pg-pool can remove a client from its inventory before its socket closes.
+    await Promise.all(
+      [...(sockets.get(pool) ?? [])].map(
+        (socket) => new Promise<void>((resolve) => socket.once("close", resolve)),
+      ),
+    );
+  }
   return {
     create(connection) {
       if ("host" in connection) {
@@ -42,14 +52,7 @@ export function pg(options: PgOptions): TnlClientOptions<Connection, Pool> {
       sockets.set(pool, active);
       return pool;
     },
-    async close(pool) {
-      await pool.end();
-      // pg-pool can remove a client from its inventory before its socket closes.
-      await Promise.all(
-        [...(sockets.get(pool) ?? [])].map(
-          (socket) => new Promise<void>((resolve) => socket.once("close", resolve)),
-        ),
-      );
-    },
+    close,
+    drain: close,
   };
 }

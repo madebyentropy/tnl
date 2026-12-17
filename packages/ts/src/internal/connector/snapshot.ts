@@ -3,13 +3,13 @@ import * as z from "zod";
 import { parseValue } from "../validation.js";
 import {
   deadlineSchema,
-  handoffSchema,
   hostnameSchema,
   httpsOriginSchema,
   pathTextSchema,
   portSchema,
   transportIDSchema,
 } from "../values.js";
+import { handoffSchema } from "./handoff.js";
 
 const tlsSchema = z
   .strictObject({

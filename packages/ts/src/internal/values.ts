@@ -17,11 +17,6 @@ export const timestampSchema = z.string().refine((value) => Number.isFinite(Date
 export const deadlineSchema = timestampSchema
   .transform(Date.parse)
   .refine((value) => value > Date.now());
-// a client can learn about a handoff after the old peer's deadline.
-export const handoffSchema = z.strictObject({
-  sequence: z.int().positive(),
-  drain_until: z.iso.datetime({ offset: true }).transform(Date.parse),
-});
 
 export const hostnameSchema = z
   .string()

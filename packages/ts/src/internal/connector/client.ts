@@ -10,7 +10,8 @@ import type {
   TnlConnectionRegistry,
   ServiceFacts,
 } from "../../project.js";
-import { clientFactory, type Handoff } from "./client_factory.js";
+import { clientFactory } from "./client_factory.js";
+import type { Handoff } from "./handoff.js";
 import type { ConnectionSnapshot } from "./snapshot.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { protocolSchema, serviceNameSchema } from "../values.js";

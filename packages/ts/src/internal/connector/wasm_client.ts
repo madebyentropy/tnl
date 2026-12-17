@@ -8,7 +8,8 @@ import type {
   TnlTLSStream,
   ServiceFacts,
 } from "../../project.js";
-import { handoffSchema, hostnameSchema, protocolSchema, serviceNameSchema } from "../values.js";
+import { hostnameSchema, protocolSchema, serviceNameSchema } from "../values.js";
+import { handoffSchema } from "./handoff.js";
 import { clientFactory } from "./client_factory.js";
 import type { WasmRuntime } from "./wasm_loader.js";
 import type { DeploymentOptions, HTTPNames, ServiceNames as Names } from "./deployment_types.js";

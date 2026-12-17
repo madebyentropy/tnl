@@ -1,6 +1,7 @@
 import { TnlError } from "../../errors.js";
 import type { TnlClientFactory, TnlClientOptions } from "../../project.js";
 import { cancellable, shutdownBudget } from "./cancellation.js";
+import type { Handoff } from "./handoff.js";
 
 type Entry<Client> = {
   readonly created: Promise<Client>;
@@ -9,8 +10,6 @@ type Entry<Client> = {
   settled?: boolean;
   failure?: { readonly cause: unknown };
 };
-
-export type Handoff = { readonly sequence: number; readonly drain_until: number };
 
 // native selects the exact binding; this cache owns only ordinary driver values.
 // expiry is deliberately absent from its key: native owns renewable authority.

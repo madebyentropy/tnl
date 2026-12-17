@@ -83,7 +83,7 @@ func startAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployme
 	serveAssignedPublisher(t, f, r, context.Background())
 }
 
-func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, parent context.Context) {
+func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, parent context.Context) func() error {
 	t.Helper()
 	// the topology joins visitors before publishers, then stops the relays.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
@@ -120,6 +120,10 @@ func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployme
 		t.Fatal("publisher exited", err)
 	case <-time.After(20 * time.Second):
 		t.Fatal("assigned publisher never became ready")
+	}
+	return func() error {
+		cancel()
+		return join()
 	}
 }
 

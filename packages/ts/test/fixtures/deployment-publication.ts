@@ -3,18 +3,20 @@
 // real SDK subprocess; control authority and native registration are not mocked.
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { deployment, publish, tnl, TnlError } from "@madebyentropy/tnl/node";
+import { environment, publish, publisher, tnl, TnlError } from "@madebyentropy/tnl/node";
 import { publish as publishBun } from "@madebyentropy/tnl/bun";
 
 assert.equal("open" in tnl, false);
-const production = deployment("production", { project: "acme/sdk-publication" });
+const local = environment("local", { services: {} });
 const variant = process.argv[2];
+const project = process.argv[3];
+assert.ok(project);
 if (variant === "lost-reply") {
   await assert.rejects(
-    publish(production, () => new Response("SDK publication"), { access: "anonymous" }),
+    publish(local, () => new Response("SDK publication"), { access: "anonymous" }),
     (error: unknown) => error instanceof TnlError && error.code === "sdk.dev_unavailable",
   );
-  await production.close();
+  await local.close();
   console.log(JSON.stringify({ recovered: true }));
 } else {
   let node: Server | undefined;
@@ -35,21 +37,28 @@ if (variant === "lost-reply") {
     access: "anonymous",
     limits: { requests: 10, concurrency: 2, rate: { requests: 100, per: "1s" } },
   } as const;
+  const named = variant?.endsWith("-private")
+    ? "private"
+    : variant === "node-restricted"
+      ? "restricted"
+      : variant === "node" || variant === "node-restart"
+        ? "web"
+        : undefined;
+  const owner = named && (await publisher({ project, environment: "production" }));
   const publication =
-    bun !== undefined
-      ? variant === "bun-private"
-        ? await publishBun(production, "private", bun)
-        : await publishBun(production, bun, temporary)
-      : variant === "node-private"
-        ? await publish(production, "private", server)
-        : variant === "node" || variant === "node-restart" || variant === "node-restricted"
-          ? await publish(production, variant === "node-restricted" ? "restricted" : "web", server)
-          : await publish(production, server, temporary);
+    owner && named
+      ? bun === undefined
+        ? await publish(owner, named, server)
+        : await publishBun(owner, named, bun)
+      : bun === undefined
+        ? await publish(local, server, temporary)
+        : await publishBun(local, bun, temporary);
   if (variant?.endsWith("-private")) assert.equal("url" in publication, false);
   console.log(JSON.stringify({ url: publication.url }));
   await new Promise((resolve) => process.stdin.once("data", resolve));
   await publication.close();
-  await production.close();
+  await owner?.close();
+  await local.close();
   if (bun !== undefined) {
     assert.equal(await (await fetch(bun.url)).text(), "SDK publication");
     await bun.stop(true);

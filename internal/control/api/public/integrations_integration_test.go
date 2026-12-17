@@ -173,7 +173,8 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.Evidence, err = integrationproof.HostPublisher(origin, app, host, now)
+	// a browser must round-trip to the paired host before registering.
+	app.Evidence, err = integrationproof.HostPublisher(origin, app, host, now.Add(3*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +194,9 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	appLease, err := publisher.RegisterIntegrationPublisher(ctx, app)
 	if err != nil || len(appLease.Assignments) != 1 || appLease.Assignments[0].AssignmentId != *saved.AssignmentId {
 		t.Fatal("app lease", err)
+	}
+	if !appLease.ExpiresAt.Equal(now.Add(2 * time.Minute)) {
+		t.Fatal("countersigning extended the process lease", appLease.ExpiresAt)
 	}
 	appToken, err := authority.ExchangePublisherAssertion(ctx, appLease.PublisherIdentityId, appLease.Assignments[0].GrantId, appLease.KeyId, appKey)
 	if err != nil {

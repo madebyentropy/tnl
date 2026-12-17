@@ -24,7 +24,7 @@ BEGIN
         grant_record.domain_id AS granted_domain_id,grant_record.namespace,grant_record.namespace_scope,
         grant_record.membership_id,publisher.ownership,publisher.owner_membership_id,
         service.team_id,service.domain_id,service.certificate_hostname,service.ephemeral,service.protocol,
-        team.kind AS team_kind,team.display_name AS team_name,
+        team.kind AS team_kind,team.display_name AS team_name,team.managed_label AS team_label,
         assignment.environment_id,process.publisher_identity_id AS integration_publisher,process.activation_id,
         process.app_assignment_id,
         CASE WHEN b.app_revision=b.desired_revision AND service.protocol='http' THEN assignment.id END AS required_app_assignment,
@@ -95,9 +95,13 @@ BEGIN
                             WHERE member.id=binding.membership_id
                             AND member.team_id=binding.team_id AND control.active_membership(member.id,at_time)
                             AND (binding.ownership<>'member' OR binding.owner_membership_id=member.id)
-                            AND binding.namespace=CASE WHEN domain.kind='custom' THEN reservation.member_slug||'.'||domain.canonical_domain
-                                WHEN binding.team_kind='personal' THEN (SELECT managed_label FROM control.teams WHERE id=binding.team_id)||'.'||domain.canonical_domain
-                                ELSE reservation.member_slug||'.'||(SELECT managed_label FROM control.teams WHERE id=binding.team_id)||'.'||domain.canonical_domain END)))));
+                            -- the grant pins the exact namespace issued in simple or generated mode.
+                            AND CASE WHEN domain.kind='custom' THEN binding.namespace=reservation.member_slug||'.'||domain.canonical_domain
+                                WHEN binding.team_kind='personal' THEN binding.namespace IN (
+                                    binding.team_name||'.'||domain.canonical_domain,binding.team_label||'.'||domain.canonical_domain)
+                                ELSE binding.namespace IN (
+                                    reservation.member_slug||'.'||binding.team_name||'.'||domain.canonical_domain,
+                                    reservation.member_slug||'.'||binding.team_label||'.'||domain.canonical_domain) END)))));
     ELSIF binding.grant_kind='deployment_credential' THEN
         RETURN QUERY SELECT binding.deadline
         WHERE binding.ownership='team' AND binding.protocol='http'

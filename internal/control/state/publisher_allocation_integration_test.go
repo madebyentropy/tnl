@@ -4,15 +4,56 @@ import (
 	"crypto/rand"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
+
+func TestIntegrationPublisherAllocationSimpleTeamName(t *testing.T) {
+	d, now, owner, team := newAuthorityTeam(t)
+	d.managedURLMode = naming.ManagedURLModeSimple
+	ctx := t.Context()
+	members, err := d.ListTeamMemberships(ctx, owner, team.ID)
+	if err != nil || len(members) != 1 {
+		t.Fatal("missing owner", err)
+	}
+	domain, err := controlstatedb.New(d.pool).FindManagedDomain(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := serviceTestAuthority{TeamID: team.ID, ActingIdentityID: owner, DomainID: domain.ID}
+	enrollment := publisherEnrollment(t, d, actor, PublisherScope{TeamID: team.ID, Kind: "namespace", DomainID: domain.ID}, now)
+	public, _, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := d.RedeemPublisherEnrollment(ctx, enrollment.Key, public, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := AllocateServiceRequest{Invocation: mustOpaqueID(t, opaqueid.InvocationPrefix), Configuration: ProjectServiceConfiguration{Target: "localhost:3000"}}
+	service, err := d.AllocatePublisherService(ctx, publisher, request, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns := members[0].MemberSlug + "." + team.DisplayName + "." + domain.CanonicalDomain
+	if publisher.Scope.Namespace != ns || !strings.HasSuffix(service.Endpoint.Hostname, "."+ns) {
+		t.Fatal("allocation escaped the member's namespace")
+	}
+	if _, err := d.pool.Exec(ctx, `UPDATE control.teams SET display_name='renamed' WHERE id=$1`, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AllocatePublisherService(ctx, publisher, request, now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("reused a grant under the old team name", err)
+	}
+}
 
 func TestIntegrationPublisherAllocationIntentAndLease(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "allocation_intent")

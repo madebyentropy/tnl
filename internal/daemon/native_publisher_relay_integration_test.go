@@ -98,6 +98,38 @@ func TestNativePublisherRelayChild(t *testing.T) {
 	os.Exit(0)
 }
 
+// the child owns the real private IPC and process lifetime. only runtime
+// publisher needs the fixture's dial address and private issuer.
+func nativePublisherRelayShim(t *testing.T, f *privateSeparatedFixture, directory, fallback string) string {
+	t.Helper()
+	topology := filepath.Join(directory, "relay.json")
+	raw, err := json.Marshal(nativePublisherRelayTopology{
+		ControlURL: f.controlConfig.ControlOrigin(), ControlTCP: f.publicControlAddress,
+		RootsPEM: string(f.certificateAuthority.certificatePEM),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(topology, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+	shim := filepath.Join(directory, "tnl")
+	script := "#!/bin/sh\n"
+	if fallback != "" {
+		script += "case \"$1 $2 $3\" in 'runtime publisher '*|'--no-telemetry runtime publisher') ;; *) exec " + quote(fallback) + " \"$@\" ;; esac\n"
+	}
+	script += "exec " + quote(testBinary) + " -test.run='^TestNativePublisherRelayChild$' -tnl-native-publisher-relay-child=" + quote(topology) + " -- \"$@\"\n"
+	if err := os.WriteFile(shim, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return shim
+}
+
 func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	if len(flag.Args()) != 0 {
@@ -158,28 +190,7 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	topology := filepath.Join(directory, "relay.json")
-	raw, err := json.Marshal(nativePublisherRelayTopology{
-		ControlURL: f.controlConfig.ControlOrigin(), ControlTCP: f.publicControlAddress,
-		RootsPEM: string(f.certificateAuthority.certificatePEM),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(topology, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	testBinary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	shim := filepath.Join(directory, "tnl")
-	script := "#!/bin/sh\nexec " + quote(testBinary) + " -test.run='^TestNativePublisherRelayChild$' -tnl-native-publisher-relay-child=" + quote(topology) + " -- \"$@\"\n"
-	if err := os.WriteFile(shim, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	installPublicationSDKs(t, repo, directory, shim)
+	installPublicationSDKs(t, repo, directory, nativePublisherRelayShim(t, f, directory, ""))
 	type evidence struct {
 		Identity          string `json:"identity"`
 		URL               string `json:"url"`

@@ -156,6 +156,11 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 		writeProblem(w, http.StatusConflict, controlv1.Conflict, "installation is waiting for team approval")
 		return
 	}
+	// a remote host can countersign in a later second. neither signature
+	// may extend the other one's two-minute lease, even on a retry.
+	if issued := until.Add(-publisherproof.AssertionLifetime); issued.Before(proof.VerifiedAt) {
+		proof.VerifiedAt = issued
+	}
 	proof.ExpiresAt = proof.VerifiedAt.Add(2 * time.Minute)
 	pub, err := store.RegisterIntegrationPublisher(ctx, proof, time.Now())
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientproject "github.com/madebyentropy/tnl/internal/client/project"
@@ -101,7 +102,7 @@ func Declaration(ctx context.Context, project clientproject.Project, current tea
 			entry.Target = "app"
 		} else if cloud {
 			t := service.Target
-			selector, err := config.NormalizeCloudTarget(string(protocol), *t)
+			selector, err := config.ProjectCloudSelector(string(protocol), *t)
 			if err != nil {
 				return declaration, err
 			}
@@ -118,6 +119,10 @@ func Declaration(ctx context.Context, project clientproject.Project, current tea
 				return declaration, err
 			}
 			entry.Target = string(*resolved.Target)
+			if protocol == controlv1.Kubernetes {
+				// control takes a dial address and separate trust for Kubernetes.
+				entry.Target = strings.TrimPrefix(entry.Target, "https://")
+			}
 		}
 		if service.Access != nil {
 			entry.Access = &controlv1.ProjectServiceAccess{Team: controlv1.ProjectServiceAccessTeam(service.Access.Team)}

@@ -13,5 +13,5 @@ func (d *Database) SelectWorkloadServiceRun(ctx context.Context, credential, ser
 	if err != nil {
 		return ServiceSelection{}, err
 	}
-	return d.selectVisitorServiceRun(ctx, service, auth.Subject, clock.current(), auth.ValidUntil)
+	return d.selectVisitorServiceRun(ctx, service, auth.Subject, clock.current(), auth.ValidUntil, "")
 }

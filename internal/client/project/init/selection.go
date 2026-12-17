@@ -115,14 +115,12 @@ func staticInitProject(path string) (config.Project, bool) {
 		return config.Project{}, false
 	}
 	value := map[string]any{}
-	for _, field := range []string{"services", "deployments"} {
-		if member, found := members[field]; found {
-			literal, ok := syntax.literal(member)
-			if !ok {
-				return config.Project{}, false
-			}
-			value[field] = literal
+	if member, found := members["environments"]; found {
+		literal, ok := syntax.literal(member)
+		if !ok {
+			return config.Project{}, false
 		}
+		value["environments"] = literal
 	}
 	data, err := json.Marshal(value)
 	if err != nil {

@@ -25,7 +25,7 @@ func (p *handoffProtection) Acquire(context.Context) (func(), error) {
 	return func() { p.visitors.Add(-1) }, nil
 }
 
-func assignedPostgres(t *testing.T, f *privateSeparatedFixture, target string) (controlv1.Service, deployment.IntegrationRuntime) {
+func pairedRuntime(t *testing.T, f *privateSeparatedFixture) (deployment.HostPairing, deployment.IntegrationRuntime) {
 	t.Helper()
 	ctx := t.Context()
 	origin := f.controlConfig.ControlOrigin()
@@ -45,6 +45,18 @@ func assignedPostgres(t *testing.T, f *privateSeparatedFixture, target string) (
 	if again, err := host.Pair(ctx, origin, pair.Team, ""); err != nil || again.Setup.Reference != pair.Setup.Reference {
 		t.Fatal("repeat pairing did not recover the same installation", err)
 	}
+	runtime, err := host.Runtime(ctx, deployment.HostCertificates{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.RelayQUIC, runtime.RelayWebSocket = f.connectors()
+	return pair, runtime
+}
+
+func assignedPostgres(t *testing.T, f *privateSeparatedFixture, target string) (controlv1.Service, deployment.IntegrationRuntime) {
+	t.Helper()
+	ctx := t.Context()
+	pair, runtime := pairedRuntime(t, f)
 	applied, err := f.identity.routes.ApplyProjectConfiguration(ctx, "handoff", controlv1.ApplyProjectConfigurationRequest{
 		TeamId: pair.Team, Source: &testProjectSource, Deployment: "production", Via: &pair.Name,
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"db": controlv1.Postgres},
@@ -58,11 +70,6 @@ func assignedPostgres(t *testing.T, f *privateSeparatedFixture, target string) (
 	if err != nil || !service.PublisherPool {
 		t.Fatal("read assigned service", err)
 	}
-	runtime, err := host.Runtime(ctx, deployment.HostCertificates{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime.RelayQUIC, runtime.RelayWebSocket = f.connectors()
 	return service, runtime
 }
 
@@ -153,6 +160,11 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	transaction := newPostgresContinuityProbe(t, ctx, a)
 	transaction.check(t, ctx)
 	original := readRebindingObservation(t, f, service.Id)
+	var originalDisplay string
+	if err := f.inspect.QueryRowContext(ctx, `SELECT p.display_id FROM control.service_runs r
+		JOIN control.integration_publishers p USING(publisher_identity_id) WHERE r.id=$1`, original.runID).Scan(&originalDisplay); err != nil {
+		t.Fatal(err)
+	}
 	withdrawSecond := make(chan time.Time, 1)
 	startAssignedPublisher(t, f, publisher, &second, withdrawSecond)
 	deadline := time.Now().Add(time.Hour)
@@ -165,6 +177,28 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("connector did not learn of withdrawal")
 	}
+	checkStatus := func(want string) {
+		t.Helper()
+		status, err := f.identity.routes.GetProjectConfiguration(ctx, f.identity.teamID, "handoff", "production")
+		if err != nil || status.Publishers == nil || len(*status.Publishers) != 2 {
+			t.Fatal("missing publisher observations", err)
+		}
+		var original, replacement bool
+		for _, observation := range *status.Publishers {
+			if observation.Service != "db" || observation.Publisher == nil {
+				t.Fatal("wrong service or missing publisher", observation)
+			}
+			if *observation.Publisher == originalDisplay {
+				original = observation.State == want && (want == "draining") == (observation.DrainUntil != nil)
+			} else {
+				replacement = observation.State == "ready" && observation.DrainUntil == nil
+			}
+		}
+		if !original || !replacement {
+			t.Fatalf("want %s and ready, got %+v", want, *status.Publishers)
+		}
+	}
+	checkStatus("draining")
 	// sockets arriving together during preparation share one replacement.
 	const arrivals = 4
 	type connection struct {
@@ -215,6 +249,7 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 		err := f.inspect.QueryRowContext(call, `SELECT closed_at IS NOT NULL FROM control.service_runs WHERE id=$1`, original.runID).Scan(&closed)
 		return closed && first.visitors.Load() == 0, err
 	})
+	checkStatus("stopped")
 	replacement.check(t, ctx)
 	replacement.commit(t, ctx)
 	if second.visitors.Load() != 1 {

@@ -28,7 +28,7 @@ func TestPublicationInputsRejectApplicationAuthSettings(t *testing.T) {
 			}
 			path := filepath.Join(root, name)
 			for _, extra := range []string{"", `,"auth":{}`} {
-				source := `{"services":{"api":{}},"deployments":{"local":{"targets":{"api":{"address":"https://api.example","tls":{}` + extra + `}}}}}`
+				source := `{"environments":{"local":{"services":{"api":{"http":{"address":"https://api.example","tls":{}}` + extra + `}}}}}`
 				if extension == "ts" {
 					source = "export default " + source
 				} else {
@@ -97,13 +97,7 @@ export default {};`
 func TestProjectConfigurationUsesStateSpecificWorktreeLabelEverywhere(t *testing.T) {
 	directory := t.TempDir()
 	configPath := filepath.Join(directory, "tnl.config.ts")
-	source := `export default ({worktree}: any) => ({
-  services: {web: {}},
-  deployments: {local: {targets: {web: {
-    public: true, hostname: worktree.label.fullLabel + ".example.test",
-    address: 3000,
-  }}}},
-});`
+	source := `export default ({worktree}: any) => ({environments:{local:{services:{web:{http:{address: 3000},public: true,hostname: worktree.label.fullLabel + ".example.test"}}}}});`
 	if err := os.WriteFile(configPath, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +161,7 @@ func TestPublishRootNameDoesNotOverrideNamedServiceHostname(t *testing.T) {
 		{name: "CLI name", source: `{"name":"review"}`, target: "3000", override: "cli-review", wantName: "cli-review"},
 		{name: "CLI URL", source: `{"name":"review"}`, target: "3000", publicURL: "exact.example", wantURL: "exact.example"},
 		{name: "worktree default", source: `{}`, target: "3000", wantName: "worktree"},
-		{name: "saved service name", source: `{"name":"root","services":{"web":{}},"deployments":{"local":{"targets":{"web":{"address":3000,"public":true,"name":"saved"}}}}}`, target: "web", wantName: "web-worktree"},
+		{name: "saved service name", source: `{"name":"root","environments":{"local":{"services":{"web":{"http":{"address":3000},"public":true,"name":"saved"}}}}}`, target: "web", wantName: "web-worktree"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()

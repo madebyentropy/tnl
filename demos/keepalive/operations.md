@@ -30,7 +30,7 @@ request_id=$(uuidgen)
 (
   set -eu
   set +x
-  deployment=$(tnl deployment show prod --team keepalive --output json | jq -er .id)
+  deployment=$(tnl environment show prod --team keepalive --output json | jq -er .id)
   secret=$(tnl auth credential create "$name" --team keepalive \
     --deployment-id "$deployment" --manage production \
     --expires-in 720h --idempotency-key "$request_id")

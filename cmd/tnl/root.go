@@ -41,12 +41,13 @@ func (a *commandApp) root() *cobra.Command {
 		&cobra.Group{ID: "start", Title: "Start here:"},
 		&cobra.Group{ID: "project", Title: "Projects and worktrees:"},
 		&cobra.Group{ID: "access", Title: "Sharing and access:"},
-		&cobra.Group{ID: "deploy", Title: "Deployments and publishers:"},
+		&cobra.Group{ID: "deploy", Title: "Environments and integrations:"},
 		&cobra.Group{ID: "observe", Title: "Diagnostics:"},
 		&cobra.Group{ID: "tools", Title: "Tools:"},
 	)
 	cliflags.Bind(root, a.flags, true)
-	root.AddCommand(a.newInitCommand(), a.newApplyCommand(), a.newDeploymentCommand(), a.newGenerateCommand(), a.newCheckCommand(), a.newAuditCommand(), a.newRuntimeCommand(), a.newWaitCommand(), a.newWatchCommand(), a.newPublishCommand(), a.newConnectCommand(), a.newPublisherCommand(), a.newServiceCommand(), a.newEndpointCommand(), a.newStatusCommand(), a.newPingCommand(), a.newInspectCommand(), a.newTelemetryCommand(), a.newAuthCommand(), a.newTeamCommand(), a.newDomainCommand(), a.newURLCommand(), a.newShareCommand(), a.newFeedbackCommand(), a.newWebhookCommand(), a.newAliasCommand(), a.newAdminCommand(), a.newVersionCommand())
+	root.AddCommand(a.newDiffCommand(), a.newPushCommand(), a.newEnvironmentCommand())
+	root.AddCommand(a.newInitCommand(), a.newGenerateCommand(), a.newCheckCommand(), a.newAuditCommand(), a.newRuntimeCommand(), a.newWaitCommand(), a.newWatchCommand(), a.newPublishCommand(), a.newConnectCommand(), a.newPublisherCommand(), a.newServiceCommand(), a.newEndpointCommand(), a.newStatusCommand(), a.newPingCommand(), a.newInspectCommand(), a.newTelemetryCommand(), a.newAuthCommand(), a.newTeamCommand(), a.newDomainCommand(), a.newURLCommand(), a.newShareCommand(), a.newFeedbackCommand(), a.newWebhookCommand(), a.newAliasCommand(), a.newAdminCommand(), a.newVersionCommand())
 	root.AddCommand(a.newIntegrationCommand(), a.newAgentGuideCommand())
 	root.AddCommand(a.newStopCommand())
 	root.SetHelpCommand(a.newClientHelpCommand())

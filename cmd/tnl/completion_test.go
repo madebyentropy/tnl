@@ -146,7 +146,7 @@ func TestProjectCompletionStopsAfterTerminator(t *testing.T) {
 			t.Fatalf("%v completed after --: %q", args, out)
 		}
 	}
-	if out := completeForTest(t, "connect", "start", "--deployment", "--", "or"); out != "orders\tpostgres\n:4\n" {
+	if out := completeForTest(t, "connect", "start", "--env", "--", "or"); out != "orders\tpostgres\n:4\n" {
 		t.Fatalf("treated a flag value as --: %q", out)
 	}
 }
@@ -195,8 +195,8 @@ func TestCompletionRolesMatchShorthandAndExcludeOtherCommands(t *testing.T) {
 		arg     completionRole
 		flags   map[string]completionRole
 	}{
-		{"connect", "project-service", map[string]completionRole{"client": "connect-client", "deployment": "deployment"}},
-		{"connect start", "project-service", map[string]completionRole{"client": "connect-client", "deployment": "deployment"}},
+		{"connect", "project-service", map[string]completionRole{"client": "connect-client", "env": "environment"}},
+		{"connect start", "project-service", map[string]completionRole{"client": "connect-client", "env": "environment"}},
 		{"connect available", "", nil},
 		{"connect kube-credential", "", nil},
 		{"help", "command-path", nil},

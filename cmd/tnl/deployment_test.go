@@ -12,11 +12,9 @@ import (
 
 func TestDeploymentCommandsCaptureExplicitProjectAndTeam(t *testing.T) {
 	for _, args := range [][]string{
-		{"deployment", "create", "customer", "--target", "db=orders.us-east-1.rds.amazonaws.com:5432", "--target-tls", "db=aws-rds", "--idempotency-key", "customer-setup"},
-		{"deployment", "list", "--after", "dpl_aaaaaaaaaaaaaaaaaaaaaa", "--limit", "1"},
-		{"deployment", "show", "production"},
-		{"deployment", "update", "production", "--target", "db=replacement.internal:5432"},
-		{"deployment", "delete", "production"},
+		{"environment", "list", "--after", "dpl_aaaaaaaaaaaaaaaaaaaaaa", "--limit", "1"},
+		{"environment", "show", "production"},
+		{"environment", "remove", "production"},
 	} {
 		var flags cli
 		parser := commandForTest(&flags, io.Discard)
@@ -41,22 +39,14 @@ func TestDeploymentCommandsCaptureExplicitProjectAndTeam(t *testing.T) {
 	}
 }
 
-func TestDeploymentTargetFlagsUseCanonicalVerifiedTLS(t *testing.T) {
-	targets, err := deploymentTargets(deploymentTargetFlags{Target: []string{"db=orders.us-east-1.rds.amazonaws.com:5432", "web=http://app.internal:3000"}, TargetTLS: []string{"db=aws-rds"}, TargetTLSHostname: []string{"db=orders.us-east-1.rds.amazonaws.com"}})
-	if err != nil || len(targets) != 2 || targets["db"].Tls == nil || targets["db"].Tls.Ca == nil || *targets["db"].Tls.Ca != "aws-rds" || targets["web"].Tls != nil {
-		t.Fatal("canonical target TLS selection was changed", err)
-	}
-	for _, flags := range []deploymentTargetFlags{
-		{}, {Target: []string{"db=one:5432", "db=two:5432"}}, {Target: []string{"db="}},
-		{Target: []string{"db=db:5432"}, TargetTLS: []string{"web=system"}},
-		{Target: []string{"db=db:5432"}, TargetTLS: []string{"db=insecure"}},
-		{Target: []string{"db=db:5432"}, TargetTLS: []string{"db=system", "db=aws-rds"}},
-		{Target: []string{"db=db:5432"}, TargetTLSHostname: []string{"web=other.internal"}},
-		{Target: []string{"db=private\nsecret:5432"}},
+func TestEnvironmentTargetsAreEditedInProjectConfiguration(t *testing.T) {
+	for _, args := range [][]string{
+		{"environment", "create", "staging", "--target", "db=one:5432"},
+		{"environment", "update", "staging", "--target-tls", "db=aws-rds"},
+		{"push", "staging", "--target", "db=replacement:5432"},
 	} {
-		_, err := deploymentTargets(flags)
-		if reason, ok := failure.ReasonOf(err); !ok || reason != failure.InvalidTunnelFlags || strings.Contains(err.Error(), "private\nsecret") {
-			t.Fatal("invalid target lost classification or exposed raw input", err)
+		if _, err := commandForTest(&cli{}, io.Discard)(args); err == nil {
+			t.Fatalf("accepted a target override: %v", args)
 		}
 	}
 }

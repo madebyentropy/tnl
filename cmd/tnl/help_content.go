@@ -110,12 +110,12 @@ var (
 	waitReadyExample    = clientExample{"wait", "Check accounts now. Give up after 30 seconds.", "wait accounts --timeout 30s --output json"}
 	shareReceiptExample = clientExample{"share, share create", "Share only accounts for one hour. Keep the returned share_id to revoke it.", "share accounts --expires-in 1h --output json"}
 	revokeShareExample  = clientExample{"share revoke", "End access for the exact share ID from the creation receipt or share list.", `share revoke "$SHARE_ID"`}
-	queryExample        = clientExample{"connect, connect start", "Run one staging query. The connector closes when psql exits.", `connect orders --deployment staging --client psql -- -At -c "select 1"`}
+	queryExample        = clientExample{"connect, connect start", "Run one staging query. The connector closes when psql exits.", `connect orders --env staging --client psql -- -At -c "select 1"`}
 	statusJobsExample   = clientExample{"service, status", "List local jobs and their exact IDs.", "status --bg --output json"}
 	stopJobExample      = clientExample{"stop", "Stop only the job with this ID.", `stop "$JOB_ID" --output json`}
 	watchOneExample     = clientExample{"watch", "Wait up to 30 seconds for one matching new accounts event.", `watch accounts --after "$CURSOR" --count 1 --timeout 30s --output ndjson`}
 	feedbackListExample = clientExample{"feedback, feedback list", "Read feedback in the publishing worktree.", "feedback list --output json"}
-	applyPreviewExample = clientExample{"apply", "Review staging without changing the saved deployment.", "apply --deployment staging --dry-run --output json"}
+	applyPreviewExample = clientExample{"diff", "Review staging without changing the saved environment.", "diff staging --output json"}
 )
 
 var publishStartExamples = []clientExample{
@@ -127,7 +127,7 @@ var publishStartExamples = []clientExample{
 
 var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clientExample{
 	{"., init", "Set up this project, then start your app as usual.", "init"},
-	{"., connect", "Connect to a private service.", "connect orders --deployment production"},
+	{"., connect", "Connect to a private service.", "connect orders --env production"},
 	rootGuideExample,
 
 	{"init", "Preview what setup would change.", "init --dry-run"},
@@ -141,11 +141,11 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"publish", "Only admit visitors from your current public IP.", "publish 3000 --ip current"},
 	{"publish", "Publish a local PostgreSQL server for connector access.", "publish 127.0.0.1:5432 --protocol postgres --name orders"},
 	{"connect, connect available", "Find the services your account can reach.", "connect available"},
-	{"connect, connect start", "Open psql for the orders service.", "connect orders --deployment production --client psql"},
+	{"connect, connect start", "Open psql for the orders service.", "connect orders --env production --client psql"},
 	queryExample,
 	{"connect start", "Use an explicit local port for a configured service.", "connect start orders --listen 127.0.0.1:15432"},
 	{"connect start", "Connect to a service whose name is also a command.", "connect start available"},
-	{"connect, connect start", "Start an orders connector and return its job ID and connection settings.", "connect orders --deployment production --bg --output json"},
+	{"connect, connect start", "Start an orders connector and return its job ID and connection settings.", "connect orders --env production --bg --output json"},
 
 	{"auth, auth login", "Open the approval URL and copy the code.", "auth login --open --copy-code"},
 	{"auth, auth status", "Check your credentials with the server.", "auth status --check"},
@@ -162,7 +162,7 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"status", "Show the evidence for accounts without probing it.", "status accounts"},
 	{"status", "Read the saved local state for every project.", "status --last-known --all"},
 	statusSavedExample,
-	{"status", "Read the server's current deployment state as JSON.", "status --server-only --deployment production --output json"},
+	{"status", "Read the server's current environment state as JSON.", "status --server-only --env production --output json"},
 	{"wait", "Wait up to 30 seconds for the app service.", "wait app --timeout 30s"},
 	{"wait", "Wait for both services before starting the next step.", "wait app api --output json"},
 	waitReadyExample,
@@ -200,10 +200,10 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"share invite revoke", "Use an invitation ID from tnl share invite list.", `share invite revoke app.tnl.example.com "$INVITATION_ID"`},
 	{"share link, share link create", "Give a reviewer a one-hour browser link.", "share link create app.tnl.example.com --expires-in 1h"},
 	{"share token, share token create", "Print a Tnl-Visitor-Token for an automated check.", `share token create app.tnl.example.com --name smoke --expires-in 5m`},
-	{"share service, share service list", "See who can access orders in production.", "share service list orders --deployment production"},
-	{"share service, share service invite, share service invite create", "Invite a reviewer to orders for one day.", "share service invite create orders --deployment production --email reviewer@example.com --expires-in 1d"},
+	{"share service, share service list", "See who can access orders in production.", "share service list orders --env production"},
+	{"share service, share service invite, share service invite create", "Invite a reviewer to orders for one day.", "share service invite create orders --env production --email reviewer@example.com --expires-in 1d"},
 	{"share service invite accept", "Redeem the invitation with the matching email account.", `share service invite accept "$INVITATION_SECRET"`},
-	{"share service revoke", "Use the access ID from tnl share service list.", `share service revoke orders "$ACCESS_ID" --deployment production`},
+	{"share service revoke", "Use the access ID from tnl share service list.", `share service revoke orders "$ACCESS_ID" --env production`},
 	{"share service link, share service link create", "Create a two-hour link to the public HTTP service app.", "share service link create app --expires-in 2h"},
 	{"share service token, share service token create", "Print a short-lived Tnl-Visitor-Token for app.", "share service token create app --expires-in 5m"},
 
@@ -259,16 +259,14 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"domain transfer", "Accept the offer as an owner of studio.", "domain transfer tnl.example.com --to-team studio --accept"},
 	{"domain release", "Release an unused custom domain.", "domain release tnl.example.com"},
 
-	{"apply", "Review the changes for production without applying them.", "apply --deployment production --diff"},
+	{"diff", "Review changes to production.", "diff production"},
 	applyPreviewExample,
-	{"apply", "Apply the configuration for production.", "apply --deployment production"},
-	{"deployment, deployment list", "Find deployments for the current project.", "deployment list"},
-	{"deployment, deployment show", "See the service targets saved for production.", "deployment show production"},
-	{"deployment create", "Create staging for an existing orders declaration.", "deployment create staging --target orders=db.internal:5432"},
-	{"deployment update", "Move the orders target in staging.", "deployment update staging --target orders=db2.internal:5432"},
-	{"deployment delete", "Delete the saved staging deployment.", "deployment delete staging"},
-	{"deployment rename", "Rename the deployment without changing its public addresses.", "deployment rename staging canary"},
-	{"deployment namespace, deployment namespace rename", "Change hostnames using the current revision and a unique request ID.", `deployment namespace rename staging canary --expected-revision "$REVISION" --request-id "$REQUEST_ID"`},
+	{"push", "Save the configuration for production.", "push production"},
+	{"environment, environment list", "Find environments for the current project.", "environment list"},
+	{"environment, environment show", "See the service targets saved for production.", "environment show production"},
+	{"environment remove", "Remove staging.", "environment remove staging"},
+	{"environment rename", "Rename staging and keep its public addresses.", "environment rename staging canary"},
+	{"environment namespace, environment namespace rename", "Change hostnames using the current revision and a unique request ID.", `environment namespace rename staging canary --expected-revision "$REVISION" --request-id "$REQUEST_ID"`},
 	{"publisher, publisher setup", "Approve a publisher for orders in production.", "publisher setup --deployment production --service orders"},
 	{"publisher, publisher serve", "On the publisher host, read the enrollment key from stdin.", "publisher serve --deployment production --enroll-key -"},
 	{"publisher serve", "Restart a publisher that has already enrolled.", "publisher serve --deployment production"},

@@ -27,12 +27,14 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 			}
 			r := appliedProjectRequest(t, d, now)
 			domain := appliedEndpointDomain(t, d, r.TeamID, r.ActorID, "startup.example.test", now)
-			parent := "publishers." + domain.CanonicalDomain
+			canonical := "production." + domain.CanonicalDomain
+			parent := "publishers." + canonical
+			r.DNSAutomation = true
 			r.Configuration = ProjectConfiguration{
 				Settings: &DeploymentSettings{DomainID: domain.ID},
 				Services: map[string]ProjectServiceConfiguration{"web": {
 					Target: "http://localhost:3000", Public: new(true),
-					Hostname: "production." + parent, RunAliasParent: parent, CertificateScope: parent,
+					Hostname: canonical, RunAliasParent: parent, CertificateScope: parent,
 				}},
 			}
 			r = selectedProjectRequest(r, "production")
@@ -138,7 +140,7 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 						if run.RunHostname == "" {
 							return errors.New("shared run omitted its alias")
 						}
-						for _, hostname := range []string{"production." + parent, run.RunHostname} {
+						for _, hostname := range []string{canonical, run.RunHostname} {
 							result.stage = "initial policy " + hostname
 							call, stop := context.WithTimeout(ctx, 2*time.Second)
 							policy, err := control.ReadPublisherVisitorPolicy(call, visitorscope.Scope{Kind: visitorscope.Service, ID: a.ServiceID},

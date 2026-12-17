@@ -12,6 +12,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 // VerifiedPublisher binds a fresh signing key to a verified provider instance.
@@ -27,6 +28,58 @@ type IntegrationPublisher struct {
 	ID, KeyID, DisplayID, TeamID string
 	ExpiresAt                    time.Time
 	Assignments                  []PublisherAssignment
+}
+
+// report saved observations only. do not run visitor selection, reserve a
+// stream or dispatch a VM to answer a status request.
+func environmentPublishers(ctx context.Context, tx pgx.Tx, assignment string, now time.Time) ([]controlv1.EnvironmentPublisher, error) {
+	rows, err := tx.Query(ctx, `SELECT b.service,live.display_id,
+		CASE WHEN w.drain_until>$2 AND r.publisher_expires_at>$2 THEN w.drain_until END,
+		CASE
+			WHEN v.draining_at IS NOT NULL THEN 'draining'
+			WHEN i.compute='microvm' AND demand.service_id IS NULL THEN 'idle'
+			WHEN live.display_id IS NULL AND v.id IS NOT NULL AND v.launch_before>$2 THEN 'starting'
+			WHEN r.publisher_expires_at<=$2 THEN 'unavailable'
+			WHEN w.drain_until>$2 THEN 'draining'
+			WHEN live.display_id IS NULL OR w.drain_until IS NOT NULL THEN 'unavailable'
+			WHEN r.id IS NULL AND EXISTS(SELECT 1 FROM control.service_runs closed
+				WHERE closed.service_id=b.service_id AND closed.publisher_identity_id=live.publisher_identity_id
+				AND closed.publisher_grant_id=live.grant_id AND closed.closed_at IS NOT NULL) THEN 'stopped'
+			WHEN r.id IS NULL OR r.state IN ('prepared','starting') THEN 'preparing'
+			WHEN NOT r.healthy OR r.state<>'ready' OR r.certificate_expires_at IS NULL OR r.certificate_expires_at<=$2 THEN 'unavailable'
+			WHEN GREATEST(r.reported_streams,(SELECT count(*) FROM control.service_visitor_capacity c
+				WHERE c.service_run_id=r.id AND c.closed_at IS NULL AND c.valid_until>$2))>=r.stream_capacity THEN 'capacity'
+			ELSE COALESCE((SELECT CASE WHEN bool_or(l.reported_streams<l.stream_capacity) THEN 'ready'
+					WHEN count(*)>0 THEN 'capacity' END
+				FROM control.service_connection_slots s
+				JOIN control.relay_leases l USING(relay_id,relay_run_id,relay_lease_revision,relay_service_id)
+				WHERE s.service_run_id=r.id AND s.state='ready' AND s.session_open
+				AND l.lease_expires_at>$2 AND l.serving_until>$2 AND NOT l.draining),'unavailable')
+		END
+		FROM control.integration_assignments a
+		JOIN control.integrations i ON i.id=a.integration_id AND i.removed_at IS NULL
+		JOIN control.applied_project_services b ON b.deployment_id=a.environment_id
+		LEFT JOIN control.microvm_activations v ON v.assignment_id=a.id AND v.terminated_at IS NULL AND v.launch_before+$3::interval>$2
+		LEFT JOIN control.microvm_service_demand demand ON demand.activation_id=v.id AND demand.service_id=b.service_id
+		LEFT JOIN LATERAL (
+			SELECT p.display_id,p.publisher_identity_id,scope.grant_id FROM control.integration_publisher_scopes scope
+			JOIN control.integration_publishers p USING(publisher_identity_id,integration_id)
+			WHERE scope.assignment_id=a.id AND p.lease_expires_at>$2
+			AND EXISTS(SELECT 1 FROM control.publisher_service_permission(p.publisher_identity_id,scope.grant_id,b.service_id,$2))
+		) live ON true
+		LEFT JOIN control.service_runs r ON r.publisher_identity_id=live.publisher_identity_id AND r.service_id=b.service_id
+			AND r.publisher_grant_id=live.grant_id AND r.closed_at IS NULL
+		LEFT JOIN control.service_run_withdrawals w ON w.service_run_id=r.id
+		WHERE a.id=$1 AND a.revoked_at IS NULL
+		ORDER BY b.service,live.display_id`, assignment, now, microVMHardLimit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (controlv1.EnvironmentPublisher, error) {
+		var p controlv1.EnvironmentPublisher
+		err := row.Scan(&p.Service, &p.Publisher, &p.DrainUntil, &p.State)
+		return p, err
+	})
 }
 
 type PublisherAssignment struct {

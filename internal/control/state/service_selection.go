@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/naming"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -43,6 +44,7 @@ type ServiceRelay struct {
 }
 
 type ServiceSelection struct {
+	Publisher      string
 	Subject        VisitorSubject
 	KubernetesAuth *controlv1.KubernetesAuth
 	ServiceMetadata
@@ -97,7 +99,14 @@ func privateVisitorAccess(ctx context.Context, tx pgx.Tx, serviceID, identityID 
 }
 
 func (d *Database) SelectServiceRun(ctx context.Context, serviceID, identityID, deviceID string, now time.Time) (ServiceSelection, error) {
-	return d.SelectVisitorServiceRun(ctx, serviceID, VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, IdentityID: identityID, DeviceID: deviceID}, now)
+	return d.SelectDeviceServiceRun(ctx, serviceID, identityID, deviceID, "", now)
+}
+
+func (d *Database) SelectDeviceServiceRun(ctx context.Context, serviceID, identityID, deviceID, publisher string, now time.Time) (ServiceSelection, error) {
+	if publisher != "" && !naming.ValidPublisherDisplayID(publisher) {
+		return ServiceSelection{}, ErrServiceAccess
+	}
+	return d.selectVisitorServiceRun(ctx, serviceID, VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, IdentityID: identityID, DeviceID: deviceID}, now, time.Time{}, publisher)
 }
 
 // both access paths select only runs with a current relay that can accept work.
@@ -114,7 +123,7 @@ func selectRoutableServiceRun(ctx context.Context, tx pgx.Tx, serviceID, endpoin
 		}
 		start, after = cursor.Start.RunNumber, cursor.After.RunNumber
 	}
-	err = tx.QueryRow(ctx, routableServiceRunSQL, serviceID, now, start, after, endpointHostname).Scan(&id, &number, &until)
+	err = tx.QueryRow(ctx, routableServiceRunSQL, serviceID, now, start, after, endpointHostname, "").Scan(&id, &number, &until)
 	return
 }
 
@@ -128,6 +137,7 @@ const routableServiceRunSQL = `SELECT run.id,run.run_number,LEAST(run.publisher_
 	    AND (g.kind='service' OR signing.retired_at IS NULL)
 	    AND run.certificate_expires_at>$2
 	    AND ($5='' OR run.certificate_hostname=$5)
+	    AND ($6='' OR run.publisher_identity_id=(SELECT publisher_identity_id FROM control.integration_publishers WHERE display_id=$6))
 	    AND ($3::bigint=0 OR ($4::bigint>=$3 AND (run.run_number>$4 OR run.run_number<$3))
 	        OR ($4<$3 AND run.run_number>$4 AND run.run_number<$3))
 	    AND EXISTS(SELECT 1 FROM control.service_connection_slots slot JOIN control.relay_leases lease ON lease.relay_id=slot.relay_id
@@ -139,10 +149,10 @@ const routableServiceRunSQL = `SELECT run.id,run.run_number,LEAST(run.publisher_
 	        CASE WHEN $3::bigint>0 AND run.run_number<=$3 THEN 1 ELSE 0 END,run.run_number LIMIT 1`
 
 func (d *Database) SelectVisitorServiceRun(ctx context.Context, serviceID string, subject VisitorSubject, now time.Time) (result ServiceSelection, retErr error) {
-	return d.selectVisitorServiceRun(ctx, serviceID, subject, now, time.Time{})
+	return d.selectVisitorServiceRun(ctx, serviceID, subject, now, time.Time{}, "")
 }
 
-func (d *Database) selectVisitorServiceRun(ctx context.Context, serviceID string, subject VisitorSubject, now, sourceUntil time.Time) (result ServiceSelection, retErr error) {
+func (d *Database) selectVisitorServiceRun(ctx context.Context, serviceID string, subject VisitorSubject, now, sourceUntil time.Time, publisher string) (result ServiceSelection, retErr error) {
 	clock := newAuthorizationClock(now)
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -175,8 +185,12 @@ func (d *Database) selectVisitorServiceRun(ctx context.Context, serviceID string
 	}
 	// count only admitted streams with a current hard deadline. no established
 	// stream moves, and expired authority cannot retain capacity indefinitely.
-	selected, err := readConnectorRunSelection(ctx, tx, routableServiceRunSQL, serviceID, clock.current(), int64(0), int64(0), "")
+	selected, err := readConnectorRunSelection(ctx, tx, routableServiceRunSQL, serviceID, clock.current(), int64(0), int64(0), "", publisher)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// an exact request cannot be satisfied by starting another process.
+		if publisher != "" {
+			return result, ErrPublisherUnavailable
+		}
 		demand, err := requestMicroVM(ctx, tx, serviceID, subject, clock, until)
 		if err != nil {
 			return result, err
@@ -192,6 +206,7 @@ func (d *Database) selectVisitorServiceRun(ctx context.Context, serviceID string
 	result.ServiceID, result.IdentityID, result.DeviceID = serviceID, subject.IdentityID, subject.DeviceID
 	result.Subject = subject
 	result.ServiceRunID, result.RunNumber, result.PairReady = selected.id, selected.number, selected.pair
+	result.Publisher = selected.publisher
 	result.ExpiresAt = minTime(selected.until, until)
 	result.Endpoint.Hostname = selected.hostname
 	if result.Protocol == "kubernetes" {

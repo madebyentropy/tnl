@@ -5,16 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func TestDeploymentRegionsRemainSeparateFromLocalDefaults(t *testing.T) {
 	project := deploymentProjectFixture()
 	project.PreferredRegions = []string{"aws:us-west-1"}
-	production := project.Deployments["production"]
+	production := project.Environments["production"]
 	production.PreferredRegions = []string{"aws:us-east-1"}
-	project.Deployments["production"] = production
+	project.Environments["production"] = production
 	local, err := ResolveDeployment(project, "local")
 	if err != nil || !slices.Equal(local.PreferredRegions, project.PreferredRegions) {
 		t.Fatal("local preferences changed", local.PreferredRegions, err)
@@ -32,25 +35,24 @@ func TestDeploymentRegionsRemainSeparateFromLocalDefaults(t *testing.T) {
 
 func TestProjectConfigurationAcceptsLargeCollections(t *testing.T) {
 	project := Project{
-		Services: map[string]ServiceDeclaration{}, Deployments: map[string]Deployment{},
-		Workloads: map[string]DeploymentWorkload{}, Aliases: map[string]Alias{}, Webhooks: map[string]Webhook{},
+		Environments: map[string]Environment{},
+		Workloads:    map[string]DeploymentWorkload{}, Aliases: map[string]Alias{}, Webhooks: map[string]Webhook{},
 	}
-	targets := map[string]DeploymentBinding{}
+	targets := map[string]Binding{}
 	names := make([]string, 129)
 	for i := range names {
 		name := fmt.Sprintf("app-%03d", i)
 		names[i] = name
-		project.Services[name] = ServiceDeclaration{}
-		targets[name] = DeploymentBinding{ServiceTarget: ServiceTarget{Address: new(Target("localhost:3000"))}, Public: new(true)}
+		targets[name] = Binding{HTTP: &ProtocolTarget{Address: new(Target("localhost:3000"))}, Public: new(true)}
 	}
-	project.Deployments["production"] = Deployment{Targets: targets}
-	localTargets := map[string]DeploymentBinding{}
+	project.Environments["production"] = Environment{Via: new("office"), Services: targets}
+	localTargets := map[string]Binding{}
 	for name, binding := range targets {
 		localTargets[name] = binding
 	}
 	paths := map[string]PathMount{}
 	for i, name := range names[1:34] {
-		project.Deployments[fmt.Sprintf("region-%02d", i)] = Deployment{Targets: map[string]DeploymentBinding{name: targets[name]}}
+		project.Environments[fmt.Sprintf("region-%02d", i)] = Environment{Via: new("office"), Services: map[string]Binding{name: targets[name]}}
 		project.Workloads[name] = DeploymentWorkload{Deployment: "production", Workload: Workload{
 			Fly: &WorkloadFly{App: name}, Services: names,
 		}}
@@ -59,9 +61,9 @@ func TestProjectConfigurationAcceptsLargeCollections(t *testing.T) {
 		paths["/mount/"+name] = PathMount{Service: name}
 	}
 	entry := localTargets[names[0]]
-	entry.HTTP = &HTTPService{Paths: paths}
+	entry.HTTP = &ProtocolTarget{Address: entry.HTTP.Address, HTTPService: &HTTPService{Paths: paths}}
 	localTargets[names[0]] = entry
-	project.Deployments["local"] = Deployment{Targets: localTargets}
+	project.Environments["local"] = Environment{Services: localTargets}
 	for _, deployment := range []string{"local", "production"} {
 		resolved, err := ResolveDeployment(project, deployment)
 		if err != nil || len(resolved.Services) != len(names) {
@@ -72,13 +74,12 @@ func TestProjectConfigurationAcceptsLargeCollections(t *testing.T) {
 
 func deploymentProjectFixture() Project {
 	return Project{
-		Services: map[string]ServiceDeclaration{"web": {}, "db": {Protocol: new("postgres")}},
-		Deployments: map[string]Deployment{
-			"local": {Targets: map[string]DeploymentBinding{
-				"web": {Public: new(true)},
-				"db":  {ServiceTarget: ServiceTarget{Type: "compose", Service: new("database"), Port: new(5432)}},
+		Environments: map[string]Environment{
+			"local": {Services: map[string]Binding{
+				"web": {Public: new(true), HTTP: &ProtocolTarget{App: new(true)}},
+				"db":  {Postgres: &ProtocolTarget{Compose: new("database"), Port: new(5432)}},
 			}},
-			"production": {Targets: map[string]DeploymentBinding{"db": {ServiceTarget: ServiceTarget{Address: new(Target("orders.internal:5432"))}}}},
+			"production": {Via: new("office"), Services: map[string]Binding{"db": {Postgres: &ProtocolTarget{Address: new(Target("orders.internal:5432"))}}}},
 		},
 	}
 }
@@ -97,7 +98,7 @@ func TestDeploymentConfigurationSeparatesDeclarationsAndBindings(t *testing.T) {
 		t.Fatal("selected configuration mixed service declarations or deployment targets")
 	}
 	production.Services["db"].Target.Type = "changed"
-	if TargetType(local.Services["db"]) != "compose" || project.Deployments["production"].Targets["db"].Type != "" {
+	if TargetType(local.Services["db"]) != "compose" || *project.Environments["production"].Services["db"].Postgres.Address != "orders.internal:5432" {
 		t.Fatal("materializing a deployment changed its source or sibling")
 	}
 	if _, err := ResolveDeployment(project, "missing"); err == nil {
@@ -107,8 +108,8 @@ func TestDeploymentConfigurationSeparatesDeclarationsAndBindings(t *testing.T) {
 
 func TestDeploymentConfigurationStaticFormatsAndUnknownFields(t *testing.T) {
 	for _, fixture := range []struct{ name, source string }{
-		{"tnl.json", `{"version":1,"tnl":{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"127.0.0.1:5432"}}}}}}`},
-		{"tnl.yml", "version: 1\ntnl:\n  services:\n    db:\n      protocol: postgres\n  deployments:\n    local:\n      targets:\n        db:\n          address: 127.0.0.1:5432\n"},
+		{"tnl.json", `{"version":1,"tnl":{"environments":{"local":{"services":{"db":{"postgres":{"address":"127.0.0.1:5432"}}}}}}}`},
+		{"tnl.yml", "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        db:\n          postgres:\n            address: 127.0.0.1:5432\n"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), fixture.name)
@@ -127,7 +128,7 @@ func TestDeploymentConfigurationStaticFormatsAndUnknownFields(t *testing.T) {
 	}
 	for _, invalid := range []string{
 		`{"services":{"db":{"protocol":"postgres","target":{"type":"address","address":"localhost:5432"}}}}`,
-		`{"services":{"db":{"protocol":"postgres"}},"deployments":{"production":{"targets":{"db":{"protocol":"mysql","address":"localhost:3306"}}}}}`,
+		`{"environments":{"production":{"via":"office","services":{"db":{"postgres":{"address":"localhost:3306"},"protocol":"mysql"}}}}}`,
 	} {
 		var project Project
 		if err := json.Unmarshal([]byte(invalid), &project, json.RejectUnknownMembers(true)); err == nil {
@@ -136,12 +137,43 @@ func TestDeploymentConfigurationStaticFormatsAndUnknownFields(t *testing.T) {
 	}
 }
 
+func TestEnvironmentTargetRoundTrip(t *testing.T) {
+	const source = `{"version":1,"tnl":{"environments":{
+		"local":{"services":{"web":{"http":3000},"db":{"postgres":{"address":5432,"tls":false}}}},
+		"production":{"via":"cloud","services":{"web":{"http":{"address":"https://web.internal","access":"anonymous"}},"db":{"postgres":{"rds_cluster":"orders","endpoint":"reader"},"access":"team"}}}
+	}}}`
+	var original Document
+	if err := json.Unmarshal([]byte(source), &original, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatal(err)
+	}
+	for _, ext := range []string{"json", "yaml"} {
+		var data []byte
+		var err error
+		if ext == "json" {
+			data, err = json.Marshal(original)
+		} else {
+			data, err = yaml.Marshal(original)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "tnl."+ext)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := LoadDocument(path)
+		if err != nil || !reflect.DeepEqual(original.TNL, restored.TNL) {
+			t.Fatalf("lost %s target settings: %v\n%s", ext, err, data)
+		}
+	}
+}
+
 func TestDeploymentWideExposureIsRejected(t *testing.T) {
 	for _, value := range []string{"true", "false"} {
 		for _, extension := range []string{"json", "yml"} {
-			source := `{"version":1,"tnl":{"deployments":{"production":{"public":` + value + `}}}}`
+			source := `{"version":1,"tnl":{"environments":{"production":{"via":"office","public":` + value + `}}}}`
 			if extension == "yml" {
-				source = "version: 1\ntnl:\n  deployments:\n    production:\n      public: " + value + "\n"
+				source = "version: 1\ntnl:\n  environments:\n    production:\n      via: office\n      public: " + value + "\n"
 			}
 			path := filepath.Join(t.TempDir(), "tnl."+extension)
 			if err := os.WriteFile(path, []byte(source), 0600); err != nil {
@@ -156,13 +188,17 @@ func TestDeploymentWideExposureIsRejected(t *testing.T) {
 
 func TestDeploymentConfigurationRejectsUnknownBindingsAndLocalServerFacts(t *testing.T) {
 	for _, mutate := range []func(*Project){
-		func(p *Project) { p.Deployments["production"].Targets["unknown"] = DeploymentBinding{} },
+		func(p *Project) { p.Environments["production"].Services["unknown"] = Binding{} },
 		func(p *Project) {
-			d := p.Deployments["local"]
+			d := p.Environments["local"]
 			d.Domain = new("example.test")
-			p.Deployments["local"] = d
+			p.Environments["local"] = d
 		},
-		func(p *Project) { p.Services["db"] = ServiceDeclaration{Protocol: new("unknown")} },
+		func(p *Project) {
+			p.Environments["production"].Services["db"] = Binding{MySQL: &ProtocolTarget{Address: new(Target("db:3306"))}}
+		},
+		func(p *Project) { p.Environments["production"] = Environment{} },
+		func(p *Project) { p.Environments["local"] = Environment{Via: new("office")} },
 		func(p *Project) { p.Workloads = map[string]DeploymentWorkload{"app": {Deployment: "local"}} },
 	} {
 		project := deploymentProjectFixture()
@@ -197,7 +233,7 @@ func TestDeploymentConfigurationCapturesWorkloadSelection(t *testing.T) {
 
 func TestDeploymentConfigurationAppDoesNotRepeatItsListener(t *testing.T) {
 	p := deploymentProjectFixture()
-	p.Deployments["production"].Targets["web"] = DeploymentBinding{Public: new(true), HTTP: &HTTPService{Access: &Access{Mode: "restricted"}}}
+	p.Environments["production"].Services["web"] = Binding{Public: new(true), HTTP: &ProtocolTarget{App: new(true), HTTPService: &HTTPService{Access: &Access{Mode: "restricted"}}}}
 	selected, err := ResolveDeployment(p, "production")
 	if err != nil {
 		t.Fatal(err)
@@ -206,12 +242,12 @@ func TestDeploymentConfigurationAppDoesNotRepeatItsListener(t *testing.T) {
 	if TargetType(web) != "app" || web.Target.Address != nil || web.Public == nil || !*web.Public || SelectedDeployment(selected) != "production" {
 		t.Fatal("deployment public app invented a listener or selected a developer namespace")
 	}
-	p.Deployments["production"].Targets["web"] = DeploymentBinding{Ephemeral: new(true)}
+	p.Environments["production"].Services["web"] = Binding{Ephemeral: new(true), HTTP: &ProtocolTarget{App: new(true)}}
 	selected, err = ResolveDeployment(p, "production")
 	if err != nil || selected.Services["web"].Ephemeral == nil || !*selected.Services["web"].Ephemeral {
 		t.Fatal("application-owned binding lost its ephemeral lifetime", err)
 	}
-	p.Deployments["production"].Targets["web"] = DeploymentBinding{}
+	p.Environments["production"].Services["web"] = Binding{HTTP: &ProtocolTarget{App: new(true)}}
 	if err := ValidateProject(p); err != nil {
 		t.Fatal("connector-only app binding depended on public exposure", err)
 	}
@@ -220,9 +256,9 @@ func TestDeploymentConfigurationAppDoesNotRepeatItsListener(t *testing.T) {
 func TestResolvedDeploymentOwnsSettings(t *testing.T) {
 	project := deploymentProjectFixture()
 	description, domain := "production database", "example.test"
-	settings := project.Deployments["production"]
+	settings := project.Environments["production"]
 	settings.Description, settings.Domain = &description, &domain
-	project.Deployments["production"] = settings
+	project.Environments["production"] = settings
 	production, err := ResolveDeployment(project, "production")
 	if err != nil {
 		t.Fatal(err)
@@ -241,12 +277,12 @@ func TestResolvedDeploymentOwnsSettings(t *testing.T) {
 
 func TestSavedDeploymentKeepsPerServiceExposure(t *testing.T) {
 	project := deploymentProjectFixture()
-	deployment := project.Deployments["production"]
-	deployment.Targets["web"] = DeploymentBinding{ServiceTarget: ServiceTarget{Address: new(Target("http://web.internal:3000"))}, Public: new(true)}
-	db := deployment.Targets["db"]
+	deployment := project.Environments["production"]
+	deployment.Services["web"] = Binding{HTTP: &ProtocolTarget{Address: new(Target("http://web.internal:3000"))}, Public: new(true)}
+	db := deployment.Services["db"]
 	db.Public = new(false)
-	deployment.Targets["db"] = db
-	project.Deployments["production"] = deployment
+	deployment.Services["db"] = db
+	project.Environments["production"] = deployment
 	selected, err := ResolveDeployment(project, "production")
 	if err != nil {
 		t.Fatal(err)
@@ -258,14 +294,14 @@ func TestSavedDeploymentKeepsPerServiceExposure(t *testing.T) {
 
 func TestLocalDeploymentKeepsPerServiceExposure(t *testing.T) {
 	project := deploymentProjectFixture()
-	local := project.Deployments["local"]
-	web := local.Targets["web"]
+	local := project.Environments["local"]
+	web := local.Services["web"]
 	web.Public = new(true)
-	local.Targets["web"] = web
-	db := local.Targets["db"]
+	local.Services["web"] = web
+	db := local.Services["db"]
 	db.Public = new(false)
-	local.Targets["db"] = db
-	project.Deployments["local"] = local
+	local.Services["db"] = db
+	project.Environments["local"] = local
 	selected, err := ResolveDeployment(project, "local")
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +311,7 @@ func TestLocalDeploymentKeepsPerServiceExposure(t *testing.T) {
 	}
 	web.Hostname, web.Domain, web.RequirePostQuantum = new("web.example.test"), new("example.test"), new(true)
 	web.Ephemeral, web.Traffic = new(true), &TrafficLimits{Connections: new(8)}
-	local.Targets["web"] = web
+	local.Services["web"] = web
 	selected, err = ResolveDeployment(project, "local")
 	if err != nil {
 		t.Fatal(err)

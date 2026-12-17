@@ -38,7 +38,7 @@ type serviceShareInviteCommand struct {
 type serviceShareSelection struct {
 	scopedTeamFlags `embed:""`
 	Name            string `arg:"" name:"name" help:"Configured service key or exact service ID (svc_)."`
-	Deployment      string `name:"deployment" help:"Configured deployment for a logical service key; defaults to local."`
+	Deployment      string `name:"env" help:"Environment for a project service; defaults to local."`
 }
 
 type serviceShareDeadline struct {

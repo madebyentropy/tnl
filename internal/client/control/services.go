@@ -30,11 +30,27 @@ func (c *Client) RevokeVisitorDevice(ctx context.Context, id string) error {
 }
 
 func (c *Client) SelectServiceRun(ctx context.Context, serviceID, deviceID string) (controlv1.ServiceSelection, error) {
-	return awaitPublisher(ctx, func(ctx context.Context) (controlv1.ServiceSelection, error) {
+	return c.SelectPublisherRun(ctx, serviceID, deviceID, "")
+}
+
+func (c *Client) SelectPublisherRun(ctx context.Context, serviceID, deviceID, publisher string) (controlv1.ServiceSelection, error) {
+	body := controlv1.SelectServiceRunJSONRequestBody{DeviceId: deviceID}
+	if publisher != "" {
+		body.Publisher = &publisher
+	}
+	selectRun := func(ctx context.Context) (controlv1.ServiceSelection, error) {
 		return requestWithAccess[controlv1.ServiceSelection](ctx, c, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-			return c.api.SelectServiceRun(ctx, serviceID, controlv1.SelectServiceRunJSONRequestBody{DeviceId: deviceID}, editors...)
+			return c.api.SelectServiceRun(ctx, serviceID, body, editors...)
 		})
-	})
+	}
+	if publisher != "" {
+		run, err := selectRun(ctx)
+		if err == nil && (run.Publisher == nil || *run.Publisher != publisher) {
+			return controlv1.ServiceSelection{}, failure.Wrap("select publisher", failure.ServerResponseInvalid, errors.New("control selected another publisher"))
+		}
+		return run, err
+	}
+	return awaitPublisher(ctx, selectRun)
 }
 
 type publisherStarting struct{ after time.Duration }

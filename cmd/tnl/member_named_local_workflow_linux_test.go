@@ -146,9 +146,10 @@ func TestIntegrationCLIMemberFreshNamedLocalPublicationWithoutInventory(t *testi
 	}
 	configuration := filepath.Join(root, "tnl.json")
 	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{
-		"server": f.url, "team": team.Id, "services": map[string]any{"web": map[string]any{}, "unselected": map[string]any{}},
-		"deployments": map[string]any{"local": map[string]any{"targets": map[string]any{
-			"web": map[string]any{"address": target.URL, "public": true, "http": map[string]any{"access": "anonymous"}},
+		"server": f.url, "team": team.Id,
+		"environments": map[string]any{"local": map[string]any{"services": map[string]any{
+			"web":        map[string]any{"public": true, "http": map[string]any{"address": target.URL, "access": "anonymous"}},
+			"unselected": map[string]any{"http": map[string]bool{"app": true}},
 		}}},
 	}})
 	if err != nil {

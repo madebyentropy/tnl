@@ -9,14 +9,12 @@ later steps in the same job.
 This example uses a pnpm project with a PostgreSQL service named `database` and a
 GitHub workload named `deploy`. Before running it:
 
-- Declare `services.database` in this project's configuration, bind its target in
-  `deployments.production.targets.database`, and have an approved publisher serving
-  that deployment.
-- Declare `workloads.deploy` with `provider: github`, `deployment: production`,
-  `services: [database]`, and
-  GitHub rules matching `.github/workflows/deploy.yml`, `refs/heads/main`, and the
-  `push` event. Save that policy with `pnpm exec tnl apply --deployment production` from your signed-in
-  checkout. For a private repository, the first apply also needs `gh` authenticated
+- Set `environments.production.via` to an approved integration and declare the
+  PostgreSQL target at `environments.production.services.database.postgres`.
+- Declare `workloads.deploy` with `environment: production`, `services: [database]`,
+  and `github` rules matching `.github/workflows/deploy.yml`, branch `main`, and
+  the `push` event. Save that policy with `pnpm exec tnl push production` from your
+  signed-in checkout. For a private repository, the first push also needs `gh` authenticated
   with read access to that repository. The action uses the saved policy.
 - Pin pnpm 11 or newer in `package.json`, for example
   `"packageManager": "pnpm@12.18.0"`, with a matching committed `pnpm-lock.yaml`.

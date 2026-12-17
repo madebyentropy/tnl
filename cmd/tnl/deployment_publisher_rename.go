@@ -12,19 +12,19 @@ import (
 type deploymentRenameCommand struct {
 	scopedTeamFlags `embed:""`
 	ProjectKey      string `name:"project-key" help:"Applied project key; defaults to this Git configuration source."`
-	Deployment      string `arg:"" name:"deployment" help:"Current configured deployment."`
+	Deployment      string `arg:"" name:"environment" help:"Current configured environment."`
 	Name            string `arg:"" name:"name" help:"New configuration key; existing hostnames and ports are retained."`
 }
 
 func runDeploymentRename(ctx context.Context, flags deploymentRenameCommand, project projectConfiguration, output, diagnostics io.Writer) error {
 	if !validDeploymentSelector(flags.Deployment) || !naming.ValidServiceName(flags.Name) || flags.Name == "local" {
-		return publisherCLIError("select a saved deployment name or ID and a new canonical service label other than local")
+		return publisherCLIError("select a saved environment name or ID and a new canonical service label other than local")
 	}
 	key, err := deploymentProjectKey(ctx, project, flags.ProjectKey)
 	if err != nil {
 		return err
 	}
-	session, err := openTeamSession(ctx, flags.selection(), "tnl deployment rename", diagnostics)
+	session, err := openTeamSession(ctx, flags.selection(), "tnl environment rename", diagnostics)
 	if err != nil {
 		return err
 	}
@@ -41,5 +41,5 @@ func runDeploymentRename(ctx context.Context, flags deploymentRenameCommand, pro
 	if err != nil {
 		return err
 	}
-	return writeResult(output, clioutput.Line("Renamed deployment to "+flags.Name+"."), clioutput.Line("Update the deployment selector in Git before running tnl apply."))
+	return writeResult(output, clioutput.Line("Renamed environment to "+flags.Name+"."), clioutput.Line("Update the environment name in your project configuration before the next push."))
 }

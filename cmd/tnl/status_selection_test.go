@@ -139,7 +139,7 @@ func TestStatusAllFetchesTheRecordedProjectsSelectedDeployment(t *testing.T) {
 	initIgnoreRepository(t, root)
 	initIgnoreGit(t, root, "remote", "add", "origin", remote)
 	// resolving local first would fail: that deployment has no Compose file.
-	document := fmt.Sprintf(`{"version":1,"tnl":{"server":%q,"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"type":"compose","service":"db","port":5432}}},"staging":{"targets":{"db":{"address":"staging.internal:5432"}}}}}}`, origin.URL)
+	document := fmt.Sprintf(`{"version":1,"tnl":{"server":%q,"environments":{"local":{"services":{"db":{"postgres":{"compose":"db","port":5432}}}},"staging":{"via":"office","services":{"db":{"postgres":"staging.internal:5432"}}}}}}`, origin.URL)
 	if err := os.WriteFile(filepath.Join(root, "tnl.json"), []byte(document), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -346,12 +346,21 @@ func TestStatusServerEndpointMatchesProtocolAndExactPort(t *testing.T) {
 
 func TestStatusNameKeepsAppliedIDsAndRejectsConflictingSavedNames(t *testing.T) {
 	project := projectStatus{Server: &statusServer{
-		Applied: &controlv1.AppliedProjectConfiguration{Services: []controlv1.AppliedProjectService{
-			{Service: "accounts", ServiceId: new("svc_selected")},
-			{Service: "api", ServiceId: new("svc_unrelated")},
-		}},
+		Available: true,
+		Applied: &controlv1.AppliedProjectConfiguration{
+			Via: new("aws-prod"), Compute: new("ecs"), Region: new("us-west-2"),
+			ServiceDeclarations: controlv1.ProjectServiceDeclarations{"accounts": "postgres", "api": "http"},
+			Publishers: &[]controlv1.EnvironmentPublisher{
+				{Service: "api", Publisher: new("p-abcdefghijkl"), State: "ready"},
+				{Service: "accounts", Publisher: new("p-abcdefghijkm"), State: "capacity"},
+			},
+			Services: []controlv1.AppliedProjectService{
+				{Service: "accounts", ServiceId: new("svc_selected"), Deployment: "production", ServiceKind: "service", Hostname: new("db.example.test")},
+				{Service: "api", ServiceId: new("svc_unrelated")},
+			},
+		},
 		Services: []statusServerService{
-			{ServiceID: "svc_selected", Name: "accounts-worktree"},
+			{ServiceID: "svc_selected", Name: "accounts-worktree", Enabled: true, Protocol: "postgres", Endpoint: &controlv1.ServiceEndpoint{Hostname: "db.example.test"}},
 			{ServiceID: "svc_unrelated", Name: "accounts", sourceName: "accounts"},
 		},
 	}}
@@ -359,6 +368,21 @@ func TestStatusNameKeepsAppliedIDsAndRejectsConflictingSavedNames(t *testing.T) 
 	if err != nil || !matched || project.Server.Applied != nil || len(project.Server.AppliedServices) != 1 ||
 		len(project.Server.Services) != 1 || project.Server.Services[0].ServiceID != "svc_selected" {
 		t.Fatalf("selection crossed applied binding: %+v, %v", project.Server, err)
+	}
+	body, err := json.Marshal(project.Server)
+	if err != nil || !bytes.Contains(body, []byte(`"service_declarations":{"accounts":"postgres"}`)) ||
+		!bytes.Contains(body, []byte(`"region":"us-west-2"`)) || !bytes.Contains(body, []byte(`"state":"capacity"`)) ||
+		bytes.Contains(body, []byte("p-abcdefghijkl")) {
+		t.Fatalf("selected status lost or mixed publisher observations: %s, %v", body, err)
+	}
+	var output bytes.Buffer
+	if err := writeStatus(&output, statusCommand{Service: "accounts"}, []projectStatus{project}); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(strings.Fields(output.String()), " ")
+	if strings.Count(text, "Publisher") != 1 || !strings.Contains(text, "Publisher p-abcdefghijkm Last observed capacity") ||
+		!strings.Contains(text, "Protocol postgres") || !strings.Contains(text, "Integration: aws-prod (ecs, us-west-2)") {
+		t.Fatal(text)
 	}
 }
 

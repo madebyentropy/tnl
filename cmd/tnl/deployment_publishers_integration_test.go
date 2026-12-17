@@ -87,13 +87,11 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, caName), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}), 0600); err != nil {
 			t.Fatal(err)
 		}
-		writeJSON(configuration, map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "services": map[string]any{"api": map[string]any{}}, "deployments": map[string]any{"production": map[string]any{"targets": map[string]any{
-			"api": map[string]any{"address": target.URL, "tls": map[string]any{"hostname": "example.com", "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}))}, "access": map[string]any{"team": true}},
+		via := []string{"office-a", "office-b"}[i]
+		writeJSON(configuration, map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "environments": map[string]any{"production": map[string]any{"via": via, "services": map[string]any{
+			"api": map[string]any{"http": map[string]any{"address": target.URL, "tls": map[string]any{"hostname": "example.com", "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}))}}, "access": "team"},
 		}}}}})
-		var result controlv1.AppliedProjectConfiguration
-		if err := json.Unmarshal(cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--deployment", "production", "--state-dir", person, "--output", "json"}), &result); err != nil {
-			t.Fatal(err)
-		}
+		result := saveUnassignedDeployment(t, session, configuration, person, "production", 0)
 		applied = append(applied, result)
 		path := filepath.Join(t.TempDir(), "identity.json")
 		cliCall(t, t.Context(), []string{"--no-config", "publisher", "provision", "--server", f.url, "--team", team, "--deployment", "production", "--service", "api", "--project-key", result.ProjectKey, "--instance", "default", "--output-file", path, "--state-dir", person})
@@ -287,11 +285,13 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 	}
 	tnl := document["tnl"].(map[string]any)
 	tnl["team"] = teams[0]
-	service := tnl["deployments"].(map[string]any)["production"].(map[string]any)["targets"].(map[string]any)["api"].(map[string]any)
+	env := tnl["environments"].(map[string]any)["production"].(map[string]any)
+	env["via"] = "office-a"
+	service := env["services"].(map[string]any)["api"].(map[string]any)["http"].(map[string]any)
 	service["address"] = replacementTarget.URL
 	service["tls"].(map[string]any)["ca"] = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: replacementTarget.Certificate().Raw}))
 	writeJSON(configuration, document)
-	cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--deployment", "production", "--state-dir", person})
+	saveUnassignedDeployment(t, session, configuration, person, "production", applied[0].Revision)
 	workflowWait(t, 35*time.Second, func() bool {
 		status, err := session.Authenticated().Control.GetProjectConfiguration(t.Context(), teams[0], applied[0].ProjectKey, "production")
 		return err == nil && len(status.Members) == 1 && status.Members[0].Healthy && status.Members[0].ObservedRevision > applied[0].Revision

@@ -91,7 +91,7 @@ func TestConnectRealMetadataRetirement(t *testing.T) {
 				calls, reads, reopened := 0, 0, 0
 				replacement := errors.New("replacement runner reached")
 				var produced error
-				result := runConnectorLifecycle(parent, listener, job, "", connectorLifecycle{
+				result := runConnectorLifecycle(parent, listener, job, connectorLifecycle{
 					services: connectServiceReaderFunc(func(context.Context) ([]controlv1.ServiceSummary, error) {
 						reads++
 						mu.Lock()
@@ -99,7 +99,7 @@ func TestConnectRealMetadataRetirement(t *testing.T) {
 						if !processUntil.IsZero() {
 							t.Error("clean metadata retirement consumed the process exit budget before refresh", processUntil)
 						}
-						return []controlv1.ServiceSummary{{Id: job.ServiceID, Name: job.Name, Protocol: "http", TrustRevision: 2, Endpoint: config.Endpoint}}, nil
+						return []controlv1.ServiceSummary{{Id: job.ServiceID, Name: job.Name, Protocol: "http", Enabled: true, TrustRevision: 2, Endpoint: config.Endpoint}}, nil
 					}),
 					listen: func(_ context.Context, next installedjobs.Job) (net.Listener, error) {
 						reopened++

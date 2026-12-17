@@ -64,7 +64,11 @@ func generate(ctx context.Context, project clientproject.Project, directory stri
 		return failure.Wrap("declare Python project types", failure.ProjectConfigInvalid, err)
 	}
 	files["project.d.ts"] = declarations
-	files["services.ts"] = serviceFacts(declaration)
+	protocols, err := declaration.ServiceProtocols()
+	if err != nil {
+		return err
+	}
+	files["services.ts"] = serviceFacts(protocols)
 	if len(declaration.Workloads) > 0 {
 		source, err := project.SourceIdentity(ctx)
 		if err != nil {

@@ -58,7 +58,7 @@ func TestConnectMetadataMixedFailureRetainsResultAndProcessBudget(t *testing.T) 
 					listener := &shutdownHandoffListener{}
 					calls, reads, reopened := 0, 0, 0
 					job := installedjobs.Job{ServiceID: reload.ServiceID, Name: "database", Protocol: "tcp", TrustRevision: 1}
-					result := runConnectorLifecycle(parent, listener, job, "", connectorLifecycle{
+					result := runConnectorLifecycle(parent, listener, job, connectorLifecycle{
 						services: connectServiceReaderFunc(func(context.Context) ([]controlv1.ServiceSummary, error) {
 							reads++
 							return []controlv1.ServiceSummary{{Id: job.ServiceID, Name: job.Name, Protocol: "tcp", TrustRevision: 2}}, nil
@@ -122,7 +122,7 @@ func TestConnectPureMetadataCancellationDoesNotConsumeProcessBudget(t *testing.T
 		defer cancel()
 		listener := &shutdownHandoffListener{}
 		calls, reads, reopened := 0, 0, 0
-		result := runConnectorLifecycle(parent, listener, installedjobs.Job{}, "", connectorLifecycle{
+		result := runConnectorLifecycle(parent, listener, installedjobs.Job{}, connectorLifecycle{
 			services: connectServiceReaderFunc(func(context.Context) ([]controlv1.ServiceSummary, error) {
 				reads++
 				return nil, nil

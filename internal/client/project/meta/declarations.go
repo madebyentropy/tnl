@@ -35,32 +35,30 @@ func Declarations(configuration config.Project, configPath, outputDir string) ([
 		// use the normalized static shape and shared key mappings. no target
 		// values are emitted: only fields that influence the public type shape.
 		shape := map[string]any{}
-		services := map[string]any{}
-		for name, service := range configuration.Services {
-			value := map[string]any{"protocol": config.DeclaredProtocol(service)}
-			services[name] = value
+		protocols, err := configuration.ServiceProtocols()
+		if err != nil {
+			return nil, err
 		}
-		shape["services"] = services
-		deployments := map[string]any{}
-		for name, deployment := range configuration.Deployments {
-			targets := map[string]any{}
-			for service, binding := range deployment.Targets {
-				value := map[string]any{}
-				if binding.HTTP != nil && len(binding.HTTP.Paths) != 0 {
+		environments := map[string]any{}
+		for name, env := range configuration.Environments {
+			services := map[string]any{}
+			for service, binding := range env.Services {
+				value := map[string]any{protocols[service]: map[string]any{}}
+				if binding.HTTP != nil && binding.HTTP.HTTPService != nil && len(binding.HTTP.Paths) != 0 {
 					paths := map[string]any{}
 					for prefix, mount := range binding.HTTP.Paths {
 						paths[prefix] = map[string]any{"service": mount.Service, "stripPrefix": mount.StripPrefix}
 					}
 					value["http"] = map[string]any{"paths": paths}
 				}
-				targets[service] = value
+				services[service] = value
 			}
-			deployments[name] = map[string]any{"targets": targets}
+			environments[name] = map[string]any{"services": services}
 		}
-		shape["deployments"] = deployments
+		shape["environments"] = environments
 		policies := map[string]any{}
 		for name, policy := range configuration.Workloads {
-			value := map[string]any{"services": policy.Services, "deployment": policy.Deployment}
+			value := map[string]any{"services": policy.Services, "environment": policy.Deployment}
 			if g := policy.GitLab; g != nil {
 				block := map[string]any{}
 				if g.Project != "" {

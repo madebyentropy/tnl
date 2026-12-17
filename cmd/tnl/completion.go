@@ -19,10 +19,11 @@ import (
 type completionRole string
 
 const (
-	completeService    completionRole = "project-service"
-	completeDeployment completionRole = "deployment"
-	completeClient     completionRole = "connect-client"
-	completeCommand    completionRole = "command-path"
+	completeService     completionRole = "project-service"
+	completeDeployment  completionRole = "deployment"
+	completeEnvironment completionRole = "environment"
+	completeClient      completionRole = "connect-client"
+	completeCommand     completionRole = "command-path"
 )
 
 type serviceSelection uint8
@@ -64,8 +65,11 @@ func projectCompletionSpec(cmd *cobra.Command) completionSpec {
 		}
 	}
 	addFlag("deployment", completionInput{role: completeDeployment})
+	addFlag("env", completionInput{role: completeEnvironment})
 	service := completionInput{role: completeService}
 	switch selectedPath(cmd) {
+	case "diff", "push", "environment show", "environment remove", "environment rename":
+		spec.argument = completionInput{role: completeEnvironment}
 	case "wait":
 		service.services = selectMultipleServices
 		spec.argument = service
@@ -186,9 +190,16 @@ func (input completionInput) callback(positional bool, waitServices *[]string) c
 			}
 			return completeProjectServices(cmd, prefix, used, positional)
 		}
-	case completeDeployment:
-		return func(cmd *cobra.Command, _ []string, prefix string) ([]cobra.Completion, cobra.ShellCompDirective) {
-			return completeNames(completionFacts(cmd).Deployments, prefix)
+	case completeDeployment, completeEnvironment:
+		return func(cmd *cobra.Command, args []string, prefix string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if positional && len(args) > 0 {
+				return cobra.NoFileCompletions(cmd, args, prefix)
+			}
+			names := completionFacts(cmd).Deployments
+			if strings.HasPrefix(selectedPath(cmd), "environment ") {
+				names = slices.DeleteFunc(names, func(name string) bool { return name == "local" })
+			}
+			return completeNames(names, prefix)
 		}
 	case completeClient:
 		return completeConnectClients

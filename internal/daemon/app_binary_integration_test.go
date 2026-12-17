@@ -68,7 +68,7 @@ func TestBinaryIntegrationAppLedPublisher(t *testing.T) {
 		t.Fatal(err)
 	}
 	initializeIntegrationBinaryProject(t, project, "app-led")
-	configuration := []byte(`{"version":1,"tnl":{"server":"https://control.127.0.0.1.nip.io","services":{"api":{}},"deployments":{"local":{"targets":{"api":{"name":"app-led-binary","public":true,"http":{"access":"anonymous"}}}}}}}`)
+	configuration := []byte(`{"version":1,"tnl":{"server":"https://control.127.0.0.1.nip.io","environments":{"local":{"services":{"api":{"http":{"app":true,"access":"anonymous"},"name":"app-led-binary","public":true}}}}}}`)
 	if err := os.WriteFile(filepath.Join(project, "tnl.json"), configuration, 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 func TestDeploymentSelectionDoesNotDiscoverOrChangeSiblingBindings(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "tnl.json")
-	source := `{"version":1,"tnl":{"services":{"db":{"protocol":"postgres"},"web":{}},"deployments":{"local":{"targets":{"db":{"type":"compose","service":"db","port":5432},"web":{}}},"staging":{"targets":{"db":{"address":"staging.internal:5432"}}},"production":{"targets":{"db":{"address":"production.internal:5432"}}}},"workloads":{"migrate":{"deployment":"production","fly":{"app":"orders"},"services":["db"]}}}}`
+	source := `{"version":1,"tnl":{"environments":{"local":{"services":{"db":{"postgres":{"compose":"db","port":5432}},"web":{"http":{"app":true}}}},"staging":{"via":"office","services":{"db":{"postgres":{"address":"staging.internal:5432"}}}},"production":{"via":"office","services":{"db":{"postgres":{"address":"production.internal:5432"}}}}},"workloads":{"migrate":{"environment":"production","fly":{"app":"orders"},"services":["db"]}}}}`
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestDeploymentSelectionDoesNotDiscoverOrChangeSiblingBindings(t *testing.T)
 func TestWorkloadSelectionAndSnapshotRetainExactDeployment(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "tnl.config.ts")
-	source := `export default {services:{db:{protocol:"postgres"}},deployments:{production:{targets:{db:{address:"production.internal:5432"}}},staging:{targets:{db:{address:"staging.internal:5432"}}}},workloads:{migrate:{deployment:"production",fly:{app:"orders"},services:["db"]}}};`
+	source := `export default {environments:{production:{via:"office",services:{db:{postgres:{address:"production.internal:5432"}}}},staging:{via:"office",services:{db:{postgres:{address:"staging.internal:5432"}}}}},workloads:{migrate:{environment:"production",fly:{app:"orders"},services:["db"]}}};`
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}

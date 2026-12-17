@@ -138,6 +138,9 @@ schemas:
       - targets
       - services
     properties:
+      via:
+        type: string
+        description: Current integration name for this environment. Omitted when unassigned.
       id:
         type: string
         description: The stable identifier of this record. Treat it as opaque.

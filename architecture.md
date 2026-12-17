@@ -137,7 +137,7 @@ project records, feedback, and locks. Feedback content stays with the local
 publisher; control checks access and authorship. A cached credential is not
 proof of current permission.
 
-The customer lab uses the same `client/state/certificatestore` transitions
+Publishers use the same `client/state/certificatestore` transitions
 with one shared record per assignment and certificate plan. A protected
 directory or `client/state/s3certificates` provides conditional writes. Each
 process owns its runtime identity. Service TLS private keys stay in the
@@ -148,7 +148,14 @@ An installation proves ownership before a team administrator pairs it.
 the customer and control. AWS confirms the role session and stack or task;
 a self-managed host signs with its installation key. Control binds each
 process key to the approved installation and returns its current assignments.
-An assignment authorizes publication in one environment.
+An assignment authorizes publication in one environment. `tnl push` resolves
+the environment's `via` name to an integration in control. The assignment
+follows that integration across renames. Reassigning the environment retires
+the old assignment and its service runs.
+
+`tnl status` reads saved observations. `tnl connect` asks control to select
+a service run. A publisher display ID restricts selection to one process;
+it also prevents cold starts and automatic handoff to another process.
 
 `deploy/aws` owns the CloudFormation template and its Pulumi and Terraform
 wrappers. Control reads regional artifact pins at startup and serves setup

@@ -15,7 +15,6 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	"github.com/madebyentropy/tnl/internal/publisher/toolbar"
-	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 func TestIntegrationCLIPersistentDemoUsesSavedService(t *testing.T) {
@@ -40,9 +39,8 @@ func TestIntegrationCLIPersistentDemoUsesSavedService(t *testing.T) {
 	config := filepath.Join(root, "tnl.json")
 	raw, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{
 		"server": f.url, "team": session.Identity().PersonalTeamId,
-		"services": map[string]any{"probe": map[string]any{"protocol": "http"}},
-		"deployments": map[string]any{"uptime": map[string]any{"targets": map[string]any{
-			"probe": map[string]any{"address": "http://127.0.0.1:1", "public": true, "http": map[string]any{"access": "anonymous"}},
+		"environments": map[string]any{"uptime": map[string]any{"via": "demo", "services": map[string]any{
+			"probe": map[string]any{"public": true, "http": map[string]any{"address": "http://127.0.0.1:1", "access": "anonymous"}},
 		}}},
 	}})
 	if err != nil {
@@ -51,10 +49,7 @@ func TestIntegrationCLIPersistentDemoUsesSavedService(t *testing.T) {
 	if err := os.WriteFile(config, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	var applied controlv1.AppliedProjectConfiguration
-	if err := json.Unmarshal(cliCall(t, t.Context(), []string{"--config", config, "apply", "--deployment", "uptime", "--state-dir", person, "--output=json"}), &applied); err != nil {
-		t.Fatal(err)
-	}
+	applied := saveUnassignedDeployment(t, session, config, person, "uptime", 0)
 	if len(applied.Services) != 1 || applied.Services[0].ServiceId == nil {
 		t.Fatal(applied)
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/region"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 var (
@@ -124,20 +125,23 @@ type AppliedDeployment struct {
 	Public          bool     `json:"public"`
 }
 type AppliedProjectConfiguration struct {
-	Via                 string                      `json:"via,omitempty"`
-	AssignmentID        string                      `json:"assignment_id,omitempty"`
-	RetiredAt           *time.Time                  `json:"retired_at,omitempty"`
-	TeamID              string                      `json:"team_id"`
-	ProjectKey          string                      `json:"project_key"`
-	SourceFingerprint   string                      `json:"source_fingerprint"`
-	Revision            int64                       `json:"revision,string"`
-	ConfigurationHash   string                      `json:"configuration_hash"`
-	Configuration       ProjectConfiguration        `json:"configuration"`
-	Services            []AppliedProjectService     `json:"services"`
-	Members             []DeploymentPublisherStatus `json:"members"`
-	Deployments         []AppliedDeployment         `json:"deployments"`
-	Deployment          string                      `json:"deployment"`
-	ServiceDeclarations map[string]string           `json:"service_declarations"`
+	Via                 string                           `json:"via,omitempty"`
+	Compute             string                           `json:"compute,omitempty"`
+	Region              string                           `json:"region,omitempty"`
+	Publishers          []controlv1.EnvironmentPublisher `json:"publishers,omitempty"`
+	AssignmentID        string                           `json:"assignment_id,omitempty"`
+	RetiredAt           *time.Time                       `json:"retired_at,omitempty"`
+	TeamID              string                           `json:"team_id"`
+	ProjectKey          string                           `json:"project_key"`
+	SourceFingerprint   string                           `json:"source_fingerprint"`
+	Revision            int64                            `json:"revision,string"`
+	ConfigurationHash   string                           `json:"configuration_hash"`
+	Configuration       ProjectConfiguration             `json:"configuration"`
+	Services            []AppliedProjectService          `json:"services"`
+	Members             []DeploymentPublisherStatus      `json:"members"`
+	Deployments         []AppliedDeployment              `json:"deployments"`
+	Deployment          string                           `json:"deployment"`
+	ServiceDeclarations map[string]string                `json:"service_declarations"`
 }
 
 // normalize a declarative value only. server code never evaluates project files.
@@ -177,6 +181,7 @@ func NormalizeProjectConfiguration(input ProjectConfiguration) (ProjectConfigura
 			return c, "", ErrProjectConfigurationInvalid
 		}
 	}
+	subtrees := map[string]bool{}
 	for key, s := range c.Services {
 		owner := remoteDeploymentConfiguration
 		if c.Settings == nil {
@@ -185,7 +190,17 @@ func NormalizeProjectConfiguration(input ProjectConfiguration) (ProjectConfigura
 		if err := normalizeAppliedProjectService(key, &s, owner); err != nil {
 			return c, "", err
 		}
+		if s.CertificateScope != "" {
+			subtrees[s.CertificateScope] = true
+		}
 		c.Services[key] = s
+	}
+	if len(subtrees) > 0 {
+		for _, s := range c.Services {
+			if config.PublisherAddressConflict(s.Hostname, subtrees) {
+				return c, "", ErrProjectConfigurationInvalid
+			}
+		}
 	}
 	if err = normalizeAppliedProjectIntegrations(&c); err != nil {
 		return c, "", err
@@ -829,11 +844,17 @@ func (d *Database) appliedProjectStatus(ctx context.Context, tx pgx.Tx, row cont
 		if deployment.Name != selection {
 			continue
 		}
-		if err := tx.QueryRow(ctx, `SELECT a.id,i.name FROM control.integration_assignments a
+		if err := tx.QueryRow(ctx, `SELECT a.id,i.name,i.compute,i.region FROM control.integration_assignments a
 			JOIN control.integrations i ON i.id=a.integration_id AND i.removed_at IS NULL
 			WHERE a.environment_id=$1 AND a.revoked_at IS NULL`,
-			deployment.ID).Scan(&result.AssignmentID, &result.Via); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			deployment.ID).Scan(&result.AssignmentID, &result.Via, &result.Compute, &result.Region); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return result, err
+		}
+		if result.AssignmentID != "" {
+			result.Publishers, err = environmentPublishers(ctx, tx, result.AssignmentID, time.Now().UTC())
+			if err != nil {
+				return result, err
+			}
 		}
 		var names []string
 		if err := tx.QueryRow(ctx, `SELECT array_agg(name ORDER BY name) FROM control.deployment_names WHERE deployment_id=$1`, deployment.ID).Scan(&names); err != nil {

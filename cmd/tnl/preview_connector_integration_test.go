@@ -113,7 +113,7 @@ func TestIntegrationConnectorOnlyPreviewAttachmentAndPresentation(t *testing.T) 
 	}
 	root, stateDir := t.TempDir(), filepath.Join(t.TempDir(), "state")
 	configPath := filepath.Join(root, "tnl.json")
-	if err := os.WriteFile(configPath, []byte(`{"version":1,"tnl":{"services":{"web":{},"private":{}},"deployments":{"local":{"targets":{"web":{"public":true},"private":{"public":false}}}}}}`), 0600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"version":1,"tnl":{"environments":{"local":{"services":{"web":{"http":{"app":true},"public":true},"private":{"http":{"app":true},"public":false}}}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	project, err := loadProjectConfiguration(ctx, cli{ConfigPath: configPath}, stateDir)

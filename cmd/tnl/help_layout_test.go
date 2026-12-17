@@ -16,7 +16,7 @@ func TestRootHelpStartsWithThreeEntryPointsAndGuide(t *testing.T) {
 	for _, audience := range []helpAudience{helpHuman, helpAgent} {
 		text := clientHelp(root, 80, helpView{audience: audience})
 		screen := strings.SplitN(text, "\n", 25)[:24]
-		want := []string{"tnl publish 3000", "tnl init", "tnl connect orders --deployment production", "tnl agent-guide"}
+		want := []string{"tnl publish 3000", "tnl init", "tnl connect orders --env production", "tnl agent-guide"}
 		if audience == helpAgent {
 			want = slices.Concat(want[3:], want[:3])
 		}

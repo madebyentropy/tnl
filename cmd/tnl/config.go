@@ -22,7 +22,10 @@ type projectConfiguration struct {
 }
 
 func projectOptions(flags cli) resolve.Options {
-	deployment := flags.Apply.Deployment
+	deployment := flags.Push.Environment
+	if flags.Diff.Environment != "" {
+		deployment = flags.Diff.Environment
+	}
 	if flags.Connect.Start.Deployment != "" {
 		deployment = flags.Connect.Start.Deployment
 	}
@@ -83,7 +86,7 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 	}
 	flags.Service = service
 	if service != "" && config.SelectedDeployment(c.Config) != "local" {
-		return publisherCLIError("this service belongs to a remote deployment; run tnl apply and tnl publisher serve --deployment NAME")
+		return publisherCLIError("this service belongs to a remote environment; run tnl push NAME")
 	}
 	flags.project = c
 	flags.projectRoot = c.Root
@@ -197,7 +200,7 @@ func (c projectConfiguration) applyInstalledService(flags *publishCommand) error
 		flags.InspectionMode = config.InspectionNone
 	}
 	if config.SelectedDeployment(c.Config) != "local" {
-		return publisherCLIError("install the assigned deployment with tnl publisher serve --deployment NAME --install")
+		return publisherCLIError("run tnl push NAME to assign this service to its integration")
 	}
 	flags.service = definition.Public == nil || !*definition.Public
 	flags.ServiceName = service
@@ -373,7 +376,7 @@ func runCheck(loaded projectConfiguration, stdout io.Writer) error {
 }
 
 func projectSensitiveCommand(command string) bool {
-	return command == "apply" || command == "audit list" || strings.HasPrefix(command, "deployment ") || strings.HasPrefix(command, "auth ") || strings.HasPrefix(command, "admin ") ||
+	return command == "push <environment>" || command == "diff <environment>" || command == "audit list" || strings.HasPrefix(command, "environment ") || strings.HasPrefix(command, "auth ") || strings.HasPrefix(command, "admin ") ||
 		command == "connect available" ||
 		strings.HasPrefix(command, "endpoint ") ||
 		strings.HasPrefix(command, "integration ") && command != "integration pair <name>" && command != "integration run <name>" ||
@@ -415,8 +418,14 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.Integration.Revoke.remoteFlags, true)
 	case "auth credential create <name>":
 		apply(&flags.Auth.Credential.Create.remoteFlags, true)
-	case "apply":
-		apply(&flags.Apply.remoteFlags, true)
+	case "diff <environment>":
+		apply(&flags.Diff.remoteFlags, true)
+	case "push <environment>":
+		apply(&flags.Push.remoteFlags, true)
+	case "environment rename <environment> <name>":
+		apply(&flags.Deployment.Rename.remoteFlags, true)
+	case "environment namespace rename <environment> <label>":
+		apply(&flags.Deployment.Namespace.Rename.remoteFlags, true)
 	case "audit list":
 		apply(&flags.Audit.List.remoteFlags, true)
 	case "publisher serve":

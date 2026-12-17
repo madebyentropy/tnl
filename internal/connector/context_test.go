@@ -28,7 +28,7 @@ func TestConnectionContextLocalIdentityAndPortableWorkload(t *testing.T) {
 			t.Fatalf("fixture git: %v %s", err, output)
 		}
 	}
-	configuration := `{"version":1,"tnl":{"server":"https://control.example","team":"acme","services":{"database":{"protocol":"postgres"},"unrequested":{"protocol":"mysql"},"web":{},"managed":{}},"deployments":{"local":{"targets":{"database":{"public":true,"address":"unused.invalid:5432"},"unrequested":{"address":"unused.invalid:3306"},"web":{"public":true,"address":"http://unused.invalid:3000","http":{"access":{"mode":"anonymous"}}},"managed":{"address":"http://unused.invalid:3001","http":{}}}},"production":{"targets":{"database":{"address":"prod.invalid:5432"}}}},"workloads":{"migrate":{"deployment":"production","github":{"workflow":".github/workflows/migrate.yml","branch":"main","events":["push"]},"services":["database"]}}}}`
+	configuration := `{"version":1,"tnl":{"server":"https://control.example","team":"acme","environments":{"local":{"services":{"database":{"postgres":{"address":"unused.invalid:5432"},"public":true},"unrequested":{"mysql":{"address":"unused.invalid:3306"}},"web":{"http":{"address":"http://unused.invalid:3000","access":{"mode":"anonymous"}},"public":true},"managed":{"http":{"address":"http://unused.invalid:3001"}}}},"production":{"via":"office","services":{"database":{"postgres":{"address":"prod.invalid:5432"}}}}},"workloads":{"migrate":{"environment":"production","github":{"workflow":".github/workflows/migrate.yml","branch":"main","events":["push"]},"services":["database"]}}}}`
 	if err := os.WriteFile(filepath.Join(root, "tnl.json"), []byte(configuration), 0o600); err != nil {
 		t.Fatal(err)
 	}

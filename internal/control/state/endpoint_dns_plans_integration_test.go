@@ -20,11 +20,12 @@ func TestIntegrationEndpointDNSPlansUseCurrentWildcardProof(t *testing.T) {
 	}
 	request := appliedProjectRequest(t, d, now)
 	domain := deploymentCustomDomain(t, d, request, now)
-	parent := "publishers." + domain.CanonicalDomain
+	canonical := "production." + domain.CanonicalDomain
+	parent := "publishers." + canonical
 	request.Configuration = ProjectConfiguration{
 		Settings: &DeploymentSettings{DomainID: domain.ID},
 		Services: map[string]ProjectServiceConfiguration{"api": {
-			Target: "localhost:3000", Public: new(true), Hostname: "production." + parent,
+			Target: "localhost:3000", Public: new(true), Hostname: canonical,
 			RunAliasParent: parent, CertificateScope: parent,
 		}},
 	}

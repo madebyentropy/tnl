@@ -25,8 +25,7 @@ func TestProjectValidationDoesNotMutateAccess(t *testing.T) {
 					value := TNL{Services: Services{"web": {HTTP: http}}}
 					source, validate = value, func() error { return ValidateTNL(value) }
 				case "project":
-					value := Project{Services: map[string]ServiceDeclaration{"web": {}},
-						Deployments: map[string]Deployment{"local": {Targets: map[string]DeploymentBinding{"web": {HTTP: http}}}}}
+					value := Project{Environments: map[string]Environment{"local": {Services: map[string]Binding{"web": {HTTP: &ProtocolTarget{App: new(true), HTTPService: http}}}}}}
 					source, validate = value, func() error { return ValidateProject(value) }
 				case "aliases":
 					alias := Alias{Service: "web", Access: access}

@@ -91,7 +91,7 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 			s.mu.Unlock()
 			return
 		}
-		if config.PublisherIdentityID != "" {
+		if old.run.Pinned || config.PublisherIdentityID != "" {
 			unavailable(errWithdrawn)
 			return
 		}

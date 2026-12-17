@@ -10,8 +10,40 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/testutil"
 )
+
+func TestPinnedSelectionRejectsSubstitutionAndColdStart(t *testing.T) {
+	const pin = "p-abcdefghijkl"
+	for _, response := range []struct {
+		status int
+		body   string
+	}{
+		{201, `{"service_run_id":"missing"}`},
+		{201, `{"service_run_id":"different","publisher":"p-abcdefghijkm"}`},
+		{503, `{"code":"publisher_starting"}`},
+	} {
+		calls := 0
+		client, err := New("https://control.example", testutil.HTTPClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			defer r.Body.Close()
+			calls++
+			if calls > 1 {
+				t.Fatal("pinned selection retried")
+			}
+			return &http.Response{StatusCode: response.status, Header: http.Header{"Retry-After": {"1"}},
+				Body: io.NopCloser(strings.NewReader(response.body))}, nil
+		})), "session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.SelectPublisherRun(t.Context(), "service", "device", pin)
+		reason, _ := failure.ReasonOf(err)
+		if calls != 1 || response.status == 201 && reason != failure.ServerResponseInvalid || response.status == 503 && !errors.Is(err, ErrUnavailable) {
+			t.Fatal("unexpected pinned selection result", response.body, calls, err)
+		}
+	}
+}
 
 func TestSelectionWaitsOnlyForExplicitColdStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

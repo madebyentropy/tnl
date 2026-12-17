@@ -84,7 +84,7 @@ func writeStatus(output io.Writer, flags statusCommand, projects []projectStatus
 				}
 				switch deployment := config.SelectedDeployment(configuration.Config); {
 				case deployment != "local":
-					message = "Deployment " + deployment + " is remote. No local publications."
+					message = "Environment " + deployment + " is remote. No local publications."
 				case flags.Service != "":
 					message = "No local publication for " + flags.Service + "."
 				}
@@ -360,8 +360,8 @@ func (item statusPublication) detail(flags statusCommand) []clioutput.Block {
 }
 
 type serverStatusView struct {
-	services, bindings, members statusRows
-	details, notices, warnings  []clioutput.Block
+	services, bindings, members, publishers statusRows
+	details, notices, warnings              []clioutput.Block
 }
 
 func (view *serverStatusView) collect(project projectStatus, flags statusCommand, label string, local []statusPublication) {
@@ -387,9 +387,40 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 	case !server.Available:
 		warn("Server status unavailable.")
 	}
-	services, protocols := server.AppliedServices, server.declarations
+	services, protocols := server.AppliedServices, server.ServiceDeclarations
+	publishers, via, compute, region := server.Publishers, server.Via, server.Compute, server.Region
 	if applied := server.Applied; applied != nil {
 		services, protocols = applied.Services, applied.ServiceDeclarations
+		via, compute, region = applied.Via, applied.Compute, applied.Region
+		if applied.Publishers != nil {
+			publishers = *applied.Publishers
+		}
+	}
+	if via != nil {
+		summary := "Integration: " + *via
+		if compute != nil {
+			summary += " (" + *compute
+			if region != nil {
+				summary += ", " + *region
+			}
+			summary += ")"
+		}
+		view.details = append(view.details, statusNotice(label, summary))
+	}
+	for _, observation := range publishers {
+		publisher := "-"
+		if observation.Publisher != nil {
+			publisher = *observation.Publisher
+		}
+		state := observation.State
+		if observation.DrainUntil != nil {
+			state += " until " + observation.DrainUntil.Local().Format("15:04 MST")
+		}
+		if detail {
+			view.details = append(view.details, clioutput.Fields(clioutput.Field{Label: "Publisher", Value: publisher}, clioutput.Field{Label: "Last observed", Value: state}))
+		} else {
+			view.publishers.add(label, observation.Service, string(protocols[observation.Service]), publisher, state)
+		}
 	}
 	joined := make(map[int]bool)
 	for _, s := range server.Services {
@@ -397,16 +428,20 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 		if s.sourceName != "" {
 			name = s.sourceName
 		}
-		state, publisher := "disabled", "none reported"
+		state := "disabled"
 		if s.Enabled {
 			state = "enabled"
 		}
-		if s.PublisherObservation == "ready_publisher_hint" {
-			publisher = "reported"
-		}
 		address, _ := servicePublicAddress(s.Protocol, s.Endpoint)
 		access, reserved := statusAccess(s.Protocol, s.Endpoint)
-		fields := []clioutput.Field{{Label: "State", Value: state}, {Label: "Protocol", Value: string(s.Protocol)}, {Label: "Access", Value: access}, {Label: "Publisher", Value: publisher}}
+		fields := []clioutput.Field{{Label: "State", Value: state}, {Label: "Protocol", Value: string(s.Protocol)}, {Label: "Access", Value: access}}
+		if detail && len(publishers) == 0 {
+			publisher := "none reported"
+			if s.PublisherObservation == "ready_publisher_hint" {
+				publisher = "reported"
+			}
+			fields = append(fields, clioutput.Field{Label: "Publisher", Value: publisher})
+		}
 		if detail && name != s.Name {
 			fields = append(fields, clioutput.Field{Label: "Saved name", Value: s.Name})
 		}
@@ -416,7 +451,7 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 		if detail {
 			for i, binding := range services {
 				if sameSavedBinding(s, binding, protocols[binding.Service]) {
-					fields = append(fields, clioutput.Field{Label: "Deployment", Value: binding.Deployment})
+					fields = append(fields, clioutput.Field{Label: "Environment", Value: binding.Deployment})
 					if binding.Service != name {
 						fields = append(fields, clioutput.Field{Label: "Project service", Value: binding.Service})
 					}
@@ -442,7 +477,7 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 	}
 	if applied := server.Applied; applied != nil {
 		if applied.RetiredAt != nil {
-			view.notices = append(view.notices, statusNotice(label, "Deployment "+applied.Deployment+": retired"))
+			view.notices = append(view.notices, statusNotice(label, "Environment "+applied.Deployment+": retired"))
 		}
 		for _, member := range applied.Members {
 			health := "not healthy"
@@ -465,7 +500,7 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 		}
 		protocol := protocols[binding.Service]
 		address, access, reserved := bindingEndpoint(binding, protocol)
-		deployment := clioutput.Field{Label: "Deployment", Value: binding.Deployment}
+		deployment := clioutput.Field{Label: "Environment", Value: binding.Deployment}
 		if binding.Deployment == "local" {
 			if i := slices.IndexFunc(local, func(p statusPublication) bool {
 				return p.matchesBinding(project.Project, server.ControlURL, binding, protocol, address)
@@ -481,7 +516,11 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 			}
 		}
 		if detail {
-			fields := []clioutput.Field{deployment, {Label: "Access", Value: access}}
+			fields := []clioutput.Field{deployment}
+			if protocol != "" {
+				fields = append(fields, clioutput.Field{Label: "Protocol", Value: string(protocol)})
+			}
+			fields = append(fields, clioutput.Field{Label: "Access", Value: access})
 			if reserved != "" {
 				fields = append(fields, clioutput.Field{Label: "Reserved port", Value: reserved})
 			}
@@ -505,8 +544,9 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 
 func (view *serverStatusView) blocks(origin string, all bool) []clioutput.Block {
 	blocks := view.services.appendTable(view.details, all, "SERVICE", "STATE", "PROTOCOL", "ACCESS", "ADDRESS")
-	blocks = view.bindings.appendTable(blocks, all, "SERVICE", "DEPLOYMENT", "ACCESS", "ADDRESS")
-	blocks = view.members.appendTable(blocks, all, "DEPLOYMENT", "PUBLISHER INSTANCE", "HEALTH")
+	blocks = view.bindings.appendTable(blocks, all, "SERVICE", "ENVIRONMENT", "ACCESS", "ADDRESS")
+	blocks = view.publishers.appendTable(blocks, all, "SERVICE", "PROTOCOL", "PUBLISHER", "LAST OBSERVED")
+	blocks = view.members.appendTable(blocks, all, "ENVIRONMENT", "PUBLISHER INSTANCE", "HEALTH")
 	blocks = appendStatusSection(blocks, view.notices...)
 	if len(blocks) != 0 && origin != "" {
 		blocks = append([]clioutput.Block{clioutput.Line("Server: " + origin)}, blocks...)

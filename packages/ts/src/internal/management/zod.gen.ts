@@ -335,6 +335,7 @@ export const deploymentServiceSchema = z.strictObject({
  * A saved deployment with its target settings and service bindings.
  */
 export const deploymentSchema = z.strictObject({
+  via: z.string().optional(),
   id: z.string(),
   team_id: resourceIdSchema,
   project_key: z.string(),

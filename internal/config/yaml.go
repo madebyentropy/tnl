@@ -12,6 +12,26 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+func (t *ProtocolTarget) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		var address Target
+		if err := address.UnmarshalYAML(node); err != nil {
+			return err
+		}
+		*t = ProtocolTarget{Address: &address}
+		return nil
+	}
+	// validateYAMLValueTypes checks unknown fields before Node.Decode,
+	// which does not inherit the document decoder's KnownFields setting.
+	type object ProtocolTarget
+	var value object
+	if err := node.Decode(&value); err != nil {
+		return err
+	}
+	*t = ProtocolTarget(value)
+	return nil
+}
+
 func (m *PathMount) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
 		*m = PathMount{Service: node.Value}

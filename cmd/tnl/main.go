@@ -41,7 +41,8 @@ type cli struct {
 	NoProgress  bool   `name:"no-progress" help:"Do not show terminal progress."`
 	NoTelemetry bool   `name:"no-telemetry" env:"TNL_NO_TELEMETRY" help:"Disable pseudonymous usage telemetry."`
 	Init        initCommand
-	Apply       applyCommand
+	Diff        environmentChangeCommand
+	Push        environmentChangeCommand
 	Deployment  deploymentCommand
 	Integration integrationCommand
 	Generate    generateCommand
@@ -676,7 +677,7 @@ func commandFailureReason(command string) failure.Reason {
 		return failure.DomainUnavailable
 	case strings.HasPrefix(command, "tnl url "):
 		return failure.ServerConflict
-	case strings.HasPrefix(command, "tnl deployment "):
+	case strings.HasPrefix(command, "tnl environment "), command == "tnl push", command == "tnl diff":
 		return failure.ServerConflict
 	case command == "tnl share", strings.HasPrefix(command, "tnl share "), strings.HasPrefix(command, "tnl feedback "):
 		return failure.ServerConflict

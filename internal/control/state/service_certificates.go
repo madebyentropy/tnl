@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
@@ -49,7 +50,8 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 			return CertificatePlan{}, err
 		}
 	}
-	if kind == DeploymentCredentialGrant {
+	dedicated := config.ValidPublisherCertificateScope(service.CertificateHostname, service.RunAliasParent, scope)
+	if kind == DeploymentCredentialGrant && !dedicated {
 		scope = service.CertificateHostname
 	}
 	if scope != service.CertificateHostname {
@@ -57,23 +59,38 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1
 		    FROM control.applied_project_services assignment
 		    JOIN control.deployments g ON g.id=assignment.deployment_id AND g.deleted_at IS NULL
-		    JOIN control.deployment_publisher_members member ON member.deployment_id=g.id
 		    JOIN control.service_namespace_claims claim ON claim.deployment_id=g.id
 		      AND claim.namespace=$3 AND claim.retired_at IS NULL
-		    WHERE assignment.service_id=$1 AND member.publisher_identity_id=$2
+		    WHERE assignment.service_id=$1 AND (
+		      EXISTS(SELECT 1 FROM control.integration_publisher_environment($2,$6,$7) current
+		        WHERE current.environment_id=g.id)
+		      OR EXISTS(SELECT 1 FROM control.deployment_publisher_members member
+		        WHERE member.deployment_id=g.id AND member.publisher_identity_id=$2))
 		      AND (claim.namespace=g.namespace OR (claim.namespace=$4 AND claim.domain_id=$5)))`,
-			service.ID, publisher, scope, service.RunAliasParent, service.DomainID).Scan(&allowed); err != nil {
+			service.ID, publisher, scope, service.RunAliasParent, service.DomainID, grant, now).Scan(&allowed); err != nil {
 			return CertificatePlan{}, err
 		}
 		if !allowed {
 			return CertificatePlan{}, ErrServiceAccess
 		}
 	}
-	plan := authorization.ServiceCertificatePlan(service.CertificateHostname, scope, false, true)
+	plan := publisherCertificatePlan(service.CertificateHostname, service.RunAliasParent, scope)
 	if plan == nil || !certificateidentity.Covers(plan.Identifiers, service.CertificateHostname) {
 		return CertificatePlan{}, ErrCertificateIssuanceInvalid
 	}
 	return CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, nil
+}
+
+// the public name is outside its publisher subtree. both names belong to
+// one certificate, independent of how many processes serve this assignment.
+func publisherCertificatePlan(hostname, parent, scope string) *authorization.CertificatePlan {
+	if config.ValidPublisherCertificateScope(hostname, parent, scope) {
+		return &authorization.CertificatePlan{
+			Scope: scope, CacheKey: scope, Identifiers: []string{"*." + scope, hostname},
+			ChallengeMethod: certificateidentity.ChallengeDNS01,
+		}
+	}
+	return authorization.ServiceCertificatePlan(hostname, scope, false, true)
 }
 
 const assignmentCertificatePrefix = "assignment/"
@@ -108,7 +125,7 @@ func serviceRunCertificatePlan(ctx context.Context, tx pgx.Tx, run controlstated
 	}); err != nil {
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
-	plan := authorization.ServiceCertificatePlan(run.CertificateHostname, run.CertificateScope, false, true)
+	plan := publisherCertificatePlan(run.CertificateHostname, run.RunAliasParent, run.CertificateScope)
 	if plan == nil {
 		return CertificatePlan{}, ErrServiceAccess
 	}

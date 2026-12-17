@@ -32,6 +32,7 @@ type DeploymentService struct {
 }
 
 type Deployment struct {
+	Via        string                            `json:"via,omitempty"`
 	ID         string                            `json:"id"`
 	TeamID     string                            `json:"team_id"`
 	ProjectKey string                            `json:"project_key"`
@@ -473,6 +474,11 @@ func (d *Database) DeleteDeployment(ctx context.Context, scope DeploymentScope, 
 
 func (d *Database) deploymentStatus(ctx context.Context, tx pgx.Tx, row controlstatedb.ControlDeployment, access deploymentAccess) (Deployment, error) {
 	result := Deployment{ID: row.ID, TeamID: row.TeamID, ProjectKey: row.ProjectKey, Name: row.Name, Revision: row.Revision, Targets: map[string]DeploymentTargetStatus{}, Services: map[string]DeploymentService{}}
+	if err := tx.QueryRow(ctx, `SELECT i.name FROM control.integration_assignments a
+		JOIN control.integrations i ON i.id=a.integration_id AND i.removed_at IS NULL
+		WHERE a.environment_id=$1 AND a.revoked_at IS NULL`, row.ID).Scan(&result.Via); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return result, err
+	}
 	snapshot, err := d.openDeploymentConfiguration(row)
 	if err != nil {
 		return result, err

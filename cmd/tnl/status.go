@@ -40,7 +40,7 @@ type statusCommand struct {
 	System         bool             `name:"system" help:"Select the installed system supervisor instead of user jobs."`
 	SystemStateDir string           `name:"system-state-dir" type:"path" help:"Private supervisor state directory for job status."`
 	Service        string           `name:"service" help:"Show only records for this service."`
-	Deployment     string           `name:"deployment" help:"Read this configured deployment's applied targets and publishers; defaults to local."`
+	Deployment     string           `name:"env" help:"Read this configured environment's applied targets and publishers; defaults to local."`
 	Output         statusOutputMode `name:"output" enum:"human,json" default:"human" help:"Output format: ${enum}."`
 	LastKnown      bool             `name:"last-known" help:"Read recorded local evidence without contacting the server."`
 	ServerOnly     bool             `name:"server-only" help:"Show current server inventory without local readiness observations."`
@@ -81,16 +81,20 @@ type statusServerService struct {
 }
 
 type statusServer struct {
-	AppliedServices []controlv1.AppliedProjectService      `json:"applied_services,omitempty"`
-	Applied         *controlv1.AppliedProjectConfiguration `json:"applied,omitempty"`
-	AppliedReason   string                                 `json:"applied_reason,omitempty"`
-	Available       bool                                   `json:"available"`
-	CheckedAt       time.Time                              `json:"checked_at"`
-	ControlURL      string                                 `json:"control_url,omitempty"`
-	Reason          string                                 `json:"reason,omitempty"`
-	Services        []statusServerService                  `json:"services"`
-	inventoryReason string
-	declarations    controlv1.ProjectServiceDeclarations
+	Publishers          []controlv1.EnvironmentPublisher       `json:"publishers,omitempty"`
+	Via                 *string                                `json:"via,omitempty"`
+	Compute             *string                                `json:"compute,omitempty"`
+	Region              *string                                `json:"region,omitempty"`
+	AppliedServices     []controlv1.AppliedProjectService      `json:"applied_services,omitempty"`
+	Applied             *controlv1.AppliedProjectConfiguration `json:"applied,omitempty"`
+	AppliedReason       string                                 `json:"applied_reason,omitempty"`
+	Available           bool                                   `json:"available"`
+	CheckedAt           time.Time                              `json:"checked_at"`
+	ControlURL          string                                 `json:"control_url,omitempty"`
+	Reason              string                                 `json:"reason,omitempty"`
+	Services            []statusServerService                  `json:"services"`
+	inventoryReason     string
+	ServiceDeclarations controlv1.ProjectServiceDeclarations `json:"service_declarations,omitempty"`
 }
 
 type projectStatus struct {
@@ -442,7 +446,7 @@ func readAppliedStatus(ctx context.Context, state *clientstate.Database, server,
 	}
 	applied, err := auth.Control.GetProjectConfiguration(ctx, current.Team().Id, source.Key, project.Deployment)
 	if err != nil {
-		result.AppliedReason = "not applied or unavailable; run tnl apply"
+		result.AppliedReason = "not saved or unavailable; run tnl push " + project.Deployment
 		return
 	}
 	if applied.SourceFingerprint != source.Fingerprint || applied.ProjectKey != source.Key || applied.TeamId != current.Team().Id {
@@ -450,7 +454,7 @@ func readAppliedStatus(ctx context.Context, state *clientstate.Database, server,
 		return
 	}
 	if applied.Deployment != project.Deployment {
-		result.AppliedReason = "server returned another deployment"
+		result.AppliedReason = "server returned another environment"
 		return
 	}
 	result.Applied = &applied
@@ -612,7 +616,7 @@ func (a *commandApp) newStatusCommand() *cobra.Command {
 		s := &f.Status
 		if s.Background || validJobID(s.Selector) {
 			if (s.Background && len(args) != 0) || s.All || cmd.Flags().Changed("service") ||
-				cmd.Flags().Changed("deployment") || cmd.Flags().Changed("server") || cmd.Flags().Changed("access-token") ||
+				cmd.Flags().Changed("env") || cmd.Flags().Changed("server") || cmd.Flags().Changed("access-token") ||
 				s.LastKnown || s.ServerOnly {
 				return invalidCommandInput(cmd, errors.New("conflicting job status options"), "Use --bg to list jobs or pass one job ID. Do not combine these with service filters.")
 			}

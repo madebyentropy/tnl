@@ -113,7 +113,7 @@ func TestInitJSONNoInstallReportsActualChangesAndPreservesEdits(t *testing.T) {
 	}
 	putInitFile(t, root, "package.json", `{"packageManager":"pnpm@11","devDependencies":{"vite":"6"}}`, 0o600)
 	putInitFile(t, root, "pyproject.toml", "[project]\nname = 'example'\n", 0o600)
-	putInitFile(t, root, "tnl.yml", "version: 1\ntnl:\n  services: {app: {}}\n  deployments:\n    local:\n      targets: {app: {}}\n", 0o600)
+	putInitFile(t, root, "tnl.yml", "version: 1\ntnl:\n  environments:\n    local:\n      services: {app: {http: {app: true}}}\n", 0o600)
 	putInitFile(t, root, "tsconfig.json", `{"include":["src"]}`, 0o600)
 
 	first := runInitJSON(t, "--no-install")
@@ -154,7 +154,7 @@ func TestInitUsesSelectedCheckoutForFilesAndWait(t *testing.T) {
 	t.Chdir(launch)
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	putInitFile(t, root, "tnl.yml", "version: 1\ntnl:\n  services: {}\n", 0o600)
+	putInitFile(t, root, "tnl.yml", "version: 1\ntnl:\n  environments: {}\n", 0o600)
 	var stdout, stderr bytes.Buffer
 	if err := run(t.Context(), []string{"--no-telemetry", "--cwd", root, "init", "--no-install", "--output", "human"}, &stdout, &stderr); err != nil {
 		t.Fatal(err)

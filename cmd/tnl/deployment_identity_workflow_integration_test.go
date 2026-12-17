@@ -26,7 +26,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
-	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 func TestIntegrationCLIDeploymentIdentitySurvivesTaskStateDeletion(t *testing.T) {
@@ -60,8 +59,8 @@ func TestIntegrationCLIDeploymentIdentitySurvivesTaskStateDeletion(t *testing.T)
 		t.Fatal(err)
 	}
 	configuration := filepath.Join(root, "tnl.json")
-	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "services": map[string]any{"api": map[string]any{}}, "deployments": map[string]any{"production": map[string]any{"targets": map[string]any{
-		"api": map[string]any{"address": target.URL, "tls": map[string]any{"hostname": "example.com", "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}))}, "access": map[string]any{"team": true}},
+	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "environments": map[string]any{"production": map[string]any{"via": "office", "services": map[string]any{
+		"api": map[string]any{"http": map[string]any{"address": target.URL, "tls": map[string]any{"hostname": "example.com", "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}))}}, "access": "team"},
 	}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -69,10 +68,7 @@ func TestIntegrationCLIDeploymentIdentitySurvivesTaskStateDeletion(t *testing.T)
 	if err := os.WriteFile(configuration, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	var applied controlv1.AppliedProjectConfiguration
-	if err := json.Unmarshal(cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--deployment", "production", "--state-dir", person, "--output", "json"}), &applied); err != nil {
-		t.Fatal(err)
-	}
+	applied := saveUnassignedDeployment(t, session, configuration, person, "production", 0)
 	credential := filepath.Join(t.TempDir(), "replica.json")
 	provision := []string{"--config", configuration, "publisher", "provision", "--deployment", "production", "--service", "api", "--instance", "replica-1", "--output-file", credential, "--state-dir", person}
 	output := cliCall(t, t.Context(), provision)
@@ -177,7 +173,7 @@ func TestIntegrationCLIDeploymentIdentitySurvivesTaskStateDeletion(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cliCall(t, t.Context(), []string{"--config", configuration, "deployment", "rename", "production", "live", "--state-dir", person})
+			cliCall(t, t.Context(), []string{"--config", configuration, "environment", "rename", "production", "live", "--state-dir", person})
 			applied, err = control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, "live")
 			if err != nil {
 				t.Fatal(err)
@@ -216,7 +212,7 @@ func TestIntegrationCLIDeploymentIdentitySurvivesTaskStateDeletion(t *testing.T)
 			if err := json.Unmarshal(data, &document); err != nil {
 				t.Fatal(err)
 			}
-			deployments := document["tnl"].(map[string]any)["deployments"].(map[string]any)
+			deployments := document["tnl"].(map[string]any)["environments"].(map[string]any)
 			deployments["live"] = deployments["production"]
 			delete(deployments, "production")
 			updated, err := json.Marshal(document)
@@ -226,7 +222,7 @@ func TestIntegrationCLIDeploymentIdentitySurvivesTaskStateDeletion(t *testing.T)
 			if err := os.WriteFile(configuration, updated, 0600); err != nil {
 				t.Fatal(err)
 			}
-			statusOutput := cliCall(t, t.Context(), []string{"--config", configuration, "status", "--deployment", "live", "--server-only", "--state-dir", person})
+			statusOutput := cliCall(t, t.Context(), []string{"--config", configuration, "status", "--env", "live", "--server-only", "--state-dir", person})
 			if !strings.Contains(string(statusOutput), "live") {
 				t.Fatal("status retained the old selector")
 			}
@@ -363,7 +359,7 @@ func TestIntegrationCLIDeploymentIdentitySurvivesTaskStateDeletion(t *testing.T)
 			stopConnect()
 			joinConnector()
 			oldHostname := service.Endpoint.Hostname
-			cliCall(t, t.Context(), []string{"--config", configuration, "deployment", "namespace", "rename", "production", "new-dns", "--expected-revision", strconv.FormatInt(applied.Revision, 10), "--request-id", "dns-move", "--state-dir", person})
+			cliCall(t, t.Context(), []string{"--config", configuration, "environment", "namespace", "rename", "production", "new-dns", "--expected-revision", strconv.FormatInt(applied.Revision, 10), "--request-id", "dns-move", "--state-dir", person})
 			project, err := loadProjectConfiguration(t.Context(), cli{ConfigPath: configuration, Connect: connectCommand{Start: connectStartCommand{Deployment: "live"}}}, person)
 			if err != nil {
 				t.Fatal(err)

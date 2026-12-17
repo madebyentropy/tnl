@@ -15,7 +15,7 @@ func TestApplyDiffReviewsPublicAccessAndWorkloadRemoval(t *testing.T) {
 		Workloads: &map[string]api.ProjectWorkload{"migration": {Services: []string{"orders"}}},
 	}}
 	next := api.ProjectConfiguration{Services: map[string]api.ProjectServiceConfiguration{"orders": {Target: "db:5432", Public: new(true)}}}
-	d, err := compareApply(authorityv1.Team{Id: "team"}, "production", old, next, nil)
+	d, err := compareApply(authorityv1.Team{Id: "team"}, "production", old, next, nil, nil)
 	if err != nil || d.Base != 12 {
 		t.Fatal(d, err)
 	}
@@ -50,15 +50,31 @@ func TestApplyDiffUsesCapturedDomainForInheritedBindings(t *testing.T) {
 		},
 	}
 	next := api.ProjectConfiguration{Settings: &api.DeploymentSettings{}, Services: map[string]api.ProjectServiceConfiguration{"orders": {Target: "app"}}}
-	diff, err := compareApply(team, name, old, next, nil)
+	diff, err := compareApply(team, name, old, next, nil, nil)
 	if err != nil || len(diff.Changes) != 0 {
 		t.Fatalf("omitted domain changed the deployment: %+v (%v)", diff, err)
 	}
 	binding := next.Services["orders"]
 	binding.DomainId = new("selected")
 	next.Services["orders"] = binding
-	diff, err = compareApply(team, name, old, next, nil)
+	diff, err = compareApply(team, name, old, next, nil, nil)
 	if err != nil || len(diff.Changes) != 1 || diff.Changes[0].Resource != "binding" || string(diff.Changes[0].After) != `"selected"` {
 		t.Fatalf("missing explicit domain change: %+v (%v)", diff, err)
+	}
+}
+
+func TestDiffComparesIntegrationAndImplicitAWSRegion(t *testing.T) {
+	selector := api.ProjectTargetDiscovery{Type: api.Rds, Instance: new("orders"), Region: "us-west-2"}
+	old := api.AppliedProjectConfiguration{Revision: 3, Via: new("aws-west"), Configuration: api.ProjectConfiguration{
+		Services: map[string]api.ProjectServiceConfiguration{"db": {TargetDiscovery: &selector}},
+	}}
+	next := api.ProjectConfiguration{Services: map[string]api.ProjectServiceConfiguration{"db": {TargetDiscovery: &api.ProjectTargetDiscovery{Type: api.Rds, Instance: new("orders")}}}}
+	diff, err := compareApply(authorityv1.Team{}, "production", old, next, nil, old.Via)
+	if err != nil || len(diff.Changes) != 0 || next.Services["db"].TargetDiscovery.Region != "" {
+		t.Fatal("an implicit region must compare equal without mutating the declaration", diff, err)
+	}
+	diff, err = compareApply(authorityv1.Team{}, "production", old, old.Configuration, nil, new("aws-other"))
+	if err != nil || len(diff.Changes) != 1 || diff.Changes[0].Field != "via" || string(diff.Changes[0].Before) != `"aws-west"` || string(diff.Changes[0].After) != `"aws-other"` {
+		t.Fatal("reassignment alone must appear in the diff", diff, err)
 	}
 }

@@ -51,12 +51,12 @@ func TestIntegrationCLIConnectSSHStdio(t *testing.T) {
 		}
 	}
 	address, clientKey, hostPublic, username := connectWorkflowSSHD(t, root)
+	host := f.pairHost(t, person, "office")
 	configuration := filepath.Join(root, "tnl.json")
 	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": session.Identity().PersonalTeamId,
-		"services": map[string]any{"internal": map[string]any{"protocol": "tcp"}, "shell": map[string]any{"protocol": "tcp"}},
-		"deployments": map[string]any{
-			"internal":   map[string]any{"targets": map[string]any{"internal": map[string]any{"address": address}}},
-			"production": map[string]any{"targets": map[string]any{"shell": map[string]any{"address": address, "public": true}}},
+		"environments": map[string]any{
+			"internal":   map[string]any{"via": "office", "services": map[string]any{"internal": map[string]any{"tcp": address}}},
+			"production": map[string]any{"via": "office", "services": map[string]any{"shell": map[string]any{"tcp": address, "public": true}}},
 		}}})
 	if err != nil {
 		t.Fatal(err)
@@ -66,17 +66,12 @@ func TestIntegrationCLIConnectSSHStdio(t *testing.T) {
 	}
 	var applied controlv1.AppliedProjectConfiguration
 	for _, deployment := range []string{"internal", "production"} {
-		if err := json.Unmarshal(cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--deployment", deployment, "--state-dir", person, "--output=json"}), &applied); err != nil {
+		if err := json.Unmarshal(cliCall(t, t.Context(), []string{"--config", configuration, "push", deployment, "--state-dir", person, "--output=json"}), &applied); err != nil {
 			t.Fatal(err)
 		}
-		service := "shell"
-		if deployment == "internal" {
-			service = "internal"
-		}
-		bootstrap := strings.TrimSpace(string(cliCall(t, t.Context(), []string{"--config", configuration, "publisher", "setup", "--deployment", deployment, "--service", service, "--members=1", "--expires-in=1h", "--state-dir", person})))
-		ctx, cancel := context.WithCancel(t.Context())
-		f.command(t, ctx, cancel, []string{"--no-config", "publisher", "serve", "--deployment", deployment, "--project-key", applied.ProjectKey, "--instance", "one", "--enroll-key", bootstrap, "--server", f.url, "--state-dir", f.state(t, deployment)})
 	}
+	hostCtx, stopHost := context.WithCancel(t.Context())
+	f.command(t, hostCtx, stopHost, host)
 	inspect, err := pgx.Connect(t.Context(), f.databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +119,7 @@ func TestIntegrationCLIConnectSSHStdio(t *testing.T) {
 				t.Fatal(err)
 			}
 			// both SSH and signal checks use this exact selected binding.
-			connectArgs := []string{"--no-telemetry", "--config", configuration, "connect", name, "--deployment", deployment, "--stdio", "--state-dir", person}
+			connectArgs := []string{"--no-telemetry", "--config", configuration, "connect", name, "--env", deployment, "--stdio", "--state-dir", person}
 			proxyArgs := append([]string{bin}, connectArgs...)
 			for i := range proxyArgs {
 				proxyArgs[i] = "'" + strings.ReplaceAll(proxyArgs[i], "'", "'\\''") + "'"

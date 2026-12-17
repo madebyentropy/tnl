@@ -153,10 +153,22 @@ func (server *statusServer) selectApplied(keep func(controlv1.AppliedProjectServ
 	if server.Applied == nil {
 		return
 	}
-	server.declarations = server.Applied.ServiceDeclarations
+	server.ServiceDeclarations = controlv1.ProjectServiceDeclarations{}
 	for _, binding := range server.Applied.Services {
-		if keep(binding, server.declarations[binding.Service]) {
+		protocol := server.Applied.ServiceDeclarations[binding.Service]
+		if keep(binding, protocol) {
+			if protocol != "" {
+				server.ServiceDeclarations[binding.Service] = protocol
+			}
+			server.Via, server.Compute, server.Region = server.Applied.Via, server.Applied.Compute, server.Applied.Region
 			server.AppliedServices = append(server.AppliedServices, binding)
+			if server.Applied.Publishers != nil {
+				for _, publisher := range *server.Applied.Publishers {
+					if publisher.Service == binding.Service {
+						server.Publishers = append(server.Publishers, publisher)
+					}
+				}
+			}
 		}
 	}
 	server.Applied = nil

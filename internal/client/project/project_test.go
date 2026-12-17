@@ -58,17 +58,15 @@ tnl:
   name: invocation
   server: https://root.example
   team: Root Team
-  services:
-    web: {}
-  deployments:
+  environments:
     local:
-      targets:
+      services:
         web:
           name: website
           domain: routes.example.test
           ephemeral: true
-          address: 4000
           http:
+            address: 4000
             access: anonymous
             open: true
             readiness: {path: /status}

@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -27,7 +28,7 @@ type StartOptions struct {
 	TelemetryDisabled bool
 	SessionOptions
 	Team                                                           string
-	Name, Listen, Protocol                                         string
+	Name, Listen, Protocol, Publisher                              string
 	Client                                                         string
 	ClientArgs                                                     []string
 	Kubeconfig, Namespace, KubeUserConfig, KubeUser, KubeTokenFile string
@@ -44,6 +45,9 @@ type StartOptions struct {
 }
 
 func ValidateMode(flags StartOptions) error {
+	if flags.Publisher != "" && !naming.ValidPublisherDisplayID(flags.Publisher) {
+		return publisherCLIError("use a publisher ID from tnl status --env NAME")
+	}
 	if flags.Client != "" || len(flags.ClientArgs) > 0 {
 		if flags.Install || flags.Background || flags.Stdio || flags.Output == "json" {
 			return connectModeError(failure.ConnectModeInvalid)
@@ -137,7 +141,6 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 			result = failure.Wrap("authorize service connection", failure.ConnectAccessRequired, result)
 		}
 	}()
-	requestedProtocol := flags.Protocol
 	options := flags.ServiceOptions
 	var err error
 	if flags.Listen != "" {
@@ -154,7 +157,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		return err
 	}
 	defer session.Close()
-	service, err := selectSessionConnectService(ctx, session, flags.project, flags.Name, flags)
+	service, err := selectSessionConnectService(ctx, session, &flags)
 	if err != nil {
 		return err
 	}
@@ -163,9 +166,8 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 	}
 	if flags.Stdio {
 		finishStartup(nil)
-		return runConnectStdio(observability.Independent(ctx), session, service, input, output, o.Telemetry, flags.PathSelection)
+		return runConnectStdio(observability.Independent(ctx), session, service, input, output, o.Telemetry, flags.PathSelection, flags.Publisher)
 	}
-	flags.Protocol = string(service.Protocol)
 	identity := session.identity.Identity.Id
 	var registry *installedjobs.Registry
 	listenAddress := ""
@@ -189,7 +191,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		if override == "" {
 			override = listenAddress
 		}
-		listenAddress, err = session.store.ServiceListenAddress(ctx, identity, service.Id, flags.Protocol, override)
+		listenAddress, err = session.store.ServiceListenAddress(ctx, identity, service.Id, string(service.Protocol), override)
 		if err != nil {
 			return err
 		}
@@ -201,9 +203,9 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		defer listener.Close()
 		listenAddress = listener.Addr().String()
 	}
-	job := installedjobs.Job{Kind: installedjobs.KindConnector, Name: service.Name,
+	job := installedjobs.Job{Kind: installedjobs.KindConnector, Name: service.Name, Publisher: flags.Publisher,
 		Server: session.authenticated.ServerEndpoint, ServiceID: service.Id, IdentityID: identity, StateDir: session.database.Root(),
-		Protocol: config.ProtocolName(flags.Protocol), Target: listenAddress, TrustRevision: service.TrustRevision}
+		Protocol: config.ProtocolName(service.Protocol), ProtocolPinned: flags.Protocol != "", Target: listenAddress, TrustRevision: service.TrustRevision}
 	job.Endpoint = service.Endpoint
 	job.TelemetryDisabled = flags.TelemetryDisabled
 	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
@@ -238,7 +240,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		}
 		return writeReady(job, output)
 	}
-	return runConnectorLifecycle(observability.Independent(ctx), listener, job, requestedProtocol, connectorLifecycle{
+	return runConnectorLifecycle(observability.Independent(ctx), listener, job, connectorLifecycle{
 		starting:         flags.Starting,
 		publicationReady: flags.PublicationReady,
 		services:         session.authenticated.Control,
@@ -258,10 +260,14 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 	})
 }
 
-func selectSessionConnectService(ctx context.Context, session *Session, project projectConfiguration, name string, flags StartOptions) (controlv1.ServiceSummary, error) {
-	key, err := ConfiguredService(project.Project, name)
+func selectSessionConnectService(ctx context.Context, session *Session, flags *StartOptions) (controlv1.ServiceSummary, error) {
+	key, err := ConfiguredService(flags.Project, flags.Name)
 	if err != nil {
 		return controlv1.ServiceSummary{}, err
+	}
+	// keep the configured protocol constraint across metadata reloads.
+	if key != "" && flags.Protocol == "" {
+		flags.Protocol = config.Protocol(flags.Project.Config.Services[key])
 	}
 	team := ""
 	if flags.Team != "" || flags.ProjectTeam != "" || key != "" {
@@ -271,7 +277,7 @@ func selectSessionConnectService(ctx context.Context, session *Session, project 
 		}
 		team = membership.TeamId
 	}
-	return Select(ctx, session.authenticated.Control, project.Project, name, team)
+	return Select(ctx, session.authenticated.Control, flags.Project, flags.Name, team)
 }
 
 type connectorLifecycle struct {
@@ -286,7 +292,7 @@ type connectorLifecycle struct {
 // Serve joins its streams, paths and assignment owner before returning. only its
 // metadata boundary can reopen this exact reserved port in the same process.
 // installed connectors already refresh through the supervisor's job attempts.
-func runConnectorLifecycle(ctx context.Context, listener net.Listener, job installedjobs.Job, requestedProtocol string, lifecycle connectorLifecycle) error {
+func runConnectorLifecycle(ctx context.Context, listener net.Listener, job installedjobs.Job, lifecycle connectorLifecycle) error {
 	for {
 		if lifecycle.starting != nil {
 			lifecycle.starting(ctx)
@@ -310,20 +316,9 @@ func runConnectorLifecycle(ctx context.Context, listener net.Listener, job insta
 		if ctx.Err() != nil {
 			return nil
 		}
-		services, err := lifecycle.services.ListAvailableServices(ctx, controlv1.ServiceAccessPathConnector)
-		if err != nil {
+		if err := refreshConnectorJob(ctx, lifecycle.services, &job); err != nil {
 			return err
 		}
-		service, err := serviceIDSelection(services, job.ServiceID, "")
-		if err != nil {
-			return err
-		}
-		if requestedProtocol != "" && requestedProtocol != string(service.Protocol) {
-			return connectModeError(failure.ConnectProtocolMismatch)
-		}
-		job.Trust = nil
-		job.Name, job.Protocol, job.TrustRevision = service.Name, config.ProtocolName(service.Protocol), service.TrustRevision
-		job.Endpoint = service.Endpoint
 		listener, err = lifecycle.listen(ctx, job)
 		if err != nil {
 			return err
@@ -407,7 +402,7 @@ func connectorShutdownHandoff(parent context.Context) (context.Context, func(err
 }
 
 func connectConfiguration(ctx context.Context, session *Session, job installedjobs.Job) (connectorstream.Config, error) {
-	control, err := connectorstream.NewControl(session.authenticated.Control, session.store, job.IdentityID)
+	control, err := connectorstream.NewPublisherControl(session.authenticated.Control, session.store, job.IdentityID, job.Publisher)
 	if err != nil {
 		return connectorstream.Config{}, err
 	}
@@ -455,7 +450,21 @@ func (o Operations) RunInstalled(ctx context.Context, job installedjobs.Job, rea
 	if session.identity.Identity.Id != job.IdentityID {
 		return publisherCLIError("connector sign-in identity changed; remove and install it for the current identity")
 	}
-	services, err := session.authenticated.Control.ListAvailableServices(ctx, controlv1.ServiceAccessPathConnector)
+	if err := refreshConnectorJob(ctx, session.authenticated.Control, &job); err != nil {
+		return err
+	}
+	listener, err := session.store.ListenServiceAt(ctx, job.IdentityID, job.ServiceID, job.Target)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	return serveConnector(ctx, session, listener, job, ready, o.Telemetry, o.ShutdownDeadline, o.ShutdownContext)
+}
+
+// a configured service or --protocol constrains every restart. a direct
+// selection without either follows the current protocol for the same ID.
+func refreshConnectorJob(ctx context.Context, inventory connectInventoryReader, job *installedjobs.Job) error {
+	services, err := inventory.ListAvailableServices(ctx, controlv1.ServiceAccessPathConnector)
 	if err != nil {
 		return err
 	}
@@ -463,17 +472,15 @@ func (o Operations) RunInstalled(ctx context.Context, job installedjobs.Job, rea
 	if err != nil {
 		return err
 	}
-	if err := ValidateServiceMode(StartOptions{Install: true}, service); err != nil {
+	var flags StartOptions
+	if job.ProtocolPinned {
+		flags.Protocol = string(job.Protocol)
+	}
+	if err := ValidateServiceMode(flags, service); err != nil {
 		return err
 	}
-	job.Protocol = config.ProtocolName(service.Protocol)
 	job.Trust = nil
-	job.TrustRevision = service.TrustRevision
+	job.Name, job.Protocol, job.TrustRevision = service.Name, config.ProtocolName(service.Protocol), service.TrustRevision
 	job.Endpoint = service.Endpoint
-	listener, err := session.store.ListenServiceAt(ctx, job.IdentityID, job.ServiceID, job.Target)
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
-	return serveConnector(ctx, session, listener, job, ready, o.Telemetry, o.ShutdownDeadline, o.ShutdownContext)
+	return nil
 }

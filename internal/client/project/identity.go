@@ -71,13 +71,13 @@ func validLocalIdentity(value string) bool {
 
 func (p Project) SourceIdentity(ctx context.Context) (SourceIdentity, error) {
 	if !p.Found() || !p.Worktree.IsGit {
-		return SourceIdentity{}, errors.New("apply requires a project configuration in a Git repository with an origin remote")
+		return SourceIdentity{}, errors.New("remote project operations require a project configuration in a Git repository with an origin remote")
 	}
 	command := exec.CommandContext(ctx, "git", "remote", "get-url", "origin")
 	command.Dir = p.Worktree.Root
 	output, err := command.Output()
 	if err != nil {
-		return SourceIdentity{}, errors.New("read Git origin for project identity; configure origin before applying")
+		return SourceIdentity{}, errors.New("read Git origin for project identity; configure the origin remote first")
 	}
 	relative, err := filepath.Rel(p.Worktree.Root, p.Selection.Path)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {

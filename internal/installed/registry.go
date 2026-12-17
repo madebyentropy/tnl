@@ -64,6 +64,8 @@ const (
 type Job struct {
 	AllowClassicalControlTLS bool              `json:"allow_classical_control_tls,omitempty"`
 	Integration              *HostInstallation `json:"integration,omitempty"`
+	Publisher                string            `json:"publisher,omitempty"`
+	ProtocolPinned           bool              `json:"protocol_pinned,omitempty"`
 
 	TelemetryDisabled   bool                                   `json:"telemetry_disabled,omitempty"`
 	PreferredRegions    []string                               `json:"preferred_regions,omitempty"`
@@ -652,10 +654,11 @@ func validateJob(job *Job) error {
 		return ErrScope
 	}
 	if job.Kind != KindIntegration && job.Integration != nil ||
+		job.Publisher != "" && (job.Kind != KindConnector || !naming.ValidPublisherDisplayID(job.Publisher)) ||
 		job.Kind != KindDeployment && job.DeploymentMember != nil ||
 		job.Kind != KindDeployment && job.DeploymentInstance != "" ||
 		job.Kind != KindDeployment && job.IdentityDir != "" ||
-		job.Kind != KindConnector && job.IdentityID != "" ||
+		job.Kind != KindConnector && (job.IdentityID != "" || job.ProtocolPinned) ||
 		job.Kind != KindConnector && job.Kind != KindIntegration && job.StateDir != "" ||
 		job.Kind != KindService && job.Kind != KindConnector && job.Endpoint != nil ||
 		job.Kind != KindService && (job.Project != nil || job.ProjectService != "" || job.PublisherPool || job.TargetSecurity != (config.TargetSecurity{})) ||

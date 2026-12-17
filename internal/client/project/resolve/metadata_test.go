@@ -24,7 +24,7 @@ func TestProjectMetadataUsesVisitorProjectionWithoutManagerConfiguration(t *test
 		}
 	}
 	deployment := "cloud"
-	project := clientproject.Project{Root: root, Selection: clientproject.Selection{Path: filepath.Join(root, "tnl.json")}, Worktree: clientproject.Worktree{Root: root, IsGit: true}, Declared: &config.Project{Services: map[string]config.ServiceDeclaration{"api": {}, "web": {}}}, Config: config.TNL{Deployment: deployment, Services: config.Services{
+	project := clientproject.Project{Root: root, Selection: clientproject.Selection{Path: filepath.Join(root, "tnl.json")}, Worktree: clientproject.Worktree{Root: root, IsGit: true}, Declared: &config.Project{Environments: map[string]config.Environment{"production": {Via: new("office"), Services: map[string]config.Binding{"api": {HTTP: &config.ProtocolTarget{App: new(true)}}, "web": {HTTP: &config.ProtocolTarget{App: new(true)}}}}}}, Config: config.TNL{Deployment: deployment, Services: config.Services{
 		"web": {Public: new(true), HTTP: &config.HTTPService{}, Target: &config.ServiceTarget{Type: "address", Address: testTarget("http://production.internal:3000")}},
 	}}}
 	source, err := project.SourceIdentity(t.Context())

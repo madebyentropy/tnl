@@ -28,7 +28,6 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/failure"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -72,31 +71,30 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 		_, _ = io.WriteString(w, "walkthrough app\n")
 	}))
 	t.Cleanup(app.Close)
+	hostArgs := f.pairHost(t, person, "office")
+	approveWorkflowIntegration(t, f.database, team, session.Identity().Identity.Id, "aws-sibling")
 	project := deploymentDatabaseProject(t, f.url, team, app.URL)
-	var applied controlv1.AppliedProjectConfiguration
-	if err := json.Unmarshal(cliCall(t, t.Context(), []string{"--config", filepath.Join(project, "tnl.json"), "apply", "--state-dir", person, "--output", "json"}), &applied); err != nil {
-		t.Fatal(err)
+	push := func(env string) controlv1.AppliedProjectConfiguration {
+		t.Helper()
+		var saved controlv1.AppliedProjectConfiguration
+		if err := json.Unmarshal(cliCall(t, t.Context(), []string{"--config", filepath.Join(project, "tnl.json"), "push", env, "--state-dir", person, "--output=json"}), &saved); err != nil {
+			t.Fatal(err)
+		}
+		return saved
 	}
+	applied := push("local")
 	remote := []string{"--server", f.url, "--team", team, "--project-key", applied.ProjectKey, "--state-dir", person}
 	create := func(name string) controlv1.Deployment {
 		t.Helper()
-		args := append([]string{"--no-config", "deployment", "create", name, "--target", "orders=" + *deploymentDatabaseAddress, "--target", "admin=" + *deploymentDatabaseAddress, "--target-tls", "orders=system", "--target-tls-hostname", "orders=" + *deploymentDatabaseHostname, "--output", "json"}, remote...)
+		push(name)
+		args := append([]string{"--no-config", "environment", "show", name, "--output", "json"}, remote...)
 		var value controlv1.Deployment
 		if err := json.Unmarshal(cliCall(t, t.Context(), args), &value); err != nil {
 			t.Fatal(err)
 		}
-		// the pinned PostgreSQL target has verified classical TLS. record the
-		// owner's explicit compatibility exception before enrolling a publisher.
 		target := value.Targets["orders"]
-		if target.Address == nil || target.Tls == nil {
+		if target.Address == nil || target.Tls == nil || target.Tls.Hostname == nil || *target.Tls.Hostname != *deploymentDatabaseHostname {
 			t.Fatal("database deployment lost its verified TLS target")
-		}
-		value, err = control.UpdateDeployment(t.Context(), team, applied.ProjectKey, value.Id, value.Revision,
-			controlv1.UpdateDeploymentRequest{Targets: controlv1.DeploymentTargets{
-				"orders": {Address: *target.Address, Tls: target.Tls, TargetSecurity: &controlv1.TargetSecurity{AllowClassicalTls: true}},
-			}})
-		if err != nil {
-			t.Fatal("approve disposable classical database target", err)
 		}
 		return value
 	}
@@ -105,52 +103,27 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 	if staging.Id == sibling.Id || orders.Id == sibling.Services["orders"].Id {
 		t.Fatal("same logical service reused another deployment's identity")
 	}
-	setup := append([]string{"--no-config", "publisher", "setup", "--deployment", staging.Id, "--service", "orders"}, remote...)
-	enrollment := strings.TrimSpace(string(cliCall(t, t.Context(), setup)))
-	task := f.state(t, "database-publisher")
 	publishCtx, stopPublisher := context.WithCancel(t.Context())
-	_, publisherJoined := f.command(t, publishCtx, stopPublisher, []string{"--no-config", "publisher", "serve", "--server", f.url, "--project-key", applied.ProjectKey, "--deployment", staging.Id, "--enroll-key", enrollment, "--state-dir", task}, clientcontrol.ErrUnauthenticated, clientcontrol.ErrNotFound)
-	var publisher controlv1.DeploymentPublisher
+	_, publisherJoined := f.command(t, publishCtx, stopPublisher, hostArgs)
+	var publisher string
 	workflowWait(t, 25*time.Second, func() bool {
-		page, err := control.ListDeploymentPublishers(t.Context(), team, applied.ProjectKey, staging.Id, "", 10)
-		if err != nil || len(page.Publishers) != 1 || !page.Publishers[0].Healthy {
+		saved, err := control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, "staging")
+		if err != nil || saved.Publishers == nil || len(*saved.Publishers) != 1 {
 			return false
 		}
-		publisher = page.Publishers[0]
+		p := (*saved.Publishers)[0]
+		if p.State != "ready" || p.Service != "orders" || p.Publisher == nil {
+			return false
+		}
+		publisher = *p.Publisher
 		return true
 	})
-	if len(publisher.Services) != 1 || publisher.Services["orders"] != controlv1.Postgres {
-		t.Fatal("setup approved the unrelated admin binding")
-	}
-	state, err := clientstate.Open(t.Context(), task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile, err := state.Server(t.Context(), f.url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, found, err := credentialfile.SavedDeployment(profile, f.url, applied.ProjectKey, staging.Id, "default")
-	closeErr := state.Close()
-	if err != nil || closeErr != nil || !found {
-		t.Fatal("native publisher did not retain its exact identity", err, closeErr)
-	}
-	credential := filepath.Join(t.TempDir(), "publisher.json")
-	if err := credentialfile.WriteDeployment(credential, identity); err != nil {
-		t.Fatal(err)
-	}
-	denialCtx, stopDenial := context.WithTimeout(t.Context(), 5*time.Second)
-	err = run(denialCtx, []string{"--no-config", "--no-telemetry", "publisher", "serve", "--deployment", sibling.Id, "--identity-file", credential, "--state-dir", f.state(t, "wrong-deployment")}, io.Discard, io.Discard)
-	stopDenial()
-	if !errors.Is(err, credentialfile.ErrInvalid) {
-		t.Fatal("staging identity served its sibling or waited for traffic", err)
-	}
 	device, err := session.Store().EnsureEnrolledVisitorDevice(t.Context(), session.Identity().Identity.Id, control.EnrollVisitorDevice)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, service := range []string{staging.Services["admin"].Id, sibling.Services["orders"].Id} {
-		if _, err := control.SelectServiceRun(t.Context(), service, device.ID); !errors.Is(err, clientcontrol.ErrNotFound) {
+	for _, service := range []string{sibling.Services["admin"].Id, sibling.Services["orders"].Id} {
+		if _, err := control.SelectPublisherRun(t.Context(), service, device.ID, publisher); err == nil {
 			t.Fatal("publisher acquired an unapproved or sibling service run", err)
 		}
 	}
@@ -165,7 +138,7 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 	address := listener.Addr().String()
 	_ = listener.Close()
 	connectCtx, stopConnector := context.WithCancel(t.Context())
-	connectorReady, connectorJoined := f.commandWithStop(t, connectCtx, stopConnector, []string{"--no-config", "connect", orders.Id, "--server", f.url, "--team", team, "--state-dir", person, "--listen", address}, deploymentDatabaseConnectorStop)
+	connectorReady, connectorJoined := f.commandWithStop(t, connectCtx, stopConnector, []string{"--no-config", "connect", orders.Id, "--publisher", publisher, "--server", f.url, "--team", team, "--state-dir", person, "--listen", address}, deploymentDatabaseConnectorStop)
 	select {
 	case <-connectorReady:
 	case <-connectorJoined:
@@ -210,7 +183,7 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 	if err := database.QueryRow(t.Context(), `SELECT 42, ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()`).Scan(&answer, &targetTLS); err != nil || answer != 42 || !targetTLS {
 		t.Fatal("real database query or verified publisher-to-target TLS failed", answer, targetTLS, err)
 	}
-	cliCall(t, t.Context(), append([]string{"--no-config", "publisher", "revoke", publisher.PublisherIdentityId, "--deployment", staging.Id}, remote...))
+	cliCall(t, t.Context(), append([]string{"--no-config", "environment", "remove", staging.Id}, remote...))
 	workflowWait(t, 20*time.Second, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
@@ -220,9 +193,14 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 	if _, err := control.SelectServiceRun(t.Context(), orders.Id, device.ID); !errors.Is(err, clientcontrol.ErrNotFound) {
 		t.Fatal("revoked publisher retained a selectable database run", err)
 	}
-	page, err := control.ListDeploymentPublishers(t.Context(), team, applied.ProjectKey, sibling.Id, "", 10)
-	if err != nil || len(page.Publishers) != 0 {
+	page, err := control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, "sibling")
+	if err != nil || page.Via == nil || *page.Via != "aws-sibling" || page.Publishers == nil || len(*page.Publishers) != 2 {
 		t.Fatal("staging setup or revocation changed sibling publisher authority", err)
+	}
+	for _, p := range *page.Publishers {
+		if p.Publisher != nil {
+			t.Fatal("unexpected sibling publisher", p.Service)
+		}
 	}
 	stopConnector()
 	stopPublisher()
@@ -245,23 +223,17 @@ func deploymentDatabaseProject(t *testing.T, server, team, appURL string) string
 			t.Fatalf("Git fixture: %v %s", err, output)
 		}
 	}
-	targets := map[string]any{
-		"orders": map[string]string{"address": *deploymentDatabaseAddress},
-		"admin":  map[string]string{"address": *deploymentDatabaseAddress},
-	}
+	orders := map[string]any{"postgres": map[string]any{"address": *deploymentDatabaseAddress,
+		"tls": map[string]any{"hostname": *deploymentDatabaseHostname, "ca": "system", "allow_classical": true}}}
 	configuration, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{
 		"server": server, "team": team,
-		"services": map[string]any{
-			"accounts": map[string]any{}, "api": map[string]any{},
-			"orders": map[string]string{"protocol": "postgres"}, "admin": map[string]string{"protocol": "postgres"},
-		},
-		"deployments": map[string]any{
-			"local": map[string]any{"targets": map[string]any{
-				"accounts": map[string]any{"address": appURL, "public": true, "access": map[string]bool{"team": true}, "http": map[string]any{"readiness": map[string]string{"path": "/accounts-health"}}},
-				"api":      map[string]any{"address": appURL, "public": true, "access": map[string]bool{"team": true}},
+		"environments": map[string]any{
+			"local": map[string]any{"services": map[string]any{
+				"accounts": map[string]any{"public": true, "access": "team", "http": map[string]any{"address": appURL, "readiness": map[string]string{"path": "/accounts-health"}}},
+				"api":      map[string]any{"http": appURL, "public": true, "access": "team"},
 			}},
-			"staging": map[string]any{"targets": targets},
-			"sibling": map[string]any{"targets": targets},
+			"staging": map[string]any{"via": "office", "services": map[string]any{"orders": orders}},
+			"sibling": map[string]any{"via": "aws-sibling", "services": map[string]any{"orders": orders, "admin": orders}},
 		},
 	}})
 	if err != nil {
@@ -297,7 +269,7 @@ func testDeploymentDatabaseClient(t *testing.T, f *cliWorkflow, project, state s
 	}
 	binary := workflowExecutable(t)
 	connect := func(ctx context.Context, args ...string) *exec.Cmd {
-		command := exec.CommandContext(ctx, binary, append([]string{"connect", "orders", "--deployment", "staging"}, args...)...)
+		command := exec.CommandContext(ctx, binary, append([]string{"connect", "orders", "--env", "staging"}, args...)...)
 		command.Dir = project
 		command.Env = append(slices.DeleteFunc(command.Environ(), func(entry string) bool {
 			return strings.HasPrefix(entry, "PG") || strings.HasPrefix(entry, "TNL_")

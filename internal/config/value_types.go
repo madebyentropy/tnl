@@ -35,7 +35,7 @@ func validateYAMLValueTypes(node *yaml.Node, typ reflect.Type, active map[*yaml.
 	if typ == reflect.TypeOf(TargetTLS{}) && node.Kind == yaml.ScalarNode && node.Tag == "!!bool" {
 		return nil
 	}
-	if typ == reflect.TypeOf(Target("")) {
+	if typ == reflect.TypeOf(Target("")) || typ == reflect.TypeOf(ProtocolTarget{}) && node.Kind == yaml.ScalarNode {
 		if node.Kind == yaml.ScalarNode && (node.Tag == "!!str" || node.Tag == "!!int") {
 			return nil
 		}
@@ -85,6 +85,10 @@ func validateYAMLValueTypes(node *yaml.Node, typ reflect.Type, active map[*yaml.
 				}
 			} else if typ == reflect.TypeOf(TargetTLS{}) {
 				return fmt.Errorf("unknown tls field %q", key.Value)
+			} else if typ == reflect.TypeFor[Binding]() && key.Value == "ssh" {
+				return ErrSSHProtocol
+			} else {
+				return fmt.Errorf("unknown configuration field %q", key.Value)
 			}
 		}
 	case reflect.Map:

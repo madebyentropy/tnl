@@ -183,8 +183,8 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 	}
 	// keep one project source through initial install, retries and target edits.
 	// a later configuration cannot adopt an unrelated ad-hoc hostname.
-	configuration := installFixtureProject(t, filepath.Join(binDir, "project"), f.url, config.DeploymentBinding{
-		Public: new(true), Hostname: &hostname, ServiceTarget: config.ServiceTarget{Address: new(config.Target(target.URL))},
+	configuration := installFixtureProject(t, filepath.Join(binDir, "project"), f.url, config.Binding{
+		Public: new(true), Hostname: &hostname, HTTP: &config.ProtocolTarget{Address: new(config.Target(target.URL))},
 	})
 	args := []string{"--config", configuration, "--no-telemetry", "publish", "opencode", "--service-name", "opencode", "--install", "--system", "--state-dir", person}
 	output := installFixtureCommand(t, binary, args...)
@@ -581,8 +581,8 @@ func installConfiguredHealthTarget(t *testing.T, registry *installedjobs.Registr
 		t.Fatal(err)
 	}
 	address := config.Target(target.URL)
-	configuration := installFixtureProject(t, projectRoot, old.Server, config.DeploymentBinding{
-		Public: new(true), Hostname: &old.Endpoint.Hostname, ServiceTarget: config.ServiceTarget{Address: &address, TLS: &config.TargetTLS{CA: new(string(ca)), Hostname: new("example.com")}}, HTTP: &config.HTTPService{Readiness: &config.Readiness{Path: "/health"}},
+	configuration := installFixtureProject(t, projectRoot, old.Server, config.Binding{
+		Public: new(true), Hostname: &old.Endpoint.Hostname, HTTP: &config.ProtocolTarget{Address: &address, TLS: &config.TargetTLS{CA: new(string(ca)), Hostname: new("example.com")}, HTTPService: &config.HTTPService{Readiness: &config.Readiness{Path: "/health"}}},
 	})
 	args := []string{"-u", "installer", "--", binary, "--no-telemetry", "--config", configuration, "publish", "opencode", "--service-name", old.Name, "--install", "--system", "--state-dir", person}
 	output := installFixtureCommand(t, "runuser", args...)
@@ -623,14 +623,13 @@ func installConfiguredHealthTarget(t *testing.T, registry *installedjobs.Registr
 	return job
 }
 
-func installFixtureProject(t *testing.T, root, server string, binding config.DeploymentBinding) string {
+func installFixtureProject(t *testing.T, root, server string, binding config.Binding) string {
 	t.Helper()
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	document := config.Document{Version: new(1), TNL: &config.Project{Server: &server, Team: new("studio"),
-		Services:    map[string]config.ServiceDeclaration{"opencode": {}},
-		Deployments: map[string]config.Deployment{"local": {Targets: map[string]config.DeploymentBinding{"opencode": binding}}},
+		Environments: map[string]config.Environment{"local": {Services: map[string]config.Binding{"opencode": binding}}},
 	}}
 	data, err := json.Marshal(document)
 	if err != nil {

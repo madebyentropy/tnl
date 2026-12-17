@@ -384,7 +384,7 @@ func TestStatusBothKeepsIndependentServerFacts(t *testing.T) {
 	project := statusAccounts()
 	project.Server.Applied.Services[0].ServiceId = new("another-service")
 	got := statusTranscript(t, statusCommand{}, project)
-	if !strings.Contains(got, "DEPLOYMENT") {
+	if !strings.Contains(got, "ENVIRONMENT") {
 		t.Fatalf("local app name hid a distinct applied binding:\n%s", got)
 	}
 }
@@ -398,7 +398,7 @@ func TestStatusHumanDistinguishesRemoteFromMissingLocalService(t *testing.T) {
 	if err := writeStatus(&output, flags, []projectStatus{project}); err != nil {
 		t.Fatal(err)
 	}
-	if got := output.String(); got != "Deployment production is remote. No local publications.\n\nService     accounts\nURL         -\nReady       Unknown\nDeployment  production\nAccess      connector-only\n" {
+	if got := output.String(); got != "Environment production is remote. No local publications.\n\nService      accounts\nURL          -\nReady        Unknown\nEnvironment  production\nAccess       connector-only\n" {
 		t.Fatalf("remote service:\n%s", got)
 	}
 }
@@ -407,8 +407,8 @@ func TestStatusSelectedServiceCombinesLocalCheckAndServerObservation(t *testing.
 	project := statusAccounts()
 	flags := statusCommand{Service: "accounts", Configuration: projectConfiguration{Project: clientproject.Project{Config: config.TNL{Services: config.Services{"accounts": {}}}}}}
 	got := statusTranscript(t, flags, project)
-	want := "Service     accounts\nURL         " + statusAccountsURL + "\nReady       Yes\nServer      https://control.example\n" +
-		"State       enabled\nProtocol    http\nAccess      public\nPublisher   none reported\nDeployment  local\n"
+	want := "Service      accounts\nURL          " + statusAccountsURL + "\nReady        Yes\nServer       https://control.example\n" +
+		"State        enabled\nProtocol     http\nAccess       public\nPublisher    none reported\nEnvironment  local\n"
 	if got != want {
 		t.Fatalf("combined status:\n%swant:\n%s", got, want)
 	}
@@ -416,7 +416,7 @@ func TestStatusSelectedServiceCombinesLocalCheckAndServerObservation(t *testing.
 	project.Server.Services[0].RunNumber = new(int64(42))
 	project.Local.Snapshot.Services[0].Observation = nil
 	got = statusTranscript(t, flags, project)
-	if strings.Count(got, statusAccountsURL) != 1 || !strings.Contains(got, "Publisher   reported\n") || !strings.Contains(got, "Ready       Unknown\n") {
+	if strings.Count(got, statusAccountsURL) != 1 || !strings.Contains(got, "Publisher    reported\n") || !strings.Contains(got, "Ready        Unknown\n") {
 		t.Fatalf("server hint supplied app readiness or duplicated the service:\n%s", got)
 	}
 	project = statusAccounts()
@@ -440,7 +440,7 @@ func TestStatusSelectedServerInventoryDoesNotClaimReadiness(t *testing.T) {
 	}
 	got := statusTranscript(t, statusCommand{ServerOnly: true, Service: "db"}, projectStatus{Server: server})
 	want := "Service        db\nURL            -\nReady          Unknown\nState          disabled\nProtocol       postgres\n" +
-		"Access         connector-only\nPublisher      reported\nReserved port  15432\nDeployment     production\n"
+		"Access         connector-only\nPublisher      reported\nReserved port  15432\nEnvironment    production\n"
 	if got != want {
 		t.Fatalf("server detail:\n%swant:\n%s", got, want)
 	}
@@ -633,7 +633,7 @@ func TestStatusDoesNotShowStalePublicationOverItsReplacement(t *testing.T) {
 	old.StartedAt = current.StartedAt.Add(-time.Minute)
 	project.Local.Tunnels.Tunnels = append([]clientstate.TunnelInfo{old}, project.Local.Tunnels.Tunnels...)
 	got := statusTranscript(t, statusCommand{Service: "accounts"}, project)
-	if !strings.Contains(got, "Ready       Yes") || strings.Contains(got, old.PublicURL) {
+	if !strings.Contains(got, "Ready        Yes") || strings.Contains(got, old.PublicURL) {
 		t.Fatalf("stale tunnel obscured its current replacement:\n%s", got)
 	}
 	// a service with the same local name but a different ID is independent.

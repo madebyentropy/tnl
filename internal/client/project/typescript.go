@@ -349,10 +349,11 @@ var typeScriptKeyMappings = map[string]string{
 	"reusable_workflow":         "reusableWorkflow",
 	"require_post_quantum":      "requirePostQuantum",
 	"allow_classical":           "allowClassical",
-	"publisher_alias_parent":    "publisherAliasParent",
+	"publisher_addresses":       "publisherAddresses",
+	"rds_instance":              "rdsInstance",
+	"rds_cluster":               "rdsCluster",
 	"preferred_regions":         "preferredRegions",
 	"path_selection":            "pathSelection",
-	"certificate_scope":         "certificateScope",
 }
 
 // TypeScriptKeyMappings returns the static-to-TypeScript property mappings
@@ -407,6 +408,9 @@ func normalizeTypeScriptObject(object map[string]any, objectType reflect.Type) e
 	slices.Sort(names)
 	for _, name := range names {
 		if _, ok := fields[name]; !ok {
+			if objectType == reflect.TypeFor[config.Binding]() && name == "ssh" {
+				return config.ErrSSHProtocol
+			}
 			return fmt.Errorf("unknown TypeScript configuration field %q", name)
 		}
 	}

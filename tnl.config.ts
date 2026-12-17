@@ -2,14 +2,13 @@ import { defineConfig } from "./packages/ts/src/config.ts";
 
 export default defineConfig({
   team: "tnl-dev",
-  services: { feedback: { protocol: "http" } },
-  deployments: {
+  environments: {
     local: {
-      targets: {
+      services: {
         feedback: {
-          address: "http://127.0.0.1:5174",
+          http: "http://127.0.0.1:5174",
           public: true,
-          access: { team: true },
+          access: "team",
         },
       },
     },

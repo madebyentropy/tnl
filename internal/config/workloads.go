@@ -22,7 +22,7 @@ type Workload struct {
 	Kubernetes  *WorkloadKubernetes `json:"kubernetes,omitempty" yaml:"kubernetes,omitempty"`
 	OIDC        *WorkloadOIDC       `json:"oidc,omitempty" yaml:"oidc,omitempty"`
 	Token       *WorkloadToken      `json:"token,omitempty" yaml:"token,omitempty"`
-	Services    []string            `json:"services" yaml:"services" jsonschema:"required,minItems=1,uniqueItems=true" jsonschema_description:"Exact bound service keys in the selected remote deployment; local services cannot be workload targets."`
+	Services    []string            `json:"services" yaml:"services" jsonschema:"required,minItems=1,uniqueItems=true" jsonschema_description:"Service keys in the selected remote environment. Workloads cannot target local services."`
 	MaxDuration *Duration           `json:"max_duration,omitempty" yaml:"max_duration,omitempty" jsonschema_description:"Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof."`
 }
 
@@ -30,7 +30,7 @@ type WorkloadGitHub struct {
 	Repository       *string  `json:"repository,omitempty" yaml:"repository,omitempty"`
 	Workflow         string   `json:"workflow" yaml:"workflow"`
 	Environment      *string  `json:"environment,omitempty" yaml:"environment,omitempty"`
-	Branch           *string  `json:"branch,omitempty" yaml:"branch,omitempty" jsonschema_description:"Exact branch; defaults to the repository default branch resolved during apply. Mutually exclusive with tag."`
+	Branch           *string  `json:"branch,omitempty" yaml:"branch,omitempty" jsonschema_description:"Exact branch; defaults to the repository default branch resolved by tnl push. Mutually exclusive with tag."`
 	Tag              *string  `json:"tag,omitempty" yaml:"tag,omitempty" jsonschema_description:"Exact tag; mutually exclusive with branch."`
 	Events           []string `json:"events,omitempty" yaml:"events,omitempty" jsonschema_description:"Allowed workflow events; defaults to push."`
 	ReusableWorkflow *string  `json:"reusable_workflow,omitempty" yaml:"reusable_workflow,omitempty"`
@@ -50,13 +50,13 @@ type WorkloadFly struct {
 
 type WorkloadOIDC struct {
 	Issuer   string            `json:"issuer" yaml:"issuer" jsonschema:"required"`
-	JWKSURL  string            `json:"jwks_url,omitempty" yaml:"jwks_url,omitempty" jsonschema_description:"Signing-key endpoint; defaults to issuer discovery during apply."`
+	JWKSURL  string            `json:"jwks_url,omitempty" yaml:"jwks_url,omitempty" jsonschema_description:"Signing-key endpoint; defaults to issuer discovery during tnl push."`
 	Audience string            `json:"audience,omitempty" yaml:"audience,omitempty" jsonschema_description:"Intended token recipient; defaults to the control URL."`
 	Claims   map[string]string `json:"claims" yaml:"claims" jsonschema:"required,minProperties=1,maxProperties=32"`
 }
 
 type WorkloadGoogle struct {
-	ServiceAccount string `json:"service_account" yaml:"service_account" jsonschema:"required" jsonschema_description:"Google service account email or immutable numeric ID. Trusted apply resolves an email with gcloud and saves the numeric identity."`
+	ServiceAccount string `json:"service_account" yaml:"service_account" jsonschema:"required" jsonschema_description:"Google service account email or immutable numeric ID. tnl push resolves an email with gcloud and saves the numeric identity."`
 	Audience       string `json:"audience,omitempty" yaml:"audience,omitempty" jsonschema_description:"Intended token recipient; defaults to the control URL."`
 }
 

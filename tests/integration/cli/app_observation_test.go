@@ -25,10 +25,7 @@ func TestIntegrationCLIAppObservations(t *testing.T) {
 	config := filepath.Join(dir, "tnl.json")
 	if err := os.WriteFile(config, []byte(`{
 		"version": 1,
-		"tnl": {
-			"services": {"accounts": {}, "api": {}, "another": {}},
-			"deployments": {"local": {"targets": {"accounts": {}, "api": {}, "another": {}}}}
-		}
+		"tnl": {"environments":{"local":{"services":{"accounts":{"http":{"app":true}},"api":{"http":{"app":true}},"another":{"http":{"app":true}}}}}}
 	}`), 0600); err != nil {
 		t.Fatal(err)
 	}

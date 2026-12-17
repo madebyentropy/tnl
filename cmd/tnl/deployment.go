@@ -23,10 +23,8 @@ import (
 type deploymentCommand struct {
 	Rename    deploymentRenameCommand
 	Namespace namespaceSubcommands
-	Create    deploymentCreateCommand
 	List      deploymentListCommand
 	Show      deploymentSelectCommand
-	Update    deploymentUpdateCommand
 	Delete    deploymentSelectCommand
 }
 
@@ -36,132 +34,45 @@ type deploymentFlags struct {
 	Output          statusOutputMode `name:"output" enum:"human,json" default:"human"`
 }
 
-type deploymentTargetFlags struct {
-	Target            []string `name:"target" help:"SERVICE=ADDRESS; repeat for each selected binding."`
-	TargetTLS         []string `name:"target-tls" help:"SERVICE=system or SERVICE=aws-rds; enable verified target TLS."`
-	TargetTLSHostname []string `name:"target-tls-hostname" help:"SERVICE=HOSTNAME; override target certificate hostname with verified TLS."`
-}
-
-type deploymentCreateCommand struct {
-	deploymentFlags       `embed:""`
-	deploymentTargetFlags `embed:""`
-	Name                  string `arg:"" name:"name" help:"Project-unique deployment name; local is reserved."`
-	IdempotencyKey        string `name:"idempotency-key" help:"Original request key for automated lost-response recovery; generated once per invocation when omitted."`
-}
-
 type deploymentListCommand struct {
 	deploymentFlags `embed:""`
-	After           string `name:"after" help:"Resume after the previous page's deployment ID."`
-	Limit           int    `name:"limit" default:"50" help:"Maximum deployments in one page, from 1 to 100."`
+	After           string `name:"after" help:"Resume after the previous page's environment ID."`
+	Limit           int    `name:"limit" default:"50" help:"Maximum environments in one page, from 1 to 100."`
 }
 
 type deploymentSelectCommand struct {
 	deploymentFlags `embed:""`
-	Deployment      string `arg:"" name:"deployment" help:"Deployment name or immutable ID."`
-}
-
-type deploymentUpdateCommand struct {
-	deploymentSelectCommand `embed:""`
-	deploymentTargetFlags   `embed:""`
+	Deployment      string `arg:"" name:"environment" help:"Environment name or immutable ID."`
 }
 
 func selectedDeploymentFlags(command string, flags *cli) *deploymentFlags {
 	switch command {
-	case "deployment create <name>":
-		return &flags.Deployment.Create.deploymentFlags
-	case "deployment list":
+	case "environment list":
 		return &flags.Deployment.List.deploymentFlags
-	case "deployment show <deployment>":
+	case "environment show <environment>":
 		return &flags.Deployment.Show.deploymentFlags
-	case "deployment update <deployment>":
-		return &flags.Deployment.Update.deploymentFlags
-	case "deployment delete <deployment>":
+	case "environment remove <environment>":
 		return &flags.Deployment.Delete.deploymentFlags
 	default:
 		return nil
 	}
 }
 
-func deploymentTargets(flags deploymentTargetFlags) (map[string]controlv1.DeploymentTarget, error) {
-	invalid := func() error {
-		return failure.Wrap("select deployment targets", failure.InvalidTunnelFlags, errors.New("use unique --target SERVICE=ADDRESS entries; TLS settings must name a selected target"))
-	}
-	if len(flags.Target) < 1 {
-		return nil, invalid()
-	}
-	result := map[string]controlv1.DeploymentTarget{}
-	for _, value := range flags.Target {
-		name, address, ok := strings.Cut(value, "=")
-		if !ok || !naming.ValidServiceName(name) || address == "" || len(address) > 8192 || strings.ContainsAny(address, "\x00\r\n") {
-			return nil, invalid()
-		}
-		if _, duplicate := result[name]; duplicate {
-			return nil, invalid()
-		}
-		result[name] = controlv1.DeploymentTarget{Address: address}
-	}
-	for _, setting := range []struct {
-		values   []string
-		hostname bool
-	}{{flags.TargetTLS, false}, {flags.TargetTLSHostname, true}} {
-		seen := map[string]bool{}
-		for _, value := range setting.values {
-			name, value, ok := strings.Cut(value, "=")
-			target, found := result[name]
-			if !ok || !found || seen[name] || value == "" {
-				return nil, invalid()
-			}
-			seen[name] = true
-			if target.Tls == nil {
-				target.Tls = &controlv1.DeploymentTargetTLS{}
-			}
-			if setting.hostname {
-				if len(value) > 253 || strings.ContainsAny(value, "\x00\r\n") {
-					return nil, invalid()
-				}
-				target.Tls.Hostname = &value
-			} else {
-				if value != "system" && value != "aws-rds" {
-					return nil, invalid()
-				}
-				target.Tls.Ca = &value
-			}
-			result[name] = target
-		}
-	}
-	return result, nil
-}
-
 func runDeployment(ctx context.Context, command string, flags cli, project projectConfiguration, output, diagnostics io.Writer) error {
 	selected := selectedDeploymentFlags(command, &flags)
 	if selected == nil {
-		return failure.Wrap("select deployment operation", failure.InvalidCommand, errors.New("unknown deployment operation"))
+		return failure.Wrap("select environment operation", failure.InvalidCommand, errors.New("unknown environment operation"))
 	}
 	key, err := deploymentProjectKey(ctx, project, selected.ProjectKey)
 	if err != nil {
 		return err
 	}
-	var targets map[string]controlv1.DeploymentTarget
-	if command == "deployment create <name>" {
-		if !naming.ValidServiceName(flags.Deployment.Create.Name) || flags.Deployment.Create.Name == "local" {
-			return publisherCLIError("choose a deployment name other than local")
-		}
-		if requestKey := flags.Deployment.Create.IdempotencyKey; len(requestKey) > 128 || strings.ContainsAny(requestKey, "\x00\r\n") {
-			return publisherCLIError("use an --idempotency-key of at most 128 characters without control characters")
-		}
-		targets, err = deploymentTargets(flags.Deployment.Create.deploymentTargetFlags)
-	} else if command == "deployment update <deployment>" {
-		targets, err = deploymentTargets(flags.Deployment.Update.deploymentTargetFlags)
+	if command == "environment list" && (flags.Deployment.List.Limit < 1 || flags.Deployment.List.Limit > 100 || flags.Deployment.List.After != "" && !opaqueid.Valid(flags.Deployment.List.After, "dpl_")) {
+		return publisherCLIError("select --limit 1-100 and an optional environment ID with --after")
 	}
-	if err != nil {
-		return err
-	}
-	if command == "deployment list" && (flags.Deployment.List.Limit < 1 || flags.Deployment.List.Limit > 100 || flags.Deployment.List.After != "" && !opaqueid.Valid(flags.Deployment.List.After, "dpl_")) {
-		return publisherCLIError("select --limit 1-100 and an optional deployment ID with --after")
-	}
-	for _, selector := range []string{flags.Deployment.Show.Deployment, flags.Deployment.Update.Deployment, flags.Deployment.Delete.Deployment} {
+	for _, selector := range []string{flags.Deployment.Show.Deployment, flags.Deployment.Delete.Deployment} {
 		if selector != "" && !validDeploymentSelector(selector) {
-			return publisherCLIError("select a saved deployment name or ID; local is a client-side selection")
+			return publisherCLIError("select a saved environment name or ID; local is a client-side selection")
 		}
 	}
 	session, err := openTeamSession(ctx, selected.selection(), "tnl "+strings.Split(command, " <")[0], diagnostics)
@@ -174,16 +85,16 @@ func runDeployment(ctx context.Context, command string, flags cli, project proje
 		return err
 	}
 	team, control := current.Team().Id, session.Authenticated().Control
-	if command == "deployment list" {
+	if command == "environment list" {
 		page, err := control.ListDeployments(ctx, team, key, flags.Deployment.List.After, flags.Deployment.List.Limit)
 		if err != nil {
 			return err
 		}
 		if len(page.Deployments) > flags.Deployment.List.Limit {
-			return failure.Wrap("read deployments", failure.ServerResponseInvalid, errors.New("deployment page exceeded its requested limit"))
+			return failure.Wrap("read environments", failure.ServerResponseInvalid, errors.New("environment page exceeded its requested limit"))
 		}
 		if page.NextCursor != nil && !opaqueid.Valid(*page.NextCursor, "dpl_") {
-			return failure.Wrap("read deployments", failure.ServerResponseInvalid, errors.New("control returned an invalid deployment cursor"))
+			return failure.Wrap("read environments", failure.ServerResponseInvalid, errors.New("control returned an invalid environment cursor"))
 		}
 		for _, deployment := range page.Deployments {
 			if err = validateDeploymentResult(deployment, team, key); err != nil {
@@ -191,75 +102,57 @@ func runDeployment(ctx context.Context, command string, flags cli, project proje
 			}
 		}
 		if selected.Output == statusOutputJSON {
-			return failure.Wrap("write deployments", failure.OutputUnavailable, json.NewEncoder(output).Encode(page))
+			return failure.Wrap("write environments", failure.OutputUnavailable, json.NewEncoder(output).Encode(page))
 		}
 		var rows [][]string
 		for _, deployment := range page.Deployments {
-			rows = append(rows, []string{deployment.Name, strings.Join(slices.Sorted(maps.Keys(deployment.Services)), ", ")})
+			via := "-"
+			if deployment.Via != nil {
+				via = *deployment.Via
+			}
+			rows = append(rows, []string{deployment.Name, via, strings.Join(slices.Sorted(maps.Keys(deployment.Services)), ", ")})
 		}
-		blocks := []clioutput.Block{clioutput.Table([]string{"DEPLOYMENT", "SERVICES"}, rows, "No deployments.")}
+		blocks := []clioutput.Block{clioutput.Table([]string{"ENVIRONMENT", "VIA", "SERVICES"}, rows, "No environments.")}
 		if page.NextCursor != nil {
 			args := []string{"--project-key=" + key}
 			if limit := flags.Deployment.List.Limit; limit != 50 {
 				args = append(args, "--limit="+strconv.Itoa(limit))
 			}
 			scope := selected.followupScope(ctx, session, team)
-			blocks = append(blocks, scope.nextPage("deployment list", *page.NextCursor, args...))
+			blocks = append(blocks, scope.nextPage("environment list", *page.NextCursor, args...))
 		}
 		return writeResult(output, blocks...)
 	}
-	var deployment controlv1.Deployment
-	switch command {
-	case "deployment create <name>":
-		requestKey := flags.Deployment.Create.IdempotencyKey
-		if requestKey == "" {
-			requestKey, err = randomIdempotencyKey()
-			if err != nil {
-				return err
-			}
-		}
-		deployment, err = control.CreateDeployment(ctx, team, key, requestKey, controlv1.CreateDeploymentRequest{Name: flags.Deployment.Create.Name, Targets: targets})
-	case "deployment show <deployment>":
-		deployment, err = control.GetDeployment(ctx, team, key, flags.Deployment.Show.Deployment)
-	case "deployment update <deployment>", "deployment delete <deployment>":
-		selector := flags.Deployment.Update.Deployment
-		if command == "deployment delete <deployment>" {
-			selector = flags.Deployment.Delete.Deployment
-		}
-		deployment, err = control.GetDeployment(ctx, team, key, selector)
-		if err != nil {
-			return err
-		}
-		if err = validateDeploymentResult(deployment, team, key); err != nil {
-			return err
-		}
-		if command == "deployment delete <deployment>" {
-			if err = control.DeleteDeployment(ctx, team, key, deployment.Id, deployment.Revision); err != nil {
-				return err
-			}
-			if selected.Output == statusOutputJSON {
-				return failure.Wrap("write deployment deletion", failure.OutputUnavailable, json.NewEncoder(output).Encode(struct {
-					ID      string `json:"id"`
-					Deleted bool   `json:"deleted"`
-				}{deployment.Id, true}))
-			}
-			return writeResult(output, clioutput.Line("Deleted deployment "+deployment.Name+"."))
-		}
-		deployment, err = control.UpdateDeployment(ctx, team, key, deployment.Id, deployment.Revision, controlv1.UpdateDeploymentRequest{Targets: targets})
+	selector := flags.Deployment.Show.Deployment
+	if command == "environment remove <environment>" {
+		selector = flags.Deployment.Delete.Deployment
 	}
+	deployment, err := control.GetDeployment(ctx, team, key, selector)
 	if err != nil {
 		return err
 	}
 	if err = validateDeploymentResult(deployment, team, key); err != nil {
 		return err
 	}
+	if deployment.Name != selector && deployment.Id != selector {
+		return failure.Wrap("read environment", failure.ServerResponseInvalid, errors.New("control returned another environment"))
+	}
+	if command == "environment remove <environment>" {
+		if err = control.DeleteDeployment(ctx, team, key, deployment.Id, deployment.Revision); err != nil {
+			return err
+		}
+		if selected.Output == statusOutputJSON {
+			return failure.Wrap("write environment removal", failure.OutputUnavailable, json.NewEncoder(output).Encode(struct {
+				ID      string `json:"id"`
+				Deleted bool   `json:"deleted"`
+			}{deployment.Id, true}))
+		}
+		return writeResult(output, clioutput.Line("Removed environment "+deployment.Name+"."))
+	}
 	if selected.Output == statusOutputJSON {
-		return failure.Wrap("write deployment", failure.OutputUnavailable, json.NewEncoder(output).Encode(deployment))
+		return failure.Wrap("write environment", failure.OutputUnavailable, json.NewEncoder(output).Encode(deployment))
 	}
-	if command == "deployment show <deployment>" {
-		return writeResult(output, deploymentBlock(deployment))
-	}
-	return writeResult(output, clioutput.Line("Saved deployment "+deployment.Name+"."))
+	return writeResult(output, deploymentBlock(deployment))
 }
 
 func validDeploymentSelector(selector string) bool {
@@ -282,11 +175,11 @@ func deploymentProjectKey(ctx context.Context, project projectConfiguration, key
 
 func validateDeploymentResult(deployment controlv1.Deployment, team, project string) error {
 	if deployment.TeamId != team || deployment.ProjectKey != project || !opaqueid.Valid(deployment.Id, "dpl_") || !naming.ValidServiceName(deployment.Name) || deployment.Name == "local" || deployment.Revision < 1 {
-		return failure.Wrap("read deployment", failure.ServerResponseInvalid, errors.New("control returned another or invalid deployment selection"))
+		return failure.Wrap("read environment", failure.ServerResponseInvalid, errors.New("control returned another or invalid environment selection"))
 	}
 	for name, service := range deployment.Services {
 		if !naming.ValidServiceName(name) || !validDeploymentService(service) {
-			return failure.Wrap("read deployment", failure.ServerResponseInvalid, errors.New("control returned an invalid service binding"))
+			return failure.Wrap("read environment", failure.ServerResponseInvalid, errors.New("control returned an invalid service binding"))
 		}
 	}
 	return nil
@@ -306,15 +199,32 @@ func validDeploymentService(service controlv1.DeploymentService) bool {
 }
 
 func deploymentBlock(deployment controlv1.Deployment) clioutput.Block {
-	blocks := []clioutput.Block{clioutput.Fields(clioutput.Field{Label: "ID", Value: deployment.Id}, clioutput.Field{Label: "revision", Value: strconv.FormatInt(deployment.Revision, 10)})}
+	fields := []clioutput.Field{{Label: "Environment", Value: deployment.Name}}
+	if deployment.Via != nil {
+		fields = append(fields, clioutput.Field{Label: "Integration", Value: *deployment.Via})
+	}
+	blocks := []clioutput.Block{clioutput.Fields(fields...)}
+	if len(deployment.Services) == 0 {
+		blocks = append(blocks, clioutput.Line("No services."))
+	}
 	for _, name := range slices.Sorted(maps.Keys(deployment.Services)) {
 		service := deployment.Services[name]
-		fields := []clioutput.Field{{Label: "protocol", Value: string(service.Protocol)}, {Label: "service ID", Value: service.Id}}
+		fields := []clioutput.Field{{Label: "protocol", Value: string(service.Protocol)}}
 		target := deployment.Targets[name]
 		if target.Address != nil {
 			fields = append(fields, clioutput.Field{Label: "target", Value: *target.Address})
 		} else if target.Discovery != nil {
-			fields = append(fields, clioutput.Field{Label: "target", Value: "publisher-side discovery"})
+			discovery := target.Discovery
+			if discovery.Cluster != nil {
+				fields = append(fields, clioutput.Field{Label: string(discovery.Type) + " cluster", Value: *discovery.Cluster})
+			}
+			if discovery.Instance != nil {
+				fields = append(fields, clioutput.Field{Label: "rds instance", Value: *discovery.Instance})
+			}
+			if discovery.Endpoint != nil {
+				fields = append(fields, clioutput.Field{Label: "endpoint", Value: string(*discovery.Endpoint)})
+			}
+			fields = append(fields, clioutput.Field{Label: "region", Value: discovery.Region})
 		}
 		if target.Tls != nil {
 			fields = append(fields, clioutput.Field{Label: "target TLS", Value: "verification enabled"})
@@ -324,57 +234,47 @@ func deploymentBlock(deployment controlv1.Deployment) clioutput.Block {
 		}
 		blocks = append(blocks, clioutput.Section(name, clioutput.Fields(fields...)))
 	}
-	return clioutput.Section(deployment.Name, blocks...)
+	return clioutput.Section("", blocks...)
 }
 
 type namespaceSubcommands struct {
 	Rename deploymentNamespaceRenameCommand
 }
 
-func (a *commandApp) newDeploymentCommand() *cobra.Command {
+func (a *commandApp) newEnvironmentCommand() *cobra.Command {
 	f := a.flags
 	cDeployment := &cobra.Command{
-		Use: "deployment", Short: "Manage saved deployments and their service targets.", GroupID: "deploy",
-		Long: "Inspect a deployment or change where its services connect. Use tnl apply to save a deployment from project configuration.",
+		Use: "environment", Short: "Manage saved environments and their service targets.", GroupID: "deploy",
+		Long: "Inspect and manage saved environments. Use tnl diff NAME to review changes and tnl push NAME to save them.",
 	}
-	cDeploymentRename := &cobra.Command{Use: "rename", Short: "Rename a deployment selector without changing endpoints."}
+	cDeploymentRename := &cobra.Command{Use: "rename", Short: "Rename an environment selector without changing endpoints."}
 	a.leaf(cDeploymentRename, &f.Deployment.Rename, func(call commandCall) error {
 		return runDeploymentRename(call.ctx, f.Deployment.Rename, call.project, a.out, a.errOut)
 	})
 	cDeployment.AddCommand(cDeploymentRename)
-	cDeploymentNamespace := &cobra.Command{Use: "namespace", Short: "Manage a deployment's DNS namespace separately from its selector."}
+	cDeploymentNamespace := &cobra.Command{Use: "namespace", Short: "Manage an environment's DNS namespace separately from its selector."}
 	cDeploymentNamespaceRename := &cobra.Command{
-		Use: "rename", Short: "Move the deployment's service hostnames to a new namespace.",
-		Long: "This changes the service hostnames. Get the current applied revision from tnl status --server-only --deployment NAME --output json. After a lost reply, retry with the same revision, request ID, and arguments.",
+		Use: "rename", Short: "Move the environment's service hostnames to a new namespace.",
+		Long: "This changes the service hostnames. Get the current revision from tnl status --server-only --env NAME --output json. After a lost reply, retry with the same revision, request ID, and arguments.",
 	}
 	a.leaf(cDeploymentNamespaceRename, &f.Deployment.Namespace.Rename, func(call commandCall) error {
 		return runDeploymentNamespaceRename(call.ctx, f.Deployment.Namespace.Rename, call.project, a.out, a.errOut)
 	})
 	cDeploymentNamespace.AddCommand(cDeploymentNamespaceRename)
 	cDeployment.AddCommand(cDeploymentNamespace)
-	cDeploymentCreate := &cobra.Command{Use: "create", Short: "Create a deployment from existing project service declarations."}
-	a.leaf(cDeploymentCreate, &f.Deployment.Create, func(call commandCall) error {
-		return runDeployment(call.ctx, "deployment create <name>", *f, call.project, a.out, a.errOut)
-	})
-	cDeployment.AddCommand(cDeploymentCreate)
-	cDeploymentList := &cobra.Command{Use: "list", Short: "List deployments in the selected project."}
+	cDeploymentList := &cobra.Command{Use: "list", Short: "List environments in the selected project."}
 	a.leaf(cDeploymentList, &f.Deployment.List, func(call commandCall) error {
-		return runDeployment(call.ctx, "deployment list", *f, call.project, a.out, a.errOut)
+		return runDeployment(call.ctx, "environment list", *f, call.project, a.out, a.errOut)
 	})
 	cDeployment.AddCommand(cDeploymentList)
-	cDeploymentShow := &cobra.Command{Use: "show", Short: "Show one saved deployment by name or ID."}
+	cDeploymentShow := &cobra.Command{Use: "show", Short: "Show one saved environment by name or ID."}
 	a.leaf(cDeploymentShow, &f.Deployment.Show, func(call commandCall) error {
-		return runDeployment(call.ctx, "deployment show <deployment>", *f, call.project, a.out, a.errOut)
+		return runDeployment(call.ctx, "environment show <environment>", *f, call.project, a.out, a.errOut)
 	})
 	cDeployment.AddCommand(cDeploymentShow)
-	cDeploymentUpdate := &cobra.Command{Use: "update", Short: "Change the target addresses of existing services."}
-	a.leaf(cDeploymentUpdate, &f.Deployment.Update, func(call commandCall) error {
-		return runDeployment(call.ctx, "deployment update <deployment>", *f, call.project, a.out, a.errOut)
-	})
-	cDeployment.AddCommand(cDeploymentUpdate)
-	cDeploymentDelete := &cobra.Command{Use: "delete", Short: "Delete a saved deployment."}
+	cDeploymentDelete := &cobra.Command{Use: "remove", Short: "Remove a saved environment."}
 	a.leaf(cDeploymentDelete, &f.Deployment.Delete, func(call commandCall) error {
-		return runDeployment(call.ctx, "deployment delete <deployment>", *f, call.project, a.out, a.errOut)
+		return runDeployment(call.ctx, "environment remove <environment>", *f, call.project, a.out, a.errOut)
 	})
 	cDeployment.AddCommand(cDeploymentDelete)
 	return cDeployment

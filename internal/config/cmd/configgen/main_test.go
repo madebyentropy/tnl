@@ -19,16 +19,15 @@ func TestSchemaInventoryAndCloudSelectorBounds(t *testing.T) {
 	}
 	for _, protocol := range []string{"postgres", "mysql", "kubernetes"} {
 		for _, variant := range targetSchema(protocol).OneOf {
-			kind, _ := variant.Properties.Get("type")
-			if kind.Const != "eks" && kind.Const != "rds" {
+			if variant.Type != "object" || !slices.Contains([]string{"eks", "rds_instance", "rds_cluster"}, variant.Required[0]) {
 				continue
 			}
 			region, _ := variant.Properties.Get("region")
 			if region.Pattern != config.AWSRegionPattern || region.MaxLength == nil || *region.MaxLength != 32 {
 				t.Fatal("cloud region metadata", region)
 			}
-			name, _ := variant.Properties.Get("cluster")
-			if kind.Const == "rds" && name != jsonschema.FalseSchema && (name.Pattern != config.RDSNamePattern || name.Not == nil) {
+			name, _ := variant.Properties.Get(variant.Required[0])
+			if protocol != "kubernetes" && (name.Pattern != config.RDSNamePattern || name.Not == nil) {
 				t.Fatal("RDS name metadata", name)
 			}
 		}
@@ -74,27 +73,26 @@ func TestSchemaSourceScopesServerAndTeamToProject(t *testing.T) {
 	if tnl == nil {
 		t.Fatal("project definition is missing")
 	}
-	for _, property := range []string{"server", "team", "services"} {
+	for _, property := range []string{"server", "team", "environments"} {
 		if _, found := tnl.Properties.Get(property); !found {
 			t.Fatalf("TNL property %q is missing", property)
 		}
 	}
-	services := schemaForType(reflect.TypeOf(map[string]config.ServiceDeclaration{}))
+	services := schemaForType(reflect.TypeOf(map[string]config.Binding{}))
 	if services.MaxProperties != nil || services.PropertyNames == nil ||
 		services.PropertyNames.Pattern == "" || services.AdditionalProperties == nil {
 		t.Fatalf("services schema = %#v", services)
 	}
-	serviceSchema := services.AdditionalProperties
-	if _, found := serviceSchema.Properties.Get("directory"); found {
+	binding := services.AdditionalProperties.OneOf[0]
+	if _, found := binding.Properties.Get("directory"); found {
 		t.Fatal("removed service directory is still exposed")
 	}
-	binding := deploymentBindingSchema().OneOf[0]
-	http, _ := binding.Properties.Get("http")
+	http := httpSettingsSchema()
 	if paths, found := http.Properties.Get("paths"); !found || paths.AdditionalProperties == nil || len(paths.AdditionalProperties.OneOf) != 2 {
 		t.Fatalf("service path mount schema = %#v", paths)
 	}
 	for _, property := range []string{"server", "team"} {
-		if _, found := serviceSchema.Properties.Get(property); found {
+		if _, found := binding.Properties.Get(property); found {
 			t.Fatalf("service %s property must be project-wide", property)
 		}
 	}
@@ -143,26 +141,36 @@ func TestSchemaSourceScopesServerAndTeamToProject(t *testing.T) {
 	}
 }
 
-func TestServiceSchemaKeepsDeclarationsSeparateFromBindings(t *testing.T) {
-	deployments := schemaForType(reflect.TypeOf(map[string]config.Deployment{}))
-	preferences, found := deployments.AdditionalProperties.Properties.Get("preferred_regions")
+func TestEnvironmentSchemaRequiresIntegrationAndOneProtocol(t *testing.T) {
+	environments := schemaForType(reflect.TypeOf(map[string]config.Environment{}))
+	local, ok := environments.Properties.Get("local")
+	if !ok || local.AdditionalProperties != jsonschema.FalseSchema || !slices.Equal(environments.AdditionalProperties.Required, []string{"via"}) {
+		t.Fatal("only remote environments must require via")
+	}
+	if _, found := local.Properties.Get("via"); found {
+		t.Fatal("local cannot assign an integration")
+	}
+	preferences, found := environments.AdditionalProperties.Properties.Get("preferred_regions")
 	if !found || preferences.MaxItems == nil || *preferences.MaxItems != region.MaxPreferences || !preferences.UniqueItems || preferences.Items.Type != "string" {
 		t.Fatal("saved deployment preferences lost their schema", preferences)
 	}
-	if public, found := deployments.AdditionalProperties.Properties.Get("public"); !found || public != jsonschema.FalseSchema {
+	if public, found := environments.AdditionalProperties.Properties.Get("public"); !found || public != jsonschema.FalseSchema {
 		t.Fatal("deployment schema allows reachability outside a service binding")
 	}
-	declaration := servicesSchema().AdditionalProperties
-	for _, field := range []string{"private", "public_url", "target", "tls", "name", "deployment", "http"} {
-		if _, found := declaration.Properties.Get(field); found {
-			t.Fatalf("logical service permits deployment field %s", field)
+	protocols := []string{"http", "tcp", "postgres", "mysql", "kubernetes"}
+	if len(bindingSchema().OneOf) != len(protocols) {
+		t.Fatal("missing protocol variant")
+	}
+	for i, binding := range bindingSchema().OneOf {
+		if !slices.Equal(binding.Required, []string{protocols[i]}) {
+			t.Fatal("binding must require exactly one protocol", binding.Required)
 		}
-	}
-	protocol, found := declaration.Properties.Get("protocol")
-	if !found || protocol.Default != "http" || len(protocol.Enum) != 5 || len(declaration.Required) != 0 {
-		t.Fatal("logical protocol lost HTTP inference or supported protocols")
-	}
-	for _, binding := range deploymentBindingSchema().OneOf {
+		for _, other := range protocols {
+			target, found := binding.Properties.Get(other)
+			if !found || (target == jsonschema.FalseSchema) != (other != protocols[i]) {
+				t.Fatalf("%s binding has wrong %s selection", protocols[i], other)
+			}
+		}
 		if name, found := binding.Properties.Get("name"); !found || name.Pattern == "" {
 			t.Fatal("explicit endpoint name must be validated")
 		}
@@ -175,7 +183,10 @@ func TestServiceSchemaKeepsDeclarationsSeparateFromBindings(t *testing.T) {
 		if policy, found := binding.Properties.Get("require_post_quantum"); !found || policy.Type != "boolean" || policy.Default != config.VisitorPostQuantumRequired(nil) {
 			t.Fatal("binding schema lost the strict visitor TLS default")
 		}
-		for _, field := range []string{"hostname", "publisher_alias_parent", "certificate_scope", "domain", "ephemeral", "require_post_quantum", "traffic"} {
+		if _, ok := binding.Properties.Get("publisher_addresses"); ok != (protocols[i] == "http") {
+			t.Fatal("publisher addresses require HTTP")
+		}
+		for _, field := range []string{"hostname", "domain", "ephemeral", "require_post_quantum", "traffic"} {
 			if _, found := binding.Properties.Get(field); !found {
 				t.Fatalf("binding lost direct field %s", field)
 			}
@@ -189,23 +200,22 @@ func TestServiceSchemaKeepsDeclarationsSeparateFromBindings(t *testing.T) {
 func TestSchemaHasDisjointTargetsAndNoRetiredPublicFields(t *testing.T) {
 	reflector := &jsonschema.Reflector{Anonymous: true, ExpandedStruct: true, RequiredFromJSONSchemaTags: true, Mapper: schemaForType}
 	schema := reflector.Reflect(config.Document{})
-	for _, key := range []string{"publish", "readiness", "public_url", "traffic", "hostname", "domain", "ephemeral", "require_post_quantum"} {
+	for _, key := range []string{"services", "deployments", "publish", "readiness", "public_url", "traffic", "hostname", "domain", "ephemeral", "require_post_quantum"} {
 		if _, found := schema.Definitions["Project"].Properties.Get(key); found {
 			t.Fatalf("retired root %s is generated", key)
 		}
 	}
-	service := deploymentBindingSchema().OneOf[0]
-	for _, key := range []string{"publish", "readiness", "paths", "directory", "public_url", "limits", "open"} {
+	service := bindingSchema().OneOf[0]
+	for _, key := range []string{"publisher_alias_parent", "certificate_scope", "publish", "readiness", "paths", "directory", "public_url", "limits", "open"} {
 		if _, found := service.Properties.Get(key); found {
 			t.Fatalf("retired service %s is generated", key)
 		}
 	}
-	target := deploymentBindingSchema()
-	if len(target.OneOf) != 7 {
-		t.Fatal("target variants are not disjoint")
-	}
-	for _, variant := range target.OneOf {
-		kind, _ := variant.Properties.Get("type")
+	for _, variant := range targetSchema("http").OneOf {
+		if variant.Type != "object" {
+			continue
+		}
+		kind := variant.Required[0]
 		if _, found := variant.Properties.Get("target_security"); found {
 			t.Fatal("project target policy must live under tls")
 		}
@@ -217,30 +227,24 @@ func TestSchemaHasDisjointTargetsAndNoRetiredPublicFields(t *testing.T) {
 		if !found || compatibility.Type != "boolean" {
 			t.Fatal("target TLS lost classical compatibility")
 		}
-		if kind.Const == "eks" || kind.Const == "rds" {
-			if tls.OneOf[0].Const != true || tls.OneOf[1].Properties.Len() != 1 {
-				t.Fatal("cloud targets must retain discovered trust and reject plaintext")
-			}
-		}
-		if kind.Const == "compose" && (slices.Contains(variant.Required, "project") || slices.Contains(variant.Required, "file") || !slices.Contains(variant.Required, "service") || !slices.Contains(variant.Required, "port")) {
+		if kind == "compose" && (slices.Contains(variant.Required, "project") || slices.Contains(variant.Required, "file") || !slices.Contains(variant.Required, "port")) {
 			t.Fatalf("Compose target required fields = %v", variant.Required)
 		}
-		if kind.Const == "app" {
-			for _, field := range []string{"address", "project", "file", "service", "port", "container"} {
+		if kind == "app" {
+			for _, field := range []string{"address", "project", "file", "compose", "port", "docker"} {
 				if value, found := variant.Properties.Get(field); !found || value != jsonschema.FalseSchema {
 					t.Fatalf("app target permits %s", field)
 				}
 			}
 		}
-		if kind.Const == "compose" || kind.Const == "docker" {
+		if kind == "compose" || kind == "docker" {
 			port, found := variant.Properties.Get("port")
 			if !found || port.Minimum != "1" || port.Maximum != "65535" {
 				t.Fatal("private port bounds missing")
 			}
 		}
 	}
-	http, _ := service.Properties.Get("http")
-	if _, found := http.Properties.Get("open"); !found {
+	if _, found := httpSettingsSchema().Properties.Get("open"); !found {
 		t.Fatal("browser opening is missing from HTTP settings")
 	}
 	traffic, _ := service.Properties.Get("traffic")
@@ -267,39 +271,47 @@ func TestSchemaHasDisjointTargetsAndNoRetiredPublicFields(t *testing.T) {
 	}
 }
 
-func TestDeploymentSchemaRetainsTargetTLSAndDisjointDiscovery(t *testing.T) {
-	for _, variant := range deploymentBindingSchema().OneOf {
-		kind, _ := variant.Properties.Get("type")
-		if slices.Contains(variant.Required, "type") != (kind.Const != "app" && kind.Const != "address") {
-			t.Fatal("target inference is not limited to app/address")
+func TestEnvironmentSchemaRetainsTargetTLSAndDisjointDiscovery(t *testing.T) {
+	for protocol, want := range map[string][]string{
+		"tcp":        {"address", "compose", "docker"},
+		"http":       {"app", "address", "compose", "docker"},
+		"kubernetes": {"address", "eks"},
+		"postgres":   {"address", "compose", "docker", "rds_instance", "rds_cluster"},
+		"mysql":      {"address", "compose", "docker", "rds_instance", "rds_cluster"},
+	} {
+		var got []string
+		for _, variant := range targetSchema(protocol).OneOf {
+			if variant.Type != "object" {
+				continue
+			}
+			kind := variant.Required[0]
+			got = append(got, kind)
+			tls, _ := variant.Properties.Get("tls")
+			if tls == nil || len(tls.OneOf) != 2 || tls.OneOf[0].Type != "boolean" || tls.OneOf[1].AdditionalProperties != jsonschema.FalseSchema {
+				t.Fatal("target TLS must accept booleans and a closed object for every supported target")
+			}
+			if kind == "eks" || strings.HasPrefix(kind, "rds_") {
+				ca, _ := tls.OneOf[1].Properties.Get("ca")
+				hostname, _ := tls.OneOf[1].Properties.Get("hostname")
+				if tls.OneOf[0].Const != true || ca != jsonschema.FalseSchema || hostname != jsonschema.FalseSchema {
+					t.Fatal("cloud target must discover its own trust")
+				}
+				if slices.Contains(variant.Required, "region") {
+					t.Fatal("remote discovery can use the integration's region")
+				}
+			}
+			if _, found := tls.OneOf[1].Properties.Get("mode"); found {
+				t.Fatal("protocol must select negotiation without a second mode")
+			}
+			for _, field := range []string{"address", "app", "compose", "docker", "rds_instance", "rds_cluster", "eks"} {
+				value, found := variant.Properties.Get(field)
+				if !found || (value == jsonschema.FalseSchema) != (field != kind) {
+					t.Fatalf("%s target has wrong %s selector", kind, field)
+				}
+			}
 		}
-		tls, _ := variant.Properties.Get("tls")
-		if tls == nil || len(tls.OneOf) != 2 || tls.OneOf[0].Type != "boolean" || tls.OneOf[1].AdditionalProperties != jsonschema.FalseSchema {
-			t.Fatal("target TLS must accept booleans and a closed object for every supported target")
-		}
-		if kind.Const == "eks" || kind.Const == "rds" {
-			if tls.OneOf[0].Const != true || tls.OneOf[1].Properties.Len() != 1 {
-				t.Fatal("cloud target must discover its own trust")
-			}
-			if kind.Const == "rds" && slices.Contains(variant.Required, "instance") == slices.Contains(variant.Required, "cluster") {
-				t.Fatal("RDS discovery must select exactly one resource")
-			}
-			continue
-		}
-		if _, found := tls.OneOf[1].Properties.Get("mode"); found {
-			t.Fatal("protocol must select negotiation without a second mode")
-		}
-		for _, field := range []string{"address", "project", "file", "service", "port", "container", "tls"} {
-			value, found := variant.Properties.Get(field)
-			if !found {
-				t.Fatalf("%s target needs an explicit allowed or forbidden %s field", kind.Const, field)
-			}
-			if field == "container" && kind.Const != "docker" && value != jsonschema.FalseSchema {
-				t.Fatal("non-Docker target permits container")
-			}
-			if field == "address" && kind.Const != "address" && value != jsonschema.FalseSchema {
-				t.Fatal("non-address target permits address")
-			}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s targets = %v, want %v", protocol, got, want)
 		}
 	}
 }

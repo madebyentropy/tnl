@@ -27,8 +27,13 @@ func TestPythonFacadePortableSourceShapeAndStrictMypy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			postgres, tcp, mysql, kubernetes := "postgres", "tcp", "mysql", "kubernetes"
-			configuration := config.Project{Services: map[string]config.ServiceDeclaration{"database": {Protocol: &postgres}, "web": {}, "stream": {Protocol: &tcp}, "mysql": {Protocol: &mysql}, "cluster": {Protocol: &kubernetes}}}
+			db := config.Binding{Postgres: &config.ProtocolTarget{Address: new(config.Target("localhost:5432"))}}
+			configuration := config.Project{Environments: map[string]config.Environment{"local": {Services: map[string]config.Binding{
+				"database": db, "web": {HTTP: &config.ProtocolTarget{App: new(true)}},
+				"stream":  {TCP: &config.ProtocolTarget{Address: new(config.Target("localhost:22"))}},
+				"mysql":   {MySQL: &config.ProtocolTarget{Address: new(config.Target("localhost:3306"))}},
+				"cluster": {Kubernetes: &config.ProtocolTarget{Address: new(config.Target("https://cluster.internal"))}},
+			}}}}
 			path := "tnl.yml"
 			usage := `from typing import Literal, assert_type
 import tnl as native
@@ -54,7 +59,7 @@ async def use() -> None:
     await production.aclose()
 `
 			if scenario == "single" {
-				configuration.Services = map[string]config.ServiceDeclaration{"database": {Protocol: &postgres}}
+				configuration.Environments["local"] = config.Environment{Services: map[string]config.Binding{"database": db}}
 				usage = `from typing import assert_type
 import tnl as native
 from tnl_project import create_client, deployment, services
@@ -68,7 +73,7 @@ async def use() -> None:
 `
 			}
 			if scenario == "empty" {
-				configuration.Services = map[string]config.ServiceDeclaration{}
+				configuration.Environments = nil
 				usage = "from tnl_project import create_client, deployment, services\nassert not services\nproduction = deployment(create_client(project=\"team/project\"), \"production\")\nasync def use() -> None:\n    await production.connect(\"missing\")  # type: ignore[arg-type]\n    await production.connect(name=\"missing\")  # type: ignore[arg-type]\n    production.client(name=\"missing\", create=lambda _: object(), close=lambda _: None)  # type: ignore[arg-type]\n"
 			}
 			if scenario == "factory" {
@@ -233,9 +238,8 @@ func TestPythonFacadeRejectsSymlinks(t *testing.T) {
 }
 
 func TestPythonFacadeContainsNamesAndProtocolsOnly(t *testing.T) {
-	protocol := "postgres"
 	address := config.Target("secret-target:5432")
-	configuration := config.Project{Services: map[string]config.ServiceDeclaration{"database": {Protocol: &protocol}}, Deployments: map[string]config.Deployment{"production": {Targets: map[string]config.DeploymentBinding{"database": {ServiceTarget: config.ServiceTarget{Address: &address}}}}}}
+	configuration := config.Project{Environments: map[string]config.Environment{"production": {Via: new("office"), Services: map[string]config.Binding{"database": {Postgres: &config.ProtocolTarget{Address: &address}}}}}}
 	files, err := PythonFacade(configuration, "/private/checkout/tnl.yml")
 	if err != nil {
 		t.Fatal(err)

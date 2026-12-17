@@ -20,12 +20,23 @@ const keys = parseJSON(
   z.record(z.string(), z.string()),
   "configuration key mappings",
 );
-const client = {
+const client: Record<string, unknown> = {
   ...parseValue(schema.$defs.Project, schemaObject, "project schema"),
   $schema: schema.$schema,
   $defs: schema.$defs,
 };
 renameProperties(client, keys);
+
+// a string index signature cannot exclude the literal "local". generate
+// the shared shape here; defineConfig checks via against each inferred key.
+const fields = parseValue(client.properties, schemaObject, "project properties");
+const environments = parseValue(fields.environments, schemaObject, "environments");
+const environment = parseValue(environments.additionalProperties, schemaObject, "environment");
+delete environment.required;
+delete environments.properties;
+environments.additionalProperties = environment;
+fields.environments = environments;
+client.properties = fields;
 
 const generated = await compile(client, "TnlConfig", {
   bannerComment: "",

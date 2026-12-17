@@ -23,57 +23,19 @@ export interface TnlConfig {
   feedback?: boolean;
   oauth?: boolean;
   inspection?: Inspection;
-  services?: {
+  environments?: {
     [k: string]:
       | {
-          protocol?: "http" | "tcp" | "mysql" | "postgres" | "kubernetes";
-        }
-      | undefined;
-  };
-  deployments?: {
-    [k: string]:
-      | {
+          via?: string;
           description?: string;
           domain?: string;
           public?: never;
-          targets?: {
+          services?: {
             [k: string]:
               | {
-                  type?: "app";
-                  /**
-                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
-                   */
-                  tls?:
-                    | boolean
-                    | {
-                        /**
-                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                         */
-                        hostname?: string;
-                        /**
-                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                         */
-                        ca?: string;
-                        /**
-                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
-                         */
-                        allowClassical?: boolean;
-                      };
-                  address?: never;
-                  project?: never;
-                  file?: never;
-                  service?: never;
-                  port?: never;
-                  container?: never;
-                  region?: never;
-                  cluster?: never;
-                  instance?: never;
-                  endpoint?: never;
                   name?: string;
                   auth?: never;
-                  access?: {
-                    team: true;
-                  };
+                  access?: "team";
                   /**
                    * Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only.
                    */
@@ -102,129 +64,446 @@ export interface TnlConfig {
                     totalUploadBytes?: number;
                     uploadBytes?: number;
                   };
-                  http?: {
-                    /**
-                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
-                     */
-                    routing?: "round-robin" | "regional";
-                    access?:
-                      | ("restricted" | "anonymous")
-                      | {
-                          mode?: "restricted" | "anonymous";
-                          /**
-                           * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
-                           *
-                           * @minItems 1
-                           */
-                          ip?: [string, ...string[]];
+                  tcp?: never;
+                  postgres?: never;
+                  mysql?: never;
+                  kubernetes?: never;
+                  http:
+                    | string
+                    | number
+                    | {
+                        app: true;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        /**
+                         * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                         */
+                        routing?: "round-robin" | "regional";
+                        access?:
+                          | ("restricted" | "anonymous")
+                          | {
+                              mode?: "restricted" | "anonymous";
+                              /**
+                               * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
+                               *
+                               * @minItems 1
+                               */
+                              ip?: [string, ...string[]];
+                            };
+                        limits?: {
+                          total?: number;
+                          concurrency?: number;
+                          rate?: {
+                            count?: number;
+                            per?: TnlRatePeriod;
+                            burst?: number;
+                          };
                         };
-                    limits?: {
-                      total?: number;
-                      concurrency?: number;
-                      rate?: {
-                        count?: number;
-                        per?: TnlRatePeriod;
-                        burst?: number;
+                        /**
+                         * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
+                         */
+                        cache?: {
+                          /**
+                           * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
+                           */
+                          enabled?: boolean;
+                          /**
+                           * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
+                           */
+                          maxBytes?: number;
+                          /**
+                           * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
+                           */
+                          maxEntries?: number;
+                          /**
+                           * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
+                           */
+                          maxEntryBytes?: number;
+                        };
+                        /**
+                         * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
+                         */
+                        readiness?: {
+                          path: string;
+                        };
+                        open?: boolean;
+                        /**
+                         * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
+                         */
+                        paths?: {
+                          [k: string]:
+                            | string
+                            | {
+                                service: string;
+                                stripPrefix?: boolean;
+                              }
+                            | undefined;
+                        };
+                        /**
+                         * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
+                         */
+                        exposePath?: boolean;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                        /**
+                         * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
+                         */
+                        requestBodyIdleTimeout?: TnlRatePeriod;
+                      }
+                    | {
+                        address: string | number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        /**
+                         * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                         */
+                        routing?: "round-robin" | "regional";
+                        access?:
+                          | ("restricted" | "anonymous")
+                          | {
+                              mode?: "restricted" | "anonymous";
+                              /**
+                               * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
+                               *
+                               * @minItems 1
+                               */
+                              ip?: [string, ...string[]];
+                            };
+                        limits?: {
+                          total?: number;
+                          concurrency?: number;
+                          rate?: {
+                            count?: number;
+                            per?: TnlRatePeriod;
+                            burst?: number;
+                          };
+                        };
+                        /**
+                         * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
+                         */
+                        cache?: {
+                          /**
+                           * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
+                           */
+                          enabled?: boolean;
+                          /**
+                           * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
+                           */
+                          maxBytes?: number;
+                          /**
+                           * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
+                           */
+                          maxEntries?: number;
+                          /**
+                           * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
+                           */
+                          maxEntryBytes?: number;
+                        };
+                        /**
+                         * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
+                         */
+                        readiness?: {
+                          path: string;
+                        };
+                        open?: boolean;
+                        /**
+                         * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
+                         */
+                        paths?: {
+                          [k: string]:
+                            | string
+                            | {
+                                service: string;
+                                stripPrefix?: boolean;
+                              }
+                            | undefined;
+                        };
+                        /**
+                         * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
+                         */
+                        exposePath?: boolean;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                        /**
+                         * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
+                         */
+                        requestBodyIdleTimeout?: TnlRatePeriod;
+                      }
+                    | {
+                        project?: string;
+                        file?: string;
+                        compose: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        /**
+                         * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                         */
+                        routing?: "round-robin" | "regional";
+                        access?:
+                          | ("restricted" | "anonymous")
+                          | {
+                              mode?: "restricted" | "anonymous";
+                              /**
+                               * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
+                               *
+                               * @minItems 1
+                               */
+                              ip?: [string, ...string[]];
+                            };
+                        limits?: {
+                          total?: number;
+                          concurrency?: number;
+                          rate?: {
+                            count?: number;
+                            per?: TnlRatePeriod;
+                            burst?: number;
+                          };
+                        };
+                        /**
+                         * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
+                         */
+                        cache?: {
+                          /**
+                           * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
+                           */
+                          enabled?: boolean;
+                          /**
+                           * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
+                           */
+                          maxBytes?: number;
+                          /**
+                           * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
+                           */
+                          maxEntries?: number;
+                          /**
+                           * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
+                           */
+                          maxEntryBytes?: number;
+                        };
+                        /**
+                         * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
+                         */
+                        readiness?: {
+                          path: string;
+                        };
+                        open?: boolean;
+                        /**
+                         * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
+                         */
+                        paths?: {
+                          [k: string]:
+                            | string
+                            | {
+                                service: string;
+                                stripPrefix?: boolean;
+                              }
+                            | undefined;
+                        };
+                        /**
+                         * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
+                         */
+                        exposePath?: boolean;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                        /**
+                         * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
+                         */
+                        requestBodyIdleTimeout?: TnlRatePeriod;
+                      }
+                    | {
+                        docker: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        /**
+                         * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                         */
+                        routing?: "round-robin" | "regional";
+                        access?:
+                          | ("restricted" | "anonymous")
+                          | {
+                              mode?: "restricted" | "anonymous";
+                              /**
+                               * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
+                               *
+                               * @minItems 1
+                               */
+                              ip?: [string, ...string[]];
+                            };
+                        limits?: {
+                          total?: number;
+                          concurrency?: number;
+                          rate?: {
+                            count?: number;
+                            per?: TnlRatePeriod;
+                            burst?: number;
+                          };
+                        };
+                        /**
+                         * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
+                         */
+                        cache?: {
+                          /**
+                           * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
+                           */
+                          enabled?: boolean;
+                          /**
+                           * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
+                           */
+                          maxBytes?: number;
+                          /**
+                           * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
+                           */
+                          maxEntries?: number;
+                          /**
+                           * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
+                           */
+                          maxEntryBytes?: number;
+                        };
+                        /**
+                         * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
+                         */
+                        readiness?: {
+                          path: string;
+                        };
+                        open?: boolean;
+                        /**
+                         * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
+                         */
+                        paths?: {
+                          [k: string]:
+                            | string
+                            | {
+                                service: string;
+                                stripPrefix?: boolean;
+                              }
+                            | undefined;
+                        };
+                        /**
+                         * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
+                         */
+                        exposePath?: boolean;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                        /**
+                         * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
+                         */
+                        requestBodyIdleTimeout?: TnlRatePeriod;
                       };
-                    };
-                    /**
-                     * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
-                     */
-                    cache?: {
-                      /**
-                       * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
-                       */
-                      enabled?: boolean;
-                      /**
-                       * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
-                       */
-                      maxBytes?: number;
-                      /**
-                       * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
-                       */
-                      maxEntries?: number;
-                      /**
-                       * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
-                       */
-                      maxEntryBytes?: number;
-                    };
-                    /**
-                     * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
-                     */
-                    readiness?: {
-                      path: string;
-                    };
-                    open?: boolean;
-                    /**
-                     * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
-                     */
-                    paths?: {
-                      [k: string]:
-                        | string
-                        | {
-                            service: string;
-                            stripPrefix?: boolean;
-                          }
-                        | undefined;
-                    };
-                    /**
-                     * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
-                     */
-                    exposePath?: boolean;
-                    /**
-                     * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
-                     */
-                    requestBodyIdleTimeout?: TnlRatePeriod;
-                  };
                   /**
-                   * Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree.
+                   * Give each publisher a hostname under publishers.<hostname>. Requires a public HTTP service and wildcard DNS.
                    */
-                  certificateScope?: string;
-                  /**
-                   * Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate.
-                   */
-                  publisherAliasParent?: string;
+                  publisherAddresses?: boolean;
                   /**
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
                 }
               | {
-                  type?: "address";
-                  address: string | number;
-                  /**
-                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
-                   */
-                  tls?:
-                    | boolean
-                    | {
-                        /**
-                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                         */
-                        hostname?: string;
-                        /**
-                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                         */
-                        ca?: string;
-                        /**
-                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
-                         */
-                        allowClassical?: boolean;
-                      };
-                  project?: never;
-                  file?: never;
-                  service?: never;
-                  port?: never;
-                  container?: never;
-                  region?: never;
-                  cluster?: never;
-                  instance?: never;
-                  endpoint?: never;
                   name?: string;
                   auth?: never;
-                  access?: {
-                    team: true;
-                  };
+                  access?: "team";
                   /**
                    * Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only.
                    */
@@ -253,129 +532,121 @@ export interface TnlConfig {
                     totalUploadBytes?: number;
                     uploadBytes?: number;
                   };
-                  http?: {
-                    /**
-                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
-                     */
-                    routing?: "round-robin" | "regional";
-                    access?:
-                      | ("restricted" | "anonymous")
-                      | {
-                          mode?: "restricted" | "anonymous";
-                          /**
-                           * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
-                           *
-                           * @minItems 1
-                           */
-                          ip?: [string, ...string[]];
-                        };
-                    limits?: {
-                      total?: number;
-                      concurrency?: number;
-                      rate?: {
-                        count?: number;
-                        per?: TnlRatePeriod;
-                        burst?: number;
+                  http?: never;
+                  postgres?: never;
+                  mysql?: never;
+                  kubernetes?: never;
+                  tcp:
+                    | string
+                    | number
+                    | {
+                        address: string | number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        project?: string;
+                        file?: string;
+                        compose: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        docker: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
                       };
-                    };
-                    /**
-                     * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
-                     */
-                    cache?: {
-                      /**
-                       * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
-                       */
-                      enabled?: boolean;
-                      /**
-                       * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
-                       */
-                      maxBytes?: number;
-                      /**
-                       * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
-                       */
-                      maxEntries?: number;
-                      /**
-                       * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
-                       */
-                      maxEntryBytes?: number;
-                    };
-                    /**
-                     * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
-                     */
-                    readiness?: {
-                      path: string;
-                    };
-                    open?: boolean;
-                    /**
-                     * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
-                     */
-                    paths?: {
-                      [k: string]:
-                        | string
-                        | {
-                            service: string;
-                            stripPrefix?: boolean;
-                          }
-                        | undefined;
-                    };
-                    /**
-                     * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
-                     */
-                    exposePath?: boolean;
-                    /**
-                     * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
-                     */
-                    requestBodyIdleTimeout?: TnlRatePeriod;
-                  };
-                  /**
-                   * Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree.
-                   */
-                  certificateScope?: string;
-                  /**
-                   * Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate.
-                   */
-                  publisherAliasParent?: string;
                   /**
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
                 }
               | {
-                  type: "compose";
-                  project?: string;
-                  file?: string;
-                  service: string;
-                  port: number;
-                  /**
-                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
-                   */
-                  tls?:
-                    | boolean
-                    | {
-                        /**
-                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                         */
-                        hostname?: string;
-                        /**
-                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                         */
-                        ca?: string;
-                        /**
-                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
-                         */
-                        allowClassical?: boolean;
-                      };
-                  address?: never;
-                  container?: never;
-                  region?: never;
-                  cluster?: never;
-                  instance?: never;
-                  endpoint?: never;
                   name?: string;
                   auth?: never;
-                  access?: {
-                    team: true;
-                  };
+                  access?: "team";
                   /**
                    * Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only.
                    */
@@ -404,129 +675,175 @@ export interface TnlConfig {
                     totalUploadBytes?: number;
                     uploadBytes?: number;
                   };
-                  http?: {
-                    /**
-                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
-                     */
-                    routing?: "round-robin" | "regional";
-                    access?:
-                      | ("restricted" | "anonymous")
-                      | {
-                          mode?: "restricted" | "anonymous";
-                          /**
-                           * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
-                           *
-                           * @minItems 1
-                           */
-                          ip?: [string, ...string[]];
-                        };
-                    limits?: {
-                      total?: number;
-                      concurrency?: number;
-                      rate?: {
-                        count?: number;
-                        per?: TnlRatePeriod;
-                        burst?: number;
+                  http?: never;
+                  tcp?: never;
+                  mysql?: never;
+                  kubernetes?: never;
+                  postgres:
+                    | string
+                    | number
+                    | {
+                        address: string | number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        project?: string;
+                        file?: string;
+                        compose: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        docker: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        region?: string;
+                        endpoint?: "writer";
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | true
+                          | {
+                              ca?: never;
+                              hostname?: never;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        eks?: never;
+                        rdsCluster?: never;
+                        rdsInstance: string;
+                      }
+                    | {
+                        region?: string;
+                        endpoint?: "writer" | "reader";
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | true
+                          | {
+                              ca?: never;
+                              hostname?: never;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        eks?: never;
+                        rdsCluster: string;
+                        rdsInstance?: never;
                       };
-                    };
-                    /**
-                     * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
-                     */
-                    cache?: {
-                      /**
-                       * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
-                       */
-                      enabled?: boolean;
-                      /**
-                       * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
-                       */
-                      maxBytes?: number;
-                      /**
-                       * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
-                       */
-                      maxEntries?: number;
-                      /**
-                       * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
-                       */
-                      maxEntryBytes?: number;
-                    };
-                    /**
-                     * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
-                     */
-                    readiness?: {
-                      path: string;
-                    };
-                    open?: boolean;
-                    /**
-                     * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
-                     */
-                    paths?: {
-                      [k: string]:
-                        | string
-                        | {
-                            service: string;
-                            stripPrefix?: boolean;
-                          }
-                        | undefined;
-                    };
-                    /**
-                     * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
-                     */
-                    exposePath?: boolean;
-                    /**
-                     * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
-                     */
-                    requestBodyIdleTimeout?: TnlRatePeriod;
-                  };
-                  /**
-                   * Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree.
-                   */
-                  certificateScope?: string;
-                  /**
-                   * Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate.
-                   */
-                  publisherAliasParent?: string;
                   /**
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
                 }
               | {
-                  type: "docker";
-                  container: string;
-                  port: number;
-                  /**
-                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
-                   */
-                  tls?:
-                    | boolean
-                    | {
-                        /**
-                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                         */
-                        hostname?: string;
-                        /**
-                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                         */
-                        ca?: string;
-                        /**
-                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
-                         */
-                        allowClassical?: boolean;
-                      };
-                  address?: never;
-                  project?: never;
-                  file?: never;
-                  service?: never;
-                  region?: never;
-                  cluster?: never;
-                  instance?: never;
-                  endpoint?: never;
                   name?: string;
                   auth?: never;
-                  access?: {
-                    team: true;
-                  };
+                  access?: "team";
                   /**
                    * Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only.
                    */
@@ -555,121 +872,175 @@ export interface TnlConfig {
                     totalUploadBytes?: number;
                     uploadBytes?: number;
                   };
-                  http?: {
-                    /**
-                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
-                     */
-                    routing?: "round-robin" | "regional";
-                    access?:
-                      | ("restricted" | "anonymous")
-                      | {
-                          mode?: "restricted" | "anonymous";
-                          /**
-                           * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
-                           *
-                           * @minItems 1
-                           */
-                          ip?: [string, ...string[]];
-                        };
-                    limits?: {
-                      total?: number;
-                      concurrency?: number;
-                      rate?: {
-                        count?: number;
-                        per?: TnlRatePeriod;
-                        burst?: number;
+                  http?: never;
+                  tcp?: never;
+                  postgres?: never;
+                  kubernetes?: never;
+                  mysql:
+                    | string
+                    | number
+                    | {
+                        address: string | number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        project?: string;
+                        file?: string;
+                        compose: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        docker: string;
+                        port: number;
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | boolean
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
+                    | {
+                        region?: string;
+                        endpoint?: "writer";
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | true
+                          | {
+                              ca?: never;
+                              hostname?: never;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        eks?: never;
+                        rdsCluster?: never;
+                        rdsInstance: string;
+                      }
+                    | {
+                        region?: string;
+                        endpoint?: "writer" | "reader";
+                        /**
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                         */
+                        tls?:
+                          | true
+                          | {
+                              ca?: never;
+                              hostname?: never;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        eks?: never;
+                        rdsCluster: string;
+                        rdsInstance?: never;
                       };
-                    };
-                    /**
-                     * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
-                     */
-                    cache?: {
-                      /**
-                       * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
-                       */
-                      enabled?: boolean;
-                      /**
-                       * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
-                       */
-                      maxBytes?: number;
-                      /**
-                       * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
-                       */
-                      maxEntries?: number;
-                      /**
-                       * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
-                       */
-                      maxEntryBytes?: number;
-                    };
-                    /**
-                     * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
-                     */
-                    readiness?: {
-                      path: string;
-                    };
-                    open?: boolean;
-                    /**
-                     * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
-                     */
-                    paths?: {
-                      [k: string]:
-                        | string
-                        | {
-                            service: string;
-                            stripPrefix?: boolean;
-                          }
-                        | undefined;
-                    };
-                    /**
-                     * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
-                     */
-                    exposePath?: boolean;
-                    /**
-                     * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
-                     */
-                    requestBodyIdleTimeout?: TnlRatePeriod;
-                  };
-                  /**
-                   * Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree.
-                   */
-                  certificateScope?: string;
-                  /**
-                   * Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate.
-                   */
-                  publisherAliasParent?: string;
                   /**
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
                 }
               | {
-                  type: "eks";
-                  region: string;
-                  cluster: string;
-                  /**
-                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
-                   */
-                  tls?:
-                    | true
-                    | {
-                        /**
-                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
-                         */
-                        allowClassical?: boolean;
-                      };
-                  address?: never;
-                  project?: never;
-                  file?: never;
-                  service?: never;
-                  port?: never;
-                  container?: never;
-                  instance?: never;
-                  endpoint?: never;
                   name?: string;
                   auth?: never;
-                  access?: {
-                    team: true;
-                  };
+                  access?: "team";
                   /**
                    * Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only.
                    */
@@ -698,374 +1069,73 @@ export interface TnlConfig {
                     totalUploadBytes?: number;
                     uploadBytes?: number;
                   };
-                  http?: {
-                    /**
-                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
-                     */
-                    routing?: "round-robin" | "regional";
-                    access?:
-                      | ("restricted" | "anonymous")
-                      | {
-                          mode?: "restricted" | "anonymous";
-                          /**
-                           * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
-                           *
-                           * @minItems 1
-                           */
-                          ip?: [string, ...string[]];
-                        };
-                    limits?: {
-                      total?: number;
-                      concurrency?: number;
-                      rate?: {
-                        count?: number;
-                        per?: TnlRatePeriod;
-                        burst?: number;
-                      };
-                    };
-                    /**
-                     * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
-                     */
-                    cache?: {
-                      /**
-                       * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
-                       */
-                      enabled?: boolean;
-                      /**
-                       * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
-                       */
-                      maxBytes?: number;
-                      /**
-                       * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
-                       */
-                      maxEntries?: number;
-                      /**
-                       * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
-                       */
-                      maxEntryBytes?: number;
-                    };
-                    /**
-                     * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
-                     */
-                    readiness?: {
-                      path: string;
-                    };
-                    open?: boolean;
-                    /**
-                     * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
-                     */
-                    paths?: {
-                      [k: string]:
-                        | string
-                        | {
-                            service: string;
-                            stripPrefix?: boolean;
-                          }
-                        | undefined;
-                    };
-                    /**
-                     * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
-                     */
-                    exposePath?: boolean;
-                    /**
-                     * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
-                     */
-                    requestBodyIdleTimeout?: TnlRatePeriod;
-                  };
-                  /**
-                   * Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree.
-                   */
-                  certificateScope?: string;
-                  /**
-                   * Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate.
-                   */
-                  publisherAliasParent?: string;
-                  /**
-                   * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
-                   */
-                  requirePostQuantum?: boolean;
-                }
-              | {
-                  type: "rds";
-                  region: string;
-                  cluster?: never;
-                  instance: string;
-                  endpoint?: "writer";
-                  /**
-                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
-                   */
-                  tls?:
-                    | true
+                  http?: never;
+                  tcp?: never;
+                  postgres?: never;
+                  mysql?: never;
+                  kubernetes:
+                    | string
+                    | number
                     | {
+                        address: string | number;
                         /**
-                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
                          */
-                        allowClassical?: boolean;
-                      };
-                  address?: never;
-                  project?: never;
-                  file?: never;
-                  service?: never;
-                  port?: never;
-                  container?: never;
-                  name?: string;
-                  auth?: never;
-                  access?: {
-                    team: true;
-                  };
-                  /**
-                   * Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only.
-                   */
-                  public?: boolean;
-                  inspection?: Inspection;
-                  /**
-                   * Exact canonical DNS hostname for the service endpoint; never an HTTPS origin.
-                   */
-                  hostname?: string;
-                  /**
-                   * Ready team domain used for the service endpoint.
-                   */
-                  domain?: string;
-                  /**
-                   * Remove the service after its publication stops.
-                   */
-                  ephemeral?: boolean;
-                  traffic?: {
-                    connections?: number;
-                    rate?: number;
-                    burst?: number;
-                    downloadBytes?: number;
-                    ratePer?: TnlRatePeriod;
-                    totalConnections?: number;
-                    totalDownloadBytes?: number;
-                    totalUploadBytes?: number;
-                    uploadBytes?: number;
-                  };
-                  http?: {
-                    /**
-                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
-                     */
-                    routing?: "round-robin" | "regional";
-                    access?:
-                      | ("restricted" | "anonymous")
-                      | {
-                          mode?: "restricted" | "anonymous";
-                          /**
-                           * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
-                           *
-                           * @minItems 1
-                           */
-                          ip?: [string, ...string[]];
-                        };
-                    limits?: {
-                      total?: number;
-                      concurrency?: number;
-                      rate?: {
-                        count?: number;
-                        per?: TnlRatePeriod;
-                        burst?: number;
-                      };
-                    };
-                    /**
-                     * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
-                     */
-                    cache?: {
-                      /**
-                       * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
-                       */
-                      enabled?: boolean;
-                      /**
-                       * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
-                       */
-                      maxBytes?: number;
-                      /**
-                       * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
-                       */
-                      maxEntries?: number;
-                      /**
-                       * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
-                       */
-                      maxEntryBytes?: number;
-                    };
-                    /**
-                     * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
-                     */
-                    readiness?: {
-                      path: string;
-                    };
-                    open?: boolean;
-                    /**
-                     * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
-                     */
-                    paths?: {
-                      [k: string]:
-                        | string
-                        | {
-                            service: string;
-                            stripPrefix?: boolean;
-                          }
-                        | undefined;
-                    };
-                    /**
-                     * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
-                     */
-                    exposePath?: boolean;
-                    /**
-                     * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
-                     */
-                    requestBodyIdleTimeout?: TnlRatePeriod;
-                  };
-                  /**
-                   * Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree.
-                   */
-                  certificateScope?: string;
-                  /**
-                   * Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate.
-                   */
-                  publisherAliasParent?: string;
-                  /**
-                   * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
-                   */
-                  requirePostQuantum?: boolean;
-                }
-              | {
-                  type: "rds";
-                  region: string;
-                  cluster: string;
-                  instance?: never;
-                  endpoint?: "writer" | "reader";
-                  /**
-                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
-                   */
-                  tls?:
-                    | true
+                        tls?:
+                          | true
+                          | {
+                              /**
+                               * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                               */
+                              hostname?: string;
+                              /**
+                               * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                               */
+                              ca?: string;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        region?: never;
+                        eks?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
+                      }
                     | {
+                        region?: string;
+                        eks: string;
                         /**
-                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
                          */
-                        allowClassical?: boolean;
+                        tls?:
+                          | true
+                          | {
+                              ca?: never;
+                              hostname?: never;
+                              /**
+                               * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                               */
+                              allowClassical?: boolean;
+                            };
+                        address?: never;
+                        project?: never;
+                        file?: never;
+                        compose?: never;
+                        port?: never;
+                        docker?: never;
+                        app?: never;
+                        endpoint?: never;
+                        rdsCluster?: never;
+                        rdsInstance?: never;
                       };
-                  address?: never;
-                  project?: never;
-                  file?: never;
-                  service?: never;
-                  port?: never;
-                  container?: never;
-                  name?: string;
-                  auth?: never;
-                  access?: {
-                    team: true;
-                  };
-                  /**
-                   * Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only.
-                   */
-                  public?: boolean;
-                  inspection?: Inspection;
-                  /**
-                   * Exact canonical DNS hostname for the service endpoint; never an HTTPS origin.
-                   */
-                  hostname?: string;
-                  /**
-                   * Ready team domain used for the service endpoint.
-                   */
-                  domain?: string;
-                  /**
-                   * Remove the service after its publication stops.
-                   */
-                  ephemeral?: boolean;
-                  traffic?: {
-                    connections?: number;
-                    rate?: number;
-                    burst?: number;
-                    downloadBytes?: number;
-                    ratePer?: TnlRatePeriod;
-                    totalConnections?: number;
-                    totalDownloadBytes?: number;
-                    totalUploadBytes?: number;
-                    uploadBytes?: number;
-                  };
-                  http?: {
-                    /**
-                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
-                     */
-                    routing?: "round-robin" | "regional";
-                    access?:
-                      | ("restricted" | "anonymous")
-                      | {
-                          mode?: "restricted" | "anonymous";
-                          /**
-                           * At most 256 normalized IP prefixes. Addresses become host prefixes; prefixes are masked, IPv4-mapped aliases are unmapped, and equivalent entries are deduplicated and sorted. Overlapping but unequal prefixes remain distinct. IP matches only narrow the visitor access mode; they never grant access by themselves.
-                           *
-                           * @minItems 1
-                           */
-                          ip?: [string, ...string[]];
-                        };
-                    limits?: {
-                      total?: number;
-                      concurrency?: number;
-                      rate?: {
-                        count?: number;
-                        per?: TnlRatePeriod;
-                        burst?: number;
-                      };
-                    };
-                    /**
-                     * Save app responses in publisher memory so later requests can avoid calling the app again. Off by default. For example, Cache-Control: public, max-age=60 allows reuse for up to 60 seconds. Private, no-store, and expired responses are never reused. Visitor access and HTTP request limits still apply.
-                     */
-                    cache?: {
-                      /**
-                       * Turn response caching on for this service. Omit this field or set it to false to keep caching off.
-                       */
-                      enabled?: boolean;
-                      /**
-                       * Maximum cache storage in bytes for one service run, including responses still being captured or sent. The publisher-wide limit also applies. When full, tnl removes old entries or forwards without saving the response.
-                       */
-                      maxBytes?: number;
-                      /**
-                       * Maximum saved responses per service run. Each Vary variant counts separately; for example, gzip and uncompressed responses can use two entries.
-                       */
-                      maxEntries?: number;
-                      /**
-                       * Maximum storage in bytes for one cached response, including its headers, key, and body storage. Must not exceed the per-run byte limit. Larger responses still reach the visitor but are not saved.
-                       */
-                      maxEntryBytes?: number;
-                    };
-                    /**
-                     * Readiness probe for a local HTTP service. Remote publisher assignments do not support HTTP settings.
-                     */
-                    readiness?: {
-                      path: string;
-                    };
-                    open?: boolean;
-                    /**
-                     * Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.
-                     */
-                    paths?: {
-                      [k: string]:
-                        | string
-                        | {
-                            service: string;
-                            stripPrefix?: boolean;
-                          }
-                        | undefined;
-                    };
-                    /**
-                     * Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.
-                     */
-                    exposePath?: boolean;
-                    /**
-                     * Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout.
-                     */
-                    requestBodyIdleTimeout?: TnlRatePeriod;
-                  };
-                  /**
-                   * Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree.
-                   */
-                  certificateScope?: string;
-                  /**
-                   * Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate.
-                   */
-                  publisherAliasParent?: string;
                   /**
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
@@ -1075,7 +1145,7 @@ export interface TnlConfig {
           };
           aws?: never;
           /**
-           * Explicit relay region ordering for this saved deployment; overrides automatic publisher measurements.
+           * Explicit relay region ordering for this environment; overrides automatic publisher measurements.
            *
            * @maxItems 512
            */
@@ -1175,7 +1245,7 @@ export interface TnlConfig {
           kubernetes?: never;
           gitlab?: never;
           /**
-           * Exact bound service keys in the selected remote deployment; local services cannot be workload targets.
+           * Service keys in the selected remote environment. Workloads cannot target local services.
            *
            * @minItems 1
            */
@@ -1301,7 +1371,7 @@ export interface TnlConfig {
                 tag: string;
                 reusableWorkflow?: string;
               };
-          deployment: string;
+          environment: string;
           /**
            * Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof.
            */
@@ -1315,7 +1385,7 @@ export interface TnlConfig {
           kubernetes?: never;
           gitlab?: never;
           /**
-           * Exact bound service keys in the selected remote deployment; local services cannot be workload targets.
+           * Service keys in the selected remote environment. Workloads cannot target local services.
            *
            * @minItems 1
            */
@@ -1340,7 +1410,7 @@ export interface TnlConfig {
             team?: string;
             environment: "production" | "preview" | "development";
           };
-          deployment: string;
+          environment: string;
           /**
            * Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof.
            */
@@ -1354,7 +1424,7 @@ export interface TnlConfig {
           kubernetes?: never;
           gitlab?: never;
           /**
-           * Exact bound service keys in the selected remote deployment; local services cannot be workload targets.
+           * Service keys in the selected remote environment. Workloads cannot target local services.
            *
            * @minItems 1
            */
@@ -1379,7 +1449,7 @@ export interface TnlConfig {
             org?: string;
             machineId?: string;
           };
-          deployment: string;
+          environment: string;
           /**
            * Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof.
            */
@@ -1393,7 +1463,7 @@ export interface TnlConfig {
           kubernetes?: never;
           gitlab?: never;
           /**
-           * Exact bound service keys in the selected remote deployment; local services cannot be workload targets.
+           * Service keys in the selected remote environment. Workloads cannot target local services.
            *
            * @minItems 1
            */
@@ -1417,11 +1487,11 @@ export interface TnlConfig {
               [k: string]: string | undefined;
             };
             /**
-             * Signing-key endpoint; defaults to issuer discovery during apply.
+             * Signing-key endpoint; defaults to issuer discovery during tnl push.
              */
             jwksUrl?: string;
           };
-          deployment: string;
+          environment: string;
           /**
            * Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof.
            */
@@ -1435,7 +1505,7 @@ export interface TnlConfig {
           kubernetes?: never;
           gitlab?: never;
           /**
-           * Exact bound service keys in the selected remote deployment; local services cannot be workload targets.
+           * Service keys in the selected remote environment. Workloads cannot target local services.
            *
            * @minItems 1
            */
@@ -1455,11 +1525,11 @@ export interface TnlConfig {
              */
             audience?: string;
             /**
-             * Google service account email or immutable numeric ID. Trusted apply resolves an email with gcloud and saves the numeric identity.
+             * Google service account email or immutable numeric ID. tnl push resolves an email with gcloud and saves the numeric identity.
              */
             serviceAccount: string;
           };
-          deployment: string;
+          environment: string;
           /**
            * Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof.
            */
@@ -1473,7 +1543,7 @@ export interface TnlConfig {
           google?: never;
           gitlab?: never;
           /**
-           * Exact bound service keys in the selected remote deployment; local services cannot be workload targets.
+           * Service keys in the selected remote environment. Workloads cannot target local services.
            *
            * @minItems 1
            */
@@ -1502,7 +1572,7 @@ export interface TnlConfig {
             audience?: string;
             serviceAccount: string;
           };
-          deployment: string;
+          environment: string;
           /**
            * Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof.
            */
@@ -1516,7 +1586,7 @@ export interface TnlConfig {
           google?: never;
           kubernetes?: never;
           /**
-           * Exact bound service keys in the selected remote deployment; local services cannot be workload targets.
+           * Service keys in the selected remote environment. Workloads cannot target local services.
            *
            * @minItems 1
            */
@@ -1630,7 +1700,7 @@ export interface TnlConfig {
                   | "ondemand_dast_validation"
                   | "security_orchestration_policy";
               };
-          deployment: string;
+          environment: string;
           /**
            * Optional absolute session limit, in positive whole seconds. Omit to allow continued renewal with current platform proof.
            */

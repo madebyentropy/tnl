@@ -267,7 +267,14 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		if err != nil || run.PublisherGrantID != pub.Assignments[0].GrantID || run.ExpiresAt.After(proof.ExpiresAt) {
 			t.Fatal("one assignment must publish all included protocols", s.Service, err)
 		}
+		plan := run.CertificatePlan
+		if plan.Scope != run.Hostname || len(plan.Identifiers) != 1 || plan.Identifiers[0] != run.Hostname {
+			t.Fatal("default certificate must cover only its service", s.Service, plan.Identifiers)
+		}
 		runs = append(runs, run)
+	}
+	if runs[0].CertificatePlan.CacheKey == runs[1].CertificatePlan.CacheKey {
+		t.Fatal("sibling services shared a certificate")
 	}
 	other, key := testPublisherProof(t, installation, a.ID, "task-2", "", now)
 	replica, err := d.RegisterIntegrationPublisher(ctx, other, now)
@@ -275,12 +282,18 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		t.Fatal("replica reused publisher identity", err)
 	}
 	second := integrationPublisherAccess(t, d, replica, 0, key, now)
-	if run, err := prepare(second, env.Services[1].ServiceID, "prepare"); err != nil || run.RunID == runs[1].RunID {
-		t.Fatal("replica did not get independent run", err)
+	if run, err := prepare(second, env.Services[1].ServiceID, "prepare"); err != nil || run.RunID == runs[1].RunID || run.CertificatePlan.CacheKey != runs[1].CertificatePlan.CacheKey {
+		t.Fatal("replica must have an independent run with the same service certificate", err)
 	}
 	delete(r.Configuration.Services, "db")
-	if updated := push(); updated.AssignmentID != saved.AssignmentID {
-		t.Fatal("service edit changed assignment")
+	if updated := push(); updated.AssignmentID != saved.AssignmentID || len(updated.Publishers) != 2 {
+		t.Fatal("service edit changed assignment or lost a replica", updated.Publishers)
+	} else {
+		for _, observation := range updated.Publishers {
+			if observation.Service != "web" || observation.State != "preparing" || observation.Publisher == nil {
+				t.Fatal("unexpected publisher after removing db", observation)
+			}
+		}
 	}
 	open := func(run ServiceRunPreparation) bool {
 		t.Helper()
@@ -303,8 +316,8 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 	}
 	r.Via = a.Name
 	back := push()
-	if back.AssignmentID == saved.AssignmentID {
-		t.Fatal("reassignment revived original assignment")
+	if back.AssignmentID == saved.AssignmentID || len(back.Publishers) != 1 || back.Publishers[0].Publisher != nil || back.Publishers[0].State != "unavailable" {
+		t.Fatal("reassignment revived original assignment or its publishers", back.Publishers)
 	}
 	if _, err := d.AssignedEnvironment(ctx, access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("old token read new assignment", err)
@@ -612,8 +625,9 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	service := saved.Services[0].ServiceID
-	if _, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, r.Deployment); err != nil {
-		t.Fatal(err)
+	if status, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, r.Deployment); err != nil ||
+		status.Compute != "microvm" || status.Region != "us-west-2" || len(status.Publishers) != 2 || status.Publishers[0].State != "idle" || status.Publishers[1].Publisher != nil {
+		t.Fatal("cold environment status", status.Publishers, err)
 	}
 	invalid := subject
 	invalid.DeviceID = mustOpaqueID(t, "vdev_")
@@ -624,7 +638,10 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 		t.Fatal("missing relay placement triggered launch", err)
 	}
 	registerCertificatePlanRelays(t, d, now)
-	if _, err := d.selectVisitorServiceRun(ctx, service, subject, now, now); !errors.Is(err, ErrServiceAccess) {
+	if _, err := d.SelectDeviceServiceRun(ctx, service, subject.IdentityID, subject.DeviceID, "p-abcdefghijkl", now); !errors.Is(err, ErrPublisherUnavailable) {
+		t.Fatal("missing publisher must fail before dispatch", err)
+	}
+	if _, err := d.selectVisitorServiceRun(ctx, service, subject, now, now, ""); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("expired source triggered launch", err)
 	}
 	var n int

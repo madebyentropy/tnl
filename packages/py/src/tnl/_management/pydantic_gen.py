@@ -569,6 +569,10 @@ class Deployment(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+    via: str | None = Field(
+        default=None,
+        description="Current integration name for this environment. Omitted when unassigned.",
+    )
     id: str = Field(..., description="The stable identifier of this record. Treat it as opaque.")
     team_id: ResourceId
     project_key: str = Field(

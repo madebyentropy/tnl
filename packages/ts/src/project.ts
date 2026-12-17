@@ -122,8 +122,7 @@ type Field<Value, Key extends PropertyKey, Fallback = never> = Key extends keyof
   ? Value[Key]
   : Fallback;
 type Protocol<Service> = Service extends unknown
-  ? | Extract<Field<Service, "protocol", "http">, TnlProtocol>
-    | (undefined extends Field<Service, "protocol", "http"> ? "http" : never)
+  ? { [P in TnlProtocol]: Service extends Record<P, unknown> ? P : never }[TnlProtocol]
   : never;
 type Mount<Value> = Value extends string
   ? { service: Value; url: `https://${string}`; stripPrefix: boolean }
@@ -140,34 +139,30 @@ export type TnlServiceMetadata<Service> = Service extends unknown
 export type TnlService<Service> =
   | TnlServiceMetadata<NonNullable<Service>>
   | (undefined extends Service ? undefined : never);
-type Services<Config> = NonNullable<Field<Config, "services", {}>>;
+type Environments<Config> = NonNullable<Field<Config, "environments", {}>>;
+type Bindings<Config, Env extends PropertyKey> = NonNullable<
+  Field<NonNullable<Field<Environments<Config>, Env, {}>>, "services", {}>
+>;
+type ServiceNames<Config> = {
+  [Env in keyof Environments<Config>]: keyof Bindings<Config, Env>;
+}[keyof Environments<Config>] &
+  string;
+type Binding<Config, Name extends PropertyKey> = {
+  [Env in keyof Environments<Config>]: Field<Bindings<Config, Env>, Name>;
+}[keyof Environments<Config>];
 export type TnlStableServiceNames<Config> = Config extends unknown
-  ? string extends keyof Services<Config>
+  ? string extends ServiceNames<Config>
     ? { error: "declare stable service names with TnlConfigForServices before generating" }
     : true
   : never;
-type LocalTargets<Config> = Field<
-  Field<Field<Config, "deployments", {}>, "local", {}>,
-  "targets",
-  {}
->;
-type ServiceEntries<Config, Values> = {
-  readonly [Name in keyof Values]:
-    | TnlService<
-        NonNullable<Values[Name]> &
-          Pick<
-            Field<LocalTargets<Config>, Name, {}>,
-            "http" & keyof Field<LocalTargets<Config>, Name, {}>
-          >
-      >
-    | (undefined extends Values[Name] ? undefined : never);
-};
 export type TnlServices<Config> = Config extends unknown
-  ? string extends keyof Services<Config>
+  ? string extends ServiceNames<Config>
     ? { "declare stable service names with TnlConfigForServices before generating": never }
-    : undefined extends Field<Config, "services", {}>
-      ? Partial<ServiceEntries<Config, Services<Config>>>
-      : ServiceEntries<Config, Services<Config>>
+    : {
+        readonly [Name in ServiceNames<Config>]: TnlService<
+          Field<Bindings<Config, "local">, Name, Binding<Config, Name>>
+        >;
+      }
   : never;
 type Origins<Values> = {
   readonly [Name in keyof Values]: DeepReadonly<

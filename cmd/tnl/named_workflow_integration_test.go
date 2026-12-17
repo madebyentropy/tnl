@@ -104,21 +104,18 @@ func TestIntegrationCLINamedInvocationSelectionAndRealization(t *testing.T) {
 	t.Cleanup(target.Close)
 	configuration := filepath.Join(root, "development.json")
 	services := map[string]any{
-		"api": map[string]any{"address": target.URL, "access": map[string]any{"team": true}},
-		"web": map[string]any{"address": target.URL, "public": true, "access": map[string]any{"team": true}, "http": map[string]any{"readiness": map[string]any{"path": "/health"}}},
+		"api": map[string]any{"http": target.URL, "access": "team"},
+		"web": map[string]any{"public": true, "access": "team", "http": map[string]any{"address": target.URL, "readiness": map[string]any{"path": "/health"}}},
 	}
-	declarations := map[string]any{"api": map[string]any{}, "web": map[string]any{}}
-	deployments := map[string]any{"local": map[string]any{"targets": services}}
+	environments := map[string]any{"local": map[string]any{"services": services}}
 	if !*cliWorkflowNoGit {
-		declarations["db"] = map[string]any{"protocol": "tcp"}
-		deployments["production"] = map[string]any{"targets": map[string]any{"db": map[string]any{"address": "127.0.0.1:9"}}}
+		environments["production"] = map[string]any{"via": "office", "services": map[string]any{"db": map[string]any{"tcp": "127.0.0.1:9"}}}
 	} else {
-		declarations["sdk"] = map[string]any{}
-		services["sdk"] = map[string]any{"access": map[string]any{"team": true}}
+		services["sdk"] = map[string]any{"access": "team", "http": map[string]any{"app": true}}
 	}
 	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{
 		"server": "https://unselected.example.test", "team": "unselected",
-		"services": declarations, "deployments": deployments,
+		"environments": environments,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +123,7 @@ func TestIntegrationCLINamedInvocationSelectionAndRealization(t *testing.T) {
 	if err := os.WriteFile(configuration, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "tnl.json"), []byte(`{"version":1,"tnl":{"services":{"wrong":{}}}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "tnl.json"), []byte(`{"version":1,"tnl":{"environments":{"local":{"services":{"wrong":{"http":3000}}}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ca := filepath.Join(t.TempDir(), "root.pem")
@@ -364,7 +361,7 @@ func TestIntegrationCLINamedInvocationSelectionAndRealization(t *testing.T) {
 		return
 	}
 	assertRealized()
-	cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--server", f.url, "--team", team, "--state-dir", person, "--output", "json"})
+	cliCall(t, t.Context(), []string{"--config", configuration, "push", "local", "--server", f.url, "--team", team, "--state-dir", person, "--output", "json"})
 	assertRealized()
 	firstAPI()
 	firstWeb()

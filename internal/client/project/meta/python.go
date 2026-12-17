@@ -24,9 +24,13 @@ func PythonFacade(configuration config.Project, configPath string) (map[string][
 	var source strings.Builder
 	source.WriteString(pythonGenerated + "from __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable, Mapping\nfrom typing import Literal, Never, Protocol, cast, overload\n\nfrom starlette.types import ASGIApp\n\nimport tnl as _tnl\n\n")
 	static := !strings.EqualFold(filepath.Ext(configPath), ".ts")
-	names := make([]string, 0, len(configuration.Services))
+	protocols, err := configuration.ServiceProtocols()
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(protocols))
 	if static {
-		for name := range configuration.Services {
+		for name := range protocols {
 			names = append(names, name)
 		}
 		slices.Sort(names)
@@ -38,7 +42,7 @@ func PythonFacade(configuration config.Project, configPath string) (map[string][
 		source.WriteString("services: Services = {\n")
 	}
 	for _, name := range names {
-		protocol := config.DeclaredProtocol(configuration.Services[name])
+		protocol := protocols[name]
 		if !slices.Contains([]string{"http", "postgres", "mysql", "tcp", "kubernetes"}, protocol) {
 			return nil, errors.New("unsupported service protocol in Python facade")
 		}

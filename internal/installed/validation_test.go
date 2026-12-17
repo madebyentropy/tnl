@@ -84,6 +84,24 @@ func requireScopeFailure(t *testing.T, err error) {
 	}
 }
 
+func TestInstalledConnectorRetainsPublisherSelection(t *testing.T) {
+	registry := userRegistry(t)
+	job, _, _ := kindFixture(t, KindConnector)
+	job.Publisher = "p-abcdefghijkl"
+	job.ProtocolPinned = true
+	saved, err := registry.InstallConnector(t.Context(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Publisher = "p-invalid"
+	_, err = registry.InstallConnector(t.Context(), job)
+	requireScopeFailure(t, err)
+	found, ok, err := registry.FindConnector(t.Context(), job.Server, job.ServiceID, job.IdentityID, job.StateDir)
+	if err != nil || !ok || found.ID != saved.ID || found.Publisher != "p-abcdefghijkl" || !found.ProtocolPinned || found.Protocol != job.Protocol {
+		t.Fatal("invalid reinstall lost the pinned connector", err)
+	}
+}
+
 func TestInstalledPublisherProviderRegions(t *testing.T) {
 	for _, kind := range []Kind{KindService} {
 		registry := userRegistry(t)

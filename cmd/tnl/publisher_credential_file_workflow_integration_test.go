@@ -63,7 +63,7 @@ func TestIntegrationCLINamedPublisherCredentialFileWithoutPersonSession(t *testi
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "scoped named publisher") }))
 	defer target.Close()
 	configuration := filepath.Join(root, "selected.json")
-	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"services": map[string]any{"api": map[string]any{}}, "deployments": map[string]any{"local": map[string]any{"targets": map[string]any{"api": map[string]any{"name": "portable", "address": target.URL}}}}}})
+	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"environments": map[string]any{"local": map[string]any{"services": map[string]any{"api": map[string]any{"name": "portable", "http": target.URL}}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

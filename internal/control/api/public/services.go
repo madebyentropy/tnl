@@ -43,7 +43,7 @@ type serviceVisitorStore interface {
 	ListAvailableServices(context.Context, string, string, controlv1.ServiceAccessPath, time.Time) ([]controlstate.ServiceInventory, string, error)
 	EnrollVisitorDevice(context.Context, string, ed25519.PublicKey, time.Time) (controlstate.VisitorDevice, error)
 	RevokeVisitorDevice(context.Context, string, string, time.Time) error
-	SelectServiceRun(context.Context, string, string, string, time.Time) (controlstate.ServiceSelection, error)
+	SelectDeviceServiceRun(context.Context, string, string, string, string, time.Time) (controlstate.ServiceSelection, error)
 }
 
 func (h *handler) serviceVisitor(w http.ResponseWriter, r *http.Request) (serviceVisitorStore, string, bool) {
@@ -631,7 +631,15 @@ func (h *handler) SelectServiceRun(w http.ResponseWriter, r *http.Request, id co
 	if !ok {
 		return
 	}
-	selected, err := store.SelectServiceRun(r.Context(), id, identity, body.DeviceId, time.Now())
+	var publisher string
+	if body.Publisher != nil {
+		publisher = *body.Publisher
+		if !naming.ValidPublisherDisplayID(publisher) {
+			writeProblem(w, 400, controlv1.InvalidRequest, "invalid publisher display ID")
+			return
+		}
+	}
+	selected, err := store.SelectDeviceServiceRun(r.Context(), id, identity, body.DeviceId, publisher, time.Now())
 	if err != nil {
 		if h.publisherSelectionProblem(w, r, err) {
 			return

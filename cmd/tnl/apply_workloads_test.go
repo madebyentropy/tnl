@@ -50,16 +50,12 @@ func TestApplyDryRunDoesNotWriteWorkloadBinding(t *testing.T) {
 	}
 	path := filepath.Join(root, "tnl.json")
 	if err := os.WriteFile(path, []byte(`{
-		"version": 1, "tnl": {
-			"services": {"web": {}},
-			"deployments": {"production": {"targets": {"web": {"address": "http://web.example.test"}}}},
-			"workloads": {
-				"build": {"deployment": "production", "services": ["web"], "oidc": {
+		"version": 1, "tnl": {"environments":{"production":{"via":"office","services":{"web":{"http":{"address": "http://web.example.test"}}}}},"workloads": {
+				"build": {"environment": "production", "services": ["web"], "oidc": {
 					"issuer": "https://issuer.example.test", "jwks_url": "https://issuer.example.test/keys",
 					"claims": {"sub": "studio"}
 				}}
-			}
-		}
+			}}
 	}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +100,7 @@ func TestApplyDryRunDoesNotWriteWorkloadBinding(t *testing.T) {
 	http.DefaultTransport = server.Client().Transport
 	defer func() { http.DefaultTransport = original }()
 	var output bytes.Buffer
-	err = run(t.Context(), []string{"--config", path, "apply", "--deployment", "production", "--dry-run", "--output", "json",
+	err = run(t.Context(), []string{"--config", path, "diff", "production", "--output", "json",
 		"--server", server.URL, "--state-dir", filepath.Join(root, "state")}, &output, io.Discard)
 	if err != nil {
 		t.Fatal(err)

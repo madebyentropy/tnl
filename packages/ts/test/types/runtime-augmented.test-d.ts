@@ -11,26 +11,15 @@ import { assert, assertType, expectTypeOf, test } from "vitest";
 import { Pool } from "pg";
 
 const configuration = defineConfig(({ worktree }) => ({
-  services: {
-    api: { protocol: "http" },
-    db: { protocol: "postgres" },
-    mysql: { protocol: "mysql" },
-    cluster: { protocol: "kubernetes" },
-    ...(worktree.label.checkout
-      ? {
-          worker: {
-            protocol: "tcp" as const,
-          },
-        }
-      : {}),
-  },
-  deployments: {
+  environments: {
     production: {
-      targets: {
-        api: { address: "api.internal:3000" },
-        db: { type: "rds", instance: "orders", region: "us-east-1" },
-        mysql: { address: "db.internal:3306" },
-        cluster: { type: "eks", cluster: "development", region: "us-east-1" },
+      via: "aws-production",
+      services: {
+        api: { http: "api.internal:3000" },
+        db: { postgres: { rdsInstance: "orders" } },
+        mysql: { mysql: "db.internal:3306" },
+        cluster: { kubernetes: { eks: "development" } },
+        ...(worktree.label.checkout ? { worker: { tcp: "worker.internal:8080" } } : {}),
       },
     },
   },
@@ -170,7 +159,7 @@ test("client factories infer ordinary clients and exact protocol callback settin
 });
 
 type Union = TnlProjectFromConfig<{
-  services: { choice: { protocol: "postgres" } | { protocol: "mysql" } };
+  environments: { local: { services: { choice: { postgres: string } | { mysql: string } } } };
 }>;
 declare const union: Union;
 test("a service protocol union remains a union", () => {
@@ -193,7 +182,7 @@ test("connection settings compose with ordinary driver options", async () => {
 });
 
 type Optional = TnlProjectFromConfig<{
-  services: { database: { protocol: "postgres" } | undefined };
+  environments: { local: { services: { database: { postgres: string } | undefined } } };
   aliases: { dashboard: { service: "api" } | undefined };
   webhooks: { events?: { service: "api"; path: "/events"; methods: readonly ["POST"] } };
 }>;

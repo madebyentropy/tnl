@@ -356,6 +356,10 @@ export type DeploymentService = {
  */
 export type Deployment = {
   /**
+   * Current integration name for this environment. Omitted when unassigned.
+   */
+  via?: string;
+  /**
    * The stable identifier of this record. Treat it as opaque.
    */
   id: string;

@@ -19,8 +19,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func runConnectStdio(ctx context.Context, session *Session, service controlv1.ServiceSummary, input *os.File, output io.Writer, telemetry *clienttelemetry.Collector, mode pathselection.Mode) error {
-	configuration, err := connectConfiguration(ctx, session, installedjobs.Job{ServiceID: service.Id,
+func runConnectStdio(ctx context.Context, session *Session, service controlv1.ServiceSummary, input *os.File, output io.Writer, telemetry *clienttelemetry.Collector, mode pathselection.Mode, publisher string) error {
+	configuration, err := connectConfiguration(ctx, session, installedjobs.Job{ServiceID: service.Id, Publisher: publisher,
 		IdentityID: session.identity.Identity.Id, Protocol: config.ProtocolTCP, TrustRevision: service.TrustRevision, Endpoint: service.Endpoint})
 	if err != nil {
 		return err

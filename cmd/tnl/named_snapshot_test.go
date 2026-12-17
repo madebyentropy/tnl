@@ -12,12 +12,12 @@ import (
 func TestNamedAndAppSelectionShareTheSameSnapshot(t *testing.T) {
 	root := t.TempDir()
 	configuration := filepath.Join(root, "tnl.json")
-	if err := os.WriteFile(configuration, []byte(`{"version":1,"tnl":{"server":"https://unselected.example.test","team":"unselected","services":{"api":{},"web":{},"sdk":{}},"deployments":{"local":{"targets":{"api":{"address":"http://127.0.0.1:3000","access":{"team":true}},"web":{"address":"http://127.0.0.1:3000","public":true,"access":{"team":true}},"sdk":{"access":{"team":true}}}}}}}`), 0600); err != nil {
+	if err := os.WriteFile(configuration, []byte(`{"version":1,"tnl":{"server":"https://unselected.example.test","team":"unselected","environments":{"local":{"services":{"api":{"http":{"address":"http://127.0.0.1:3000"},"access":"team"},"web":{"http":{"address":"http://127.0.0.1:3000"},"public":true,"access":"team"},"sdk":{"http":{"app":true},"access":"team"}}}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	load := func(deployment string) projectConfiguration {
 		t.Helper()
-		project, err := loadProjectConfigurationWithSalt(t.Context(), cli{ConfigPath: configuration, Apply: applyCommand{Deployment: deployment}}, [32]byte{})
+		project, err := loadProjectConfigurationWithSalt(t.Context(), cli{ConfigPath: configuration, Push: environmentChangeCommand{Environment: deployment}}, [32]byte{})
 		if err != nil {
 			t.Fatal(err)
 		}

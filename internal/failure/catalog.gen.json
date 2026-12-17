@@ -1038,7 +1038,7 @@
       "slug": "workload-repository-metadata-unavailable",
       "class": "invalid",
       "message": "workload repository metadata is unavailable for first setup",
-      "action": "configure existing gh authentication with read access to this repository, then run tnl apply again"
+      "action": "configure existing gh authentication with read access to this repository, then retry the command"
     },
     {
       "code": "TNL_CLIENT_WORKLOAD_REQUIRED",

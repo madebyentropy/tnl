@@ -29,10 +29,11 @@ func writeCompletion(ctx context.Context, project clientproject.Project, outcome
 	if project.Declared == nil {
 		return nil
 	}
-	facts := Completion{Services: map[string]string{}, Deployments: slices.Sorted(maps.Keys(project.Declared.Deployments))}
-	for name, service := range project.Declared.Services {
-		facts.Services[name] = config.DeclaredProtocol(service)
+	protocols, err := project.Declared.ServiceProtocols()
+	if err != nil {
+		return err
 	}
+	facts := Completion{Services: protocols, Deployments: slices.Sorted(maps.Keys(project.Declared.Environments))}
 	data, err := json.Marshal(facts)
 	if err != nil {
 		return err

@@ -2116,6 +2116,9 @@ type AppliedProjectConfiguration struct {
 	// AssignmentId The immutable assignment ID. Changing integrations creates a new assignment, even when returning to a previous integration.
 	AssignmentId *string `json:"assignment_id,omitempty"`
 
+	// Compute The assigned integration's compute type. Omitted when unassigned.
+	Compute *string `json:"compute,omitempty"`
+
 	// Configuration Normalized configuration for one selected deployment, up to 512 KiB encoded. Service declarations are supplied separately.
 	//
 	// Remote deployments include settings and encrypted publisher configuration. Local selection omits deployment settings, workloads, targets, readiness checks, mounts, and integration handlers; its services are created for individual worktrees.
@@ -2135,6 +2138,12 @@ type AppliedProjectConfiguration struct {
 
 	// ProjectKey The portable project key derived from its Git origin and configuration path.
 	ProjectKey string `json:"project_key"`
+
+	// Publishers Last observed service availability for this assignment. Reading this list does not start a publisher.
+	Publishers *[]EnvironmentPublisher `json:"publishers,omitempty"`
+
+	// Region The assigned AWS integration's region. Omitted for other environments.
+	Region *string `json:"region,omitempty"`
 
 	// RetiredAt Present after retirement. The saved source and revision remain; an apply with this exact current revision reactivates the project.
 	RetiredAt *time.Time `json:"retired_at,omitempty"`
@@ -3277,6 +3286,9 @@ type Deployment struct {
 
 	// TeamId An opaque resource identifier. Pass it unchanged between requests.
 	TeamId TeamID `json:"team_id"`
+
+	// Via Current integration name for this environment. Omitted when unassigned.
+	Via *string `json:"via,omitempty"`
 }
 
 // DeploymentCredential Public details of a team-owned signing identity and its separate permissions. Exchange signed assertions at `/v1/publisher-token`.
@@ -3706,6 +3718,21 @@ type EnrollGuestPublisherRequest struct {
 
 	// ServiceId The unique ID of a saved service. It stays the same across service runs.
 	ServiceId ServiceID `json:"service_id"`
+}
+
+// EnvironmentPublisher A service on one publisher, or its state when no publisher is running.
+type EnvironmentPublisher struct {
+	// DrainUntil Deadline for existing connections on a withdrawing publisher. Omitted otherwise.
+	DrainUntil *time.Time `json:"drain_until,omitempty"`
+
+	// Publisher Display ID for exact publisher selection. Omitted until a publisher registers.
+	Publisher *string `json:"publisher,omitempty"`
+
+	// Service The service name in the environment.
+	Service string `json:"service"`
+
+	// State Observed state, such as idle, starting, preparing, ready, capacity, draining, stopped or unavailable.
+	State string `json:"state"`
 }
 
 // FeedbackAnchor The element, coordinates, and optional text selection attached to a report.
@@ -6467,6 +6494,9 @@ type ServiceSelection struct {
 	// Protocol The application protocol served by the service.
 	Protocol ServiceProtocol `json:"protocol"`
 
+	// Publisher Display ID of the selected integration publisher. Absent for local publications.
+	Publisher *string `json:"publisher,omitempty"`
+
 	// RunNumber The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
 	//
 	// Examples: 1
@@ -7806,6 +7836,9 @@ type StartServiceRunJSONBody struct {
 type SelectServiceRunJSONBody struct {
 	// DeviceId The enrolled visitor device ID.
 	DeviceId string `json:"device_id"`
+
+	// Publisher Restrict selection to this publisher display ID. Omit to choose any eligible publisher.
+	Publisher *string `json:"publisher,omitempty"`
 }
 
 // ListTeamSharesParams defines parameters for ListTeamShares.
@@ -10233,6 +10266,8 @@ type ClientInterface interface {
 	//
 	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 	//
+	// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
+	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
 	// Takes any type of body and a specified content type.
@@ -10245,6 +10280,8 @@ type ClientInterface interface {
 	// Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 	//
 	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
+	// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
 	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
@@ -14179,6 +14216,8 @@ func (c *Client) MarkSuppliedServiceCertificateInstalled(ctx context.Context, se
 //
 // For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
+// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
+//
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //
 // Takes any type of body and a specified content type.
@@ -14201,6 +14240,8 @@ func (c *Client) SelectServiceRunWithBody(ctx context.Context, serviceId Service
 // Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 //
 // For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
+// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
 //
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //
@@ -23728,6 +23769,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 	//
+	// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
+	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -23740,6 +23783,8 @@ type ClientWithResponsesInterface interface {
 	// Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 	//
 	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
+	// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
 	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
@@ -33518,6 +33563,8 @@ func (c *ClientWithResponses) MarkSuppliedServiceCertificateInstalledWithRespons
 //
 // For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
+// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
+//
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -33536,6 +33583,8 @@ func (c *ClientWithResponses) SelectServiceRunWithBodyWithResponse(ctx context.C
 // Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 //
 // For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
+// To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
 //
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //

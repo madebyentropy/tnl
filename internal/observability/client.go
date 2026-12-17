@@ -72,7 +72,7 @@ func ClientOperation(ctx context.Context, operation operationName, options ...tr
 func ClientCommand(ctx context.Context, command string) (context.Context, func(error)) {
 	var operation operationName
 	switch command {
-	case "apply":
+	case "push":
 		operation = "client.apply"
 	case "status":
 		operation = "client.status"

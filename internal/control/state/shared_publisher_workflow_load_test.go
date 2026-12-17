@@ -186,10 +186,12 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 	}
 	request := appliedProjectRequest(t, d, now)
 	domain := appliedEndpointDomain(t, d, request.TeamID, request.ActorID, "workflow.example.test", now)
-	parent := "publishers." + domain.CanonicalDomain
+	canonical := "production." + domain.CanonicalDomain
+	parent := "publishers." + canonical
+	request.DNSAutomation = true
 	request.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{DomainID: domain.ID},
 		Services: map[string]ProjectServiceConfiguration{"web": {
-			Target: "http://localhost:3000", Public: new(true), Hostname: "production." + parent,
+			Target: "http://localhost:3000", Public: new(true), Hostname: canonical,
 			RunAliasParent: parent, CertificateScope: parent,
 		}}}
 	request = selectedProjectRequest(request, "production")
@@ -215,7 +217,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 		t.Fatal(err)
 	}
 	issuer := certificatetest.New(t, now)
-	certificate := issuer.Issue(t, []string{"*." + parent}, now.Add(-time.Minute), now.Add(time.Hour), nil)
+	certificate := issuer.Issue(t, []string{"*." + parent, canonical}, now.Add(-time.Minute), now.Add(time.Hour), nil)
 	servingURL := d.pool.Config().ConnString()
 	if options.pooled {
 		servingURL = testutil.PooledPostgresDatabaseURL(t, servingURL)
@@ -603,7 +605,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 							activities[index] = append(activities[index], activity)
 						}
 						return err
-					}) || !step(prefix+"-policy", func(call context.Context) error { return policy(call, "production."+parent, false) }) ||
+					}) || !step(prefix+"-policy", func(call context.Context) error { return policy(call, canonical, false) }) ||
 						!step(prefix+"-alias-policy", func(call context.Context) error { return policy(call, run.RunHostname, false) }) ||
 						!step(prefix+"-certificate", func(call context.Context) error {
 							_, err := other.markSuppliedServiceCertificateInstalled(call, run.ServiceID, run.RunID, run.Token, run.RunNumber,

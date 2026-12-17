@@ -85,7 +85,7 @@ func TestLoadTargetTLSFormsAndRejectInvalidSelections(t *testing.T) {
 			{`"targetSecurity":{}`, false},
 		} {
 			t.Run(extension+"/"+test.fields, func(t *testing.T) {
-				source := `{"version":1,"tnl":{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"db.internal:5432",` + test.fields + `}}}}}}`
+				source := `{"version":1,"tnl":{"environments":{"local":{"services":{"db":{"postgres":{"address":"db.internal:5432",` + test.fields + `}}}}}}}`
 				path := filepath.Join(t.TempDir(), "tnl"+extension)
 				if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 					t.Fatal(err)
@@ -100,7 +100,7 @@ func TestLoadTargetTLSFormsAndRejectInvalidSelections(t *testing.T) {
 
 func TestTargetTLSYAMLKeepsAliasesAndRejectsMergedUnknownFields(t *testing.T) {
 	for _, field := range []string{"ca: system", "allow_classical: true", "allow_plaintext: true"} {
-		source := "version: 1\ntnl:\n  services: {db: {protocol: postgres}}\n  deployments:\n    local:\n      targets:\n        db:\n          address: db.internal:5432\n          tls:\n            <<: &trust {" + field + "}\n            hostname: db.internal\n"
+		source := "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        db:\n          postgres:\n            address: db.internal:5432\n            tls:\n              <<: &trust {" + field + "}\n              hostname: db.internal\n"
 		path := filepath.Join(t.TempDir(), "tnl.yaml")
 		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 			t.Fatal(err)
@@ -109,7 +109,7 @@ func TestTargetTLSYAMLKeepsAliasesAndRejectsMergedUnknownFields(t *testing.T) {
 			t.Fatal("TLS merge lost supported trust or accepted an unknown field", field, err)
 		}
 	}
-	source := "version: 1\ntnl:\n  services: {first: {protocol: postgres}, second: {protocol: postgres}}\n  deployments:\n    local:\n      targets:\n        first:\n          address: first.internal:5432\n          tls: &trust {ca: system}\n        second:\n          address: second.internal:5432\n          tls: {<<: *trust, hostname: second.internal}\n"
+	source := "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        first:\n          postgres:\n            address: first.internal:5432\n            tls: &trust {ca: system}\n        second:\n          postgres:\n            address: second.internal:5432\n            tls: {<<: *trust, hostname: second.internal}\n"
 	path := filepath.Join(t.TempDir(), "tnl.yaml")
 	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestTargetTLSYAMLKeepsAliasesAndRejectsMergedUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selection := document.TNL.Deployments["local"].Targets["second"].TLS
+	selection := document.TNL.Environments["local"].Services["second"].Postgres.TLS
 	if !selection.Enabled() || selection.CA == nil || *selection.CA != "system" || selection.Hostname == nil || *selection.Hostname != "second.internal" {
 		t.Fatal("TLS trust lost a shared YAML anchor", selection)
 	}

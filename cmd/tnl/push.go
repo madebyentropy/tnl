@@ -11,34 +11,43 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/client/project/resolve"
 	"github.com/madebyentropy/tnl/internal/clioutput"
-	"github.com/madebyentropy/tnl/internal/config"
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/publisher/target"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-type applyCommand struct {
+type environmentChangeCommand struct {
 	scopedTeamFlags `embed:""`
-	Deployment      string           `name:"deployment" default:"local" help:"Apply only this configured deployment's targets and workloads."`
-	DryRun          bool             `name:"dry-run" help:"Compare the resolved declaration with the saved revision without applying it."`
-	Diff            bool             `name:"diff" help:"Alias for --dry-run."`
+	Environment     string           `arg:"" name:"environment" help:"Environment name from the project configuration."`
 	Output          statusOutputMode `name:"output" enum:"human,json" default:"human"`
 }
 
-func runApply(ctx context.Context, flags applyCommand, project projectConfiguration, output, diagnostics io.Writer) error {
-	if project.Declared == nil || project.Deployment != flags.Deployment {
-		return publisherCLIError("select a configured deployment with --deployment")
+func runEnvironmentChange(ctx context.Context, flags environmentChangeCommand, project projectConfiguration, preview bool, output, diagnostics io.Writer) error {
+	if project.Declared == nil || project.Deployment != flags.Environment {
+		return publisherCLIError("select an environment from your project configuration")
+	}
+	environment, found := project.Declared.Environments[flags.Environment]
+	if !found {
+		return publisherCLIError("the selected environment is not configured")
 	}
 	declarations := controlv1.ProjectServiceDeclarations{}
-	for name, service := range project.Declared.Services {
-		declarations[name] = controlv1.ServiceProtocol(config.DeclaredProtocol(service))
+	protocols, err := project.Declared.ServiceProtocols()
+	if err != nil {
+		return failure.Wrap("check service protocols", failure.ProjectConfigInvalid, err)
+	}
+	for name, protocol := range protocols {
+		declarations[name] = controlv1.ServiceProtocol(protocol)
 	}
 	source, err := project.SourceIdentity(ctx)
 	if err != nil {
 		return failure.Wrap("identify applied project", failure.ProjectConfigInvalid, err)
 	}
-	session, err := openTeamSession(ctx, flags.selection(), "tnl apply", diagnostics)
+	command := "tnl push"
+	if preview {
+		command = "tnl diff"
+	}
+	session, err := openTeamSession(ctx, flags.selection(), command, diagnostics)
 	if err != nil {
 		return err
 	}
@@ -70,12 +79,12 @@ func runApply(ctx context.Context, flags applyCommand, project projectConfigurat
 	if err = bindProjectWorkloads(ctx, project, session.Authenticated().ServerEndpoint, &declaration, existing.Configuration); err != nil {
 		return err
 	}
-	if flags.DryRun || flags.Diff {
+	if preview {
 		saved, err := resolve.ApplyComparisonBase(ctx, session.Authenticated().Control, current.Team().Id, source.Key, project.Deployment, existing)
 		if err != nil {
 			return err
 		}
-		diff, err := compareApply(current.Team(), project.Deployment, saved, declaration, declarations)
+		diff, err := compareApply(current.Team(), project.Deployment, saved, declaration, declarations, environment.Via)
 		if err != nil {
 			return err
 		}
@@ -84,12 +93,14 @@ func runApply(ctx context.Context, flags applyCommand, project projectConfigurat
 	applied, err := session.Authenticated().Control.ApplyProjectConfiguration(ctx, source.Key, controlv1.ApplyProjectConfigurationRequest{
 		TeamId: current.Team().Id, Source: &controlv1.GitProjectSource{GitOrigin: source.Source.GitOrigin, ConfigurationPath: source.Source.ConfigurationPath}, ExpectedRevision: revision, Configuration: declaration,
 		ProjectLabel: &source.Label,
+		Via:          environment.Via,
 		Deployment:   project.Deployment, ServiceDeclarations: declarations,
 	})
 	if err != nil {
 		return err
 	}
-	if applied.Deployment != project.Deployment || applied.ProjectKey != source.Key || applied.TeamId != current.Team().Id || applied.SourceFingerprint != source.Fingerprint || applied.Revision < 1 {
+	if applied.Deployment != project.Deployment || applied.ProjectKey != source.Key || applied.TeamId != current.Team().Id || applied.SourceFingerprint != source.Fingerprint || applied.Revision < 1 ||
+		environment.Via != nil && (applied.Via == nil || *applied.Via != *environment.Via || applied.AssignmentId == nil || *applied.AssignmentId == "") {
 		return failure.Wrap("read applied project", failure.ServerResponseInvalid, errors.New("control returned another project configuration"))
 	}
 	if len(project.Config.Workloads) != 0 {
@@ -104,17 +115,28 @@ func runApply(ctx context.Context, flags applyCommand, project projectConfigurat
 	if flags.Output == statusOutputJSON {
 		return json.NewEncoder(output).Encode(applied)
 	}
-	return writeResult(output, clioutput.Line("Applied "+applied.Deployment+" for team "+current.Team().DisplayName+" ("+countState(len(applied.Services), "service", "services")+")."))
+	summary := "Saved " + applied.Deployment
+	if applied.Via != nil {
+		summary += " via " + *applied.Via
+	}
+	return writeResult(output, clioutput.Line(summary+" for team "+current.Team().DisplayName+" ("+countState(len(applied.Services), "service", "services")+")."))
 }
 
-func (a *commandApp) newApplyCommand() *cobra.Command {
-	f := a.flags
-	cApply := &cobra.Command{
-		Use: "apply", Short: "Save a configured deployment on the server.", GroupID: "deploy",
-		Long: "Apply the project's service declarations and the selected deployment's targets and workloads. Use --dry-run to review changes before applying them. The default deployment is local.",
-	}
-	a.leaf(cApply, &f.Apply, func(call commandCall) error {
-		return runApply(call.ctx, f.Apply, call.project, a.out, a.errOut)
+func (a *commandApp) newDiffCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "diff", Short: "Compare one environment with its saved configuration.", GroupID: "deploy"}
+	a.leaf(cmd, &a.flags.Diff, func(call commandCall) error {
+		return runEnvironmentChange(call.ctx, a.flags.Diff, call.project, true, a.out, a.errOut)
 	})
-	return cApply
+	return cmd
+}
+
+func (a *commandApp) newPushCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "push", Short: "Save an environment and assign its services.", GroupID: "deploy",
+		Long: "Save one environment's services and workloads. Remote services use the integration named by via. The command returns after control saves the configuration, before publishers are ready.",
+	}
+	a.leaf(cmd, &a.flags.Push, func(call commandCall) error {
+		return runEnvironmentChange(call.ctx, a.flags.Push, call.project, false, a.out, a.errOut)
+	})
+	return cmd
 }

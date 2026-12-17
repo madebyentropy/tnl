@@ -507,7 +507,7 @@ var definitions = map[Reason]Definition{
 	},
 	WorkloadRepositoryMetadataUnavailable: {
 		Class: Invalid, Message: "workload repository metadata is unavailable for first setup",
-		Action: "configure existing gh authentication with read access to this repository, then run tnl apply again", Retry: RetryAfterChange,
+		Action: "configure existing gh authentication with read access to this repository, then retry the command", Retry: RetryAfterChange,
 	},
 	ObservabilityConfigInvalid: {
 		Class: Invalid, Message: "operational observability configuration is invalid",

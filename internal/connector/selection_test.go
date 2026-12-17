@@ -49,6 +49,7 @@ func TestConnectConfiguredPrivateSelectionUsesExactVisitorBinding(t *testing.T) 
 		name, team, want string
 		status           int
 		omitID, corrupt  bool
+		changedProtocol  bool
 		noConfig         bool
 		wantReason       failure.Reason
 	}{
@@ -56,6 +57,8 @@ func TestConnectConfiguredPrivateSelectionUsesExactVisitorBinding(t *testing.T) 
 		{name: alias, team: "team_one", want: boundID},
 		{name: "remote", team: "team_one", want: "svc_remote"},
 		{name: group, team: "team_one", want: "svc_remote"},
+		{name: group, team: "team_one", changedProtocol: true, wantReason: failure.ConnectProtocolMismatch},
+		{name: "orders", team: "team_one", changedProtocol: true, wantReason: failure.ConnectProtocolMismatch},
 		{name: "remote", team: "team_one", status: 404, wantReason: failure.ServerResourceNotFound},
 		{name: group, team: "team_one", omitID: true, wantReason: failure.ServerResourceNotFound},
 		{name: boundID, want: boundID},
@@ -115,9 +118,13 @@ func TestConnectConfiguredPrivateSelectionUsesExactVisitorBinding(t *testing.T) 
 					}
 					services := []controlv1.ServiceSummary{{Id: "svc_unrelated", Name: "orders", TeamId: "team_one"}, {Id: "svc_alias", Name: alias, TeamId: "team_one"}, {Id: "svc_other_production", Name: group, TeamId: "team_one"}, {Id: "svc_worktree_b", Name: "orders-other-worktree", TeamId: "team_one"}, {Id: "svc_spoof", Name: boundID, TeamId: "team_other"}}
 					if !test.omitID {
+						protocol := controlv1.ServiceProtocolHTTP
+						if test.changedProtocol {
+							protocol = controlv1.Postgres
+						}
 						services = append(services,
-							controlv1.ServiceSummary{Id: boundID, Name: "database-scoped", TeamId: "team_one"},
-							controlv1.ServiceSummary{Id: "svc_remote", Name: group, TeamId: "team_one"})
+							controlv1.ServiceSummary{Id: boundID, Name: "database-scoped", TeamId: "team_one", Protocol: protocol},
+							controlv1.ServiceSummary{Id: "svc_remote", Name: group, TeamId: "team_one", Protocol: protocol})
 					}
 					_ = json.NewEncoder(w).Encode(controlv1.ServicePage{Services: services})
 				default:

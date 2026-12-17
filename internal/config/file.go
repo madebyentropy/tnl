@@ -53,25 +53,25 @@ func ValidateTNL(config TNL) error {
 	}
 	deployment := SelectedDeployment(config)
 	if !naming.ValidServiceName(deployment) {
-		return errors.New("selected deployment must be a lowercase DNS label")
+		return errors.New("selected environment must be a lowercase DNS label")
 	}
 	settings := config.DeploymentSettings
 	if deployment == "local" && (settings.Description != nil || settings.Domain != nil) {
-		return errors.New("local selection has no saved deployment settings")
+		return errors.New("local has no saved environment settings")
 	}
 	if deployment == "local" && len(config.Workloads) != 0 {
-		return errors.New("workloads require a remote deployment")
+		return errors.New("workloads require a remote environment")
 	}
 	if deployment != "local" && (config.OAuth || len(config.Webhooks) != 0 || len(config.Aliases) != 0) {
-		return errors.New("OAuth, webhooks, and aliases require the local deployment selection")
+		return errors.New("OAuth, webhooks, and aliases require the local environment")
 	}
 	if settings.Description != nil && (len(*settings.Description) > 1024 || !utf8.ValidString(*settings.Description)) {
-		return errors.New("deployment description must be valid UTF-8 of at most 1024 bytes")
+		return errors.New("environment description must be valid UTF-8 of at most 1024 bytes")
 	}
 	if settings.Domain != nil {
 		domain, err := naming.CanonicalizeHostname(*settings.Domain)
 		if err != nil || domain != *settings.Domain {
-			return errors.New("deployment domain must be a canonical team domain")
+			return errors.New("environment domain must be a canonical team domain")
 		}
 	}
 	if err := ValidateWebhooks(config.Services, config.Webhooks); err != nil {
@@ -87,6 +87,7 @@ func ValidateTNL(config TNL) error {
 	slices.Sort(names)
 	savedNames := make(map[string]string)
 	hostnames := make(map[string]string)
+	parents := make(map[string]bool)
 	for _, name := range names {
 		service := config.Services[name]
 		// access validation normalizes its receiver; project validation owns no
@@ -102,12 +103,18 @@ func ValidateTNL(config TNL) error {
 		if !naming.ValidServiceName(name) {
 			return fmt.Errorf("service name %q must be one lowercase DNS label beginning with a letter", name)
 		}
-		if err := validateTarget(service); err != nil {
+		var targetErr error
+		if config.Via != "" && deployment != "local" && (TargetType(service) == "rds" || TargetType(service) == "eks") {
+			_, targetErr = ProjectCloudSelector(Protocol(service), *service.Target)
+		} else {
+			targetErr = validateTarget(service)
+		}
+		if err := targetErr; err != nil {
 			return fmt.Errorf("services.%s: %w", name, err)
 		}
 		if deployment != "local" {
 			if kind := TargetType(service); kind != "address" && kind != "eks" && kind != "rds" && kind != "app" {
-				return fmt.Errorf("services.%s: remote deployments require an address, eks, rds, or app target", name)
+				return fmt.Errorf("services.%s: remote environments require an address, eks, rds_instance, rds_cluster, or app target", name)
 			}
 			if err := ValidateRemoteHTTP(service.HTTP); err != nil {
 				return fmt.Errorf("services.%s.http: %w", name, err)
@@ -141,14 +148,17 @@ func ValidateTNL(config TNL) error {
 		if service.RunAliasParent != nil && *service.RunAliasParent != "" {
 			parent := *service.RunAliasParent
 			if Protocol(service) != "http" || !naming.ValidGeneratedHostnameParent(parent) {
-				return fmt.Errorf("services.%s: publisher_alias_parent must be a canonical HTTP DNS parent of at most %d bytes", name, naming.MaxGeneratedHostnameParentBytes)
+				return fmt.Errorf("services.%s: publisher addresses require a canonical HTTP DNS parent of at most %d bytes", name, naming.MaxGeneratedHostnameParentBytes)
 			}
 		}
 		if service.CertificateScope != nil &&
 			(deployment == "local" || Protocol(service) != "http" || service.Public == nil || !*service.Public ||
 				service.Hostname == nil || service.RunAliasParent == nil ||
 				!ValidPublisherCertificateScope(*service.Hostname, *service.RunAliasParent, *service.CertificateScope)) {
-			return fmt.Errorf("services.%s: certificate_scope must match publisher_alias_parent and directly contain the public HTTP deployment hostname", name)
+			return fmt.Errorf("services.%s: publisher_addresses requires a public HTTP hostname in a remote environment", name)
+		}
+		if service.CertificateScope != nil {
+			parents[*service.CertificateScope] = true
 		}
 		if service.Hostname != nil {
 			if existing := hostnames[*service.Hostname]; existing != "" {
@@ -178,6 +188,11 @@ func ValidateTNL(config TNL) error {
 			}
 		}
 	}
+	for host, name := range hostnames {
+		if PublisherAddressConflict(host, parents) {
+			return fmt.Errorf("services.%s: hostname %q is reserved for publisher addresses", name, host)
+		}
+	}
 	return nil
 }
 
@@ -187,7 +202,7 @@ func ValidateRemoteHTTP(value *HTTPService) error {
 		return nil
 	}
 	if value.Readiness != nil || len(value.Paths) != 0 || value.Open != nil {
-		return errors.New("remote deployments do not support readiness, path mounts, or browser opening")
+		return errors.New("remote environments do not support readiness, path mounts, or browser opening")
 	}
 	return ValidateServiceHTTP(value)
 }

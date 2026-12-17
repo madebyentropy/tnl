@@ -8,111 +8,130 @@ import {
 } from "@madebyentropy/tnl/config";
 import { assert, assertType, expectTypeOf, test } from "vitest";
 
-function local<const Services, const Targets>(services: Services, targets: Targets) {
-  return { services, deployments: { local: { targets } } };
+function local<const Services>(services: Services) {
+  return { environments: { local: { services } } };
 }
 
 test("target encryption choices live under tls", () => {
+  defineConfig(local({ db: { postgres: { address: "db.internal:5432", tls: true } } }));
+  defineConfig(local({ db: { postgres: { address: "db.internal:5432", tls: false } } }));
+  defineConfig(local({ db: { postgres: { address: "db.internal:5432", tls: {} } } }));
   defineConfig(
-    local({ db: { protocol: "postgres" } }, { db: { address: "db.internal:5432", tls: true } }),
-  );
-  defineConfig(
-    local({ db: { protocol: "postgres" } }, { db: { address: "db.internal:5432", tls: false } }),
-  );
-  defineConfig(
-    local({ db: { protocol: "postgres" } }, { db: { address: "db.internal:5432", tls: {} } }),
-  );
-  defineConfig(
-    local(
-      { db: { protocol: "postgres" } },
-      { db: { address: "db.internal:5432", tls: { ca: "aws-rds", allowClassical: true } } },
-    ),
-  );
-  defineConfig(
-    local(
-      { cluster: { protocol: "kubernetes" } },
-      { cluster: { address: "https://cluster.internal", tls: true } },
-    ),
-  );
-  defineConfig(
-    local(
-      { db: { protocol: "postgres" } },
-      {
-        db: { type: "rds", cluster: "orders", region: "us-east-1", tls: { allowClassical: true } },
+    local({
+      db: {
+        postgres: { address: "db.internal:5432", tls: { ca: "aws-rds", allowClassical: true } },
       },
-    ),
+    }),
   );
-  const plaintextCluster = local(
-    { cluster: { protocol: "kubernetes" } },
-    { cluster: { address: "https://cluster.internal", tls: false } },
+  defineConfig(
+    local({ cluster: { kubernetes: { address: "https://cluster.internal", tls: true } } }),
   );
+  defineConfig(
+    local({
+      db: {
+        postgres: { rdsCluster: "orders", region: "us-east-1", tls: { allowClassical: true } },
+      },
+    }),
+  );
+  const plaintextCluster = local({
+    cluster: { kubernetes: { address: "https://cluster.internal", tls: false } },
+  });
   // @ts-expect-error Kubernetes never selects plaintext.
   defineConfig(plaintextCluster);
-  const cloudTrust = local(
-    { db: { protocol: "postgres" } },
-    { db: { type: "rds", cluster: "orders", region: "us-east-1", tls: { ca: "system" } } },
-  );
+  const cloudTrust = local({
+    db: { postgres: { rdsCluster: "orders", region: "us-east-1", tls: { ca: "system" } } },
+  });
   // @ts-expect-error cloud discovery owns certificate trust.
   defineConfig(cloudTrust);
-  const plaintextCloud = local(
-    { db: { protocol: "postgres" } },
-    { db: { type: "rds", cluster: "orders", region: "us-east-1", tls: false } },
-  );
+  const plaintextCloud = local({
+    db: { postgres: { rdsCluster: "orders", region: "us-east-1", tls: false } },
+  });
   // @ts-expect-error cloud targets cannot select plaintext.
   defineConfig(plaintextCloud);
-  const oldWrapper = local(
-    { db: { protocol: "postgres" } },
-    { db: { address: "db.internal:5432", targetSecurity: { allowPlaintext: true } } },
-  );
+  const oldWrapper = local({
+    db: { postgres: { address: "db.internal:5432", targetSecurity: { allowPlaintext: true } } },
+  });
   // @ts-expect-error the unreleased wrapper is not project configuration.
   defineConfig(oldWrapper);
 });
 
 export const grouped = defineConfig({
   preferredRegions: ["aws:us-west-1", "aws:us-east-1"],
-  services: { db: { protocol: "postgres" }, internal: {} },
-  deployments: {
+  environments: {
     cloud: {
+      via: "office",
       description: "database publisher",
-      targets: { db: { address: "db.internal:5432", access: { team: true } } },
+      services: { db: { postgres: { address: "db.internal:5432" }, access: "team" } },
     },
-    local: { targets: { internal: {} } },
+    local: { services: { internal: { http: { app: true } } } },
   },
 });
 
-test("deployments select declared bindings and reject infrastructure settings", () => {
+test("environments select integrations and keep one protocol per name", () => {
   assertType<TnlConfig>(grouped);
   // @ts-expect-error relay preferences are an ordered list, not one region.
   defineConfig({ preferredRegions: "aws:us-west-1" });
-  // @ts-expect-error every binding needs a logical declaration.
+  // @ts-expect-error a remote environment needs an integration.
+  defineConfig({ environments: { cloud: { services: { web: { http: 3000 } } } } });
+  // @ts-expect-error the local environment never uses an integration.
+  defineConfig({ environments: { local: { via: "office" } } });
+  const conflict = {
+    environments: {
+      local: { services: { orders: { postgres: 5432 } } },
+      production: {
+        via: "aws-production",
+        services: { orders: { mysql: { rdsInstance: "orders" } } },
+      },
+    },
+  };
+  // @ts-expect-error orders cannot change protocols.
+  defineConfig(conflict);
+  // @ts-expect-error factories enforce the same rule.
+  defineConfig(() => conflict);
+  // @ts-expect-error async factories enforce the same rule.
+  defineConfig(async () => conflict);
+  // @ts-expect-error a single binding cannot specify two protocols.
+  defineConfig(local({ orders: { postgres: 5432, mysql: 3306 } }));
   defineConfig({
-    services: { db: {} },
-    deployments: { cloud: { targets: { missing: { address: 3000 } } } },
+    environments: {
+      local: { services: { orders: { postgres: 5432 } } },
+      production: {
+        via: "aws-production",
+        services: {
+          orders: { postgres: { rdsCluster: "orders", endpoint: "reader" } },
+          api: {
+            http: "https://api.internal",
+            public: true,
+            hostname: "api.example.com",
+            publisherAddresses: true,
+          },
+          cluster: { kubernetes: { eks: "production" } },
+        },
+      },
+    },
   });
   defineConfig({
-    services: { web: {} },
-    // app-owned bindings are independent of public reachability.
-    deployments: { cloud: { targets: { web: { type: "app" } } } },
+    environments: { cloud: { via: "office", services: { web: { http: { app: true } } } } },
   });
   // @ts-expect-error local is client-side and has no server reachability.
-  defineConfig({ deployments: { local: { public: true } } });
+  defineConfig({ environments: { local: { public: true } } });
   // @ts-expect-error remote reachability must be explicit on individual service bindings.
-  defineConfig({ deployments: { production: { public: true } } });
-  const globalPrivate = { deployments: { production: { public: false } } } as const;
+  defineConfig({ environments: { production: { via: "office", public: true } } });
+  const globalPrivate = { environments: { production: { via: "office", public: false } } } as const;
   // @ts-expect-error even inferred false is not a supported deployment-wide default.
   defineConfig(globalPrivate);
   const infrastructure = {
-    deployments: { cloud: { description: "db", type: "self-hosted" } },
+    environments: { cloud: { via: "office", description: "db", type: "self-hosted" } },
   } as const;
   // @ts-expect-error inferred infrastructure settings are rejected.
   defineConfig(infrastructure);
   const aws = {
-    deployments: { production: { aws: { replicas: 2, vpcId: "vpc-12345678" } } },
+    environments: { production: { via: "office", aws: { replicas: 2, vpcId: "vpc-12345678" } } },
   } as const;
   // @ts-expect-error inferred AWS settings are rejected too.
   defineConfig(aws);
   // @ts-expect-error fresh AWS settings are rejected.
-  defineConfig({ deployments: { production: { aws: {} } } });
+  defineConfig({ environments: { production: { via: "office", aws: {} } } });
 });
 
 test("path selection uses the two supported preferences", () => {
@@ -124,36 +143,42 @@ test("path selection uses the two supported preferences", () => {
 
 test("saved services select exposure independently of protocol and placement", () => {
   const project = defineConfig({
-    services: { api: {}, db: { protocol: "postgres" } },
-    deployments: {
+    environments: {
       production: {
-        targets: {
-          api: { address: "http://app.internal:3000", public: true },
-          db: { address: "db.internal:5432", public: false },
+        via: "office",
+        services: {
+          api: { http: { address: "http://app.internal:3000" }, public: true },
+          db: { postgres: { address: "db.internal:5432" }, public: false },
         },
       },
     },
   });
-  expectTypeOf(project.deployments.production.targets.api.public).toEqualTypeOf<true>();
-  expectTypeOf(project.deployments.production.targets.db.public).toEqualTypeOf<false>();
+  expectTypeOf(project.environments.production.services.api.public).toEqualTypeOf<true>();
+  expectTypeOf(project.environments.production.services.db.public).toEqualTypeOf<false>();
   const app = defineConfig({
-    services: { app: {}, db: { protocol: "postgres" } },
-    deployments: {
-      local: { targets: { app: { public: true }, db: { address: 5432, public: false } } },
+    environments: {
+      local: {
+        services: {
+          app: { http: { app: true }, public: true },
+          db: { postgres: { address: 5432 }, public: false },
+        },
+      },
     },
   });
-  expectTypeOf(app.deployments.local.targets.app.public).toEqualTypeOf<true>();
+  expectTypeOf(app.environments.local.services.app.public).toEqualTypeOf<true>();
   // @ts-expect-error publicURL is removed, even alongside explicit reachability.
   defineConfig({
-    services: { app: {} },
-    deployments: { local: { targets: { app: { public: true, publicURL: {} } } } },
+    environments: {
+      local: { services: { app: { http: { app: true }, public: true, publicURL: {} } } },
+    },
   });
 });
 
 test("editor recovery does not accept incomplete targets or extra arguments", () => {
   const incomplete = {
-    services: { accounts: {} },
-    deployments: { local: { targets: { accounts: { public: true, htt: true } } } },
+    environments: {
+      local: { services: { accounts: { http: { app: true }, public: true, htt: true } } },
+    },
   } as const;
   // @ts-expect-error an unfinished property is still an invalid config.
   defineConfig(incomplete);
@@ -171,11 +196,20 @@ test("editor recovery does not accept incomplete targets or extra arguments", ()
 
 const config = defineConfig({
   inspection: { mode: "summary", retention: "24h", maxBytes: "64MiB" },
-  services: { web: {}, api: {}, db: { protocol: "postgres" }, cache: { protocol: "tcp" } },
-  deployments: {
+  environments: {
     local: {
-      targets: {
+      services: {
         web: {
+          http: {
+            app: true,
+            requestBodyIdleTimeout: "45s",
+            cache: { enabled: true, maxBytes: 33554432, maxEntryBytes: 1048576, maxEntries: 1024 },
+            access: { ip: ["192.0.2.0/24"] },
+            limits: { total: 100, concurrency: 5, rate: { count: 10, per: "1m", burst: 3 } },
+            open: true,
+            readiness: { path: "/health" },
+            paths: { "/api": "api", "/v1": { service: "api", stripPrefix: true } },
+          },
           public: true,
           hostname: "web.example.test",
           domain: "example.test",
@@ -189,26 +223,14 @@ const config = defineConfig({
             uploadBytes: 1048576,
             downloadBytes: 2097152,
           },
-          type: "app",
-          http: {
-            requestBodyIdleTimeout: "45s",
-            cache: { enabled: true, maxBytes: 33554432, maxEntryBytes: 1048576, maxEntries: 1024 },
-            access: { ip: ["192.0.2.0/24"] },
-            limits: { total: 100, concurrency: 5, rate: { count: 10, per: "1m", burst: 3 } },
-            open: true,
-            readiness: { path: "/health" },
-            paths: { "/api": "api", "/v1": { service: "api", stripPrefix: true } },
-          },
         },
         api: {
+          http: { address: "https://localhost:4000", tls: { ca: "system", hostname: "localhost" } },
           name: "api-preview",
           public: true,
-          type: "address",
-          address: "https://localhost:4000",
-          tls: { ca: "system", hostname: "localhost" },
         },
-        db: { type: "compose", service: "db", port: 5432, tls: {} },
-        cache: { name: "shared-cache", type: "docker", container: "shop-cache", port: 6379 },
+        db: { postgres: { compose: "db", port: 5432, tls: {} } },
+        cache: { tcp: { docker: "shop-cache", port: 6379 }, name: "shared-cache" },
       },
     },
   },
@@ -217,22 +239,22 @@ const config = defineConfig({
 });
 
 test("configuration preserves service, target, name, and path literals", () => {
-  expectTypeOf(config.services.db.protocol).toEqualTypeOf<"postgres">();
-  expectTypeOf(config.deployments.local.targets.cache.name).toEqualTypeOf<"shared-cache">();
-  expectTypeOf(config.deployments.local.targets.api.name).toEqualTypeOf<"api-preview">();
-  expectTypeOf(config.deployments.local.targets.api.public).toEqualTypeOf<true>();
-  expectTypeOf(config.deployments.local.targets.web.hostname).toEqualTypeOf<"web.example.test">();
-  expectTypeOf(config.deployments.local.targets.web.requirePostQuantum).toEqualTypeOf<true>();
-  expectTypeOf(config.deployments.local.targets.web.http.paths["/api"]).toEqualTypeOf<"api">();
+  expectTypeOf(config.environments.local.services.db.postgres.compose).toEqualTypeOf<"db">();
+  expectTypeOf(config.environments.local.services.cache.name).toEqualTypeOf<"shared-cache">();
+  expectTypeOf(config.environments.local.services.api.name).toEqualTypeOf<"api-preview">();
+  expectTypeOf(config.environments.local.services.api.public).toEqualTypeOf<true>();
+  expectTypeOf(config.environments.local.services.web.hostname).toEqualTypeOf<"web.example.test">();
+  expectTypeOf(config.environments.local.services.web.requirePostQuantum).toEqualTypeOf<true>();
+  expectTypeOf(config.environments.local.services.web.http.paths["/api"]).toEqualTypeOf<"api">();
 });
 
 export const factory = defineConfig(async ({ worktree, project, env, cwd }) => ({
-  services: { web: {}, api: {} },
-  deployments: {
+  environments: {
     local: {
-      targets: {
-        web: { public: true, http: { paths: { "/api": "api" } } },
+      services: {
+        web: { http: { app: true, paths: { "/api": "api" } }, public: true },
         api: {
+          http: { app: true },
           name: `${env.USER ?? "user"}-${worktree.label.id}-${cwd.length}-${project.relativeDirectory.length}`,
         },
       },
@@ -241,32 +263,27 @@ export const factory = defineConfig(async ({ worktree, project, env, cwd }) => (
   aliases: { review: { service: "web" } },
 }));
 export const literalAddressFactory = defineConfig(() =>
-  local({ web: {} }, { web: { type: "address", address: 3000 } }),
+  local({ web: { http: { address: 3000 } } }),
 );
 export const literalAsyncAddressFactory = defineConfig(async () =>
-  local(
-    { web: {}, db: { protocol: "tcp" } },
-    { web: { type: "address", address: 3000 }, db: { address: 5432 } },
-  ),
+  local({ web: { http: { address: 3000 } }, db: { tcp: { address: 5432 } } }),
 );
 export const addressFactory = defineConfig(({ worktree }) => ({
   inspection: { mode: "summary", retention: "24h", maxBytes: "64MiB" },
-  services: { web: { protocol: "http" }, api: {}, db: { protocol: "tcp" } },
-  deployments: {
+  environments: {
     local: {
-      targets: {
+      services: {
         web: {
-          public: true,
-          type: "address",
-          address: 3000,
           http: {
+            address: 3000,
             access: { ip: ["192.0.2.0/24"] },
             limits: { rate: { count: 5, per: "1m" } },
             paths: { "/api": { service: "api", stripPrefix: true } },
           },
+          public: true,
         },
-        api: { public: true, type: "app", name: worktree.label.id },
-        db: { address: 5432 },
+        api: { http: { app: true }, public: true, name: worktree.label.id },
+        db: { tcp: { address: 5432 } },
       },
     },
   },
@@ -274,19 +291,16 @@ export const addressFactory = defineConfig(({ worktree }) => ({
   webhooks: { payments: { service: "api", path: "/hooks/payments", provider: "stripe" } },
 }));
 export const asyncAddressFactory = defineConfig(async ({ worktree }) => ({
-  services: { web: {}, api: {}, db: { protocol: "tcp" }, cache: { protocol: "tcp" } },
-  deployments: {
+  environments: {
     local: {
-      targets: {
+      services: {
         web: {
+          http: { address: 3000, access: { ip: ["192.0.2.0/24"] }, paths: { "/api": "api" } },
           public: true,
-          type: "address",
-          address: 3000,
-          http: { access: { ip: ["192.0.2.0/24"] }, paths: { "/api": "api" } },
         },
-        api: { public: true, type: "app", name: worktree.label.id },
-        db: { type: "compose", service: "db", port: 5432 },
-        cache: { name: "cache", type: "docker", container: "cache", port: 6379 },
+        api: { http: { app: true }, public: true, name: worktree.label.id },
+        db: { tcp: { compose: "db", port: 5432 } },
+        cache: { tcp: { docker: "cache", port: 6379 }, name: "cache" },
       },
     },
   },
@@ -298,27 +312,36 @@ declare const literalAsyncAddressResult: Awaited<ReturnType<typeof literalAsyncA
 declare const addressFactoryResult: Awaited<ReturnType<typeof addressFactory>>;
 declare const asyncAddressFactoryResult: Awaited<ReturnType<typeof asyncAddressFactory>>;
 test("sync and async factories preserve literal discriminants without casts", () => {
-  expectTypeOf(literalAddressResult.deployments.local.targets.web.type).toEqualTypeOf<"address">();
   expectTypeOf(
-    literalAsyncAddressResult.deployments.local.targets.web.type,
-  ).toEqualTypeOf<"address">();
-  expectTypeOf(literalAsyncAddressResult.services.db.protocol).toEqualTypeOf<"tcp">();
-  expectTypeOf(addressFactoryResult.deployments.local.targets.web.type).toEqualTypeOf<"address">();
-  expectTypeOf(addressFactoryResult.services.web.protocol).toEqualTypeOf<"http">();
-  expectTypeOf(addressFactoryResult.services.db.protocol).toEqualTypeOf<"tcp">();
+    literalAddressResult.environments.local.services.web.http.address,
+  ).toEqualTypeOf<3000>();
   expectTypeOf(
-    addressFactoryResult.deployments.local.targets.web.http.paths["/api"].service,
+    literalAsyncAddressResult.environments.local.services.web.http.address,
+  ).toEqualTypeOf<3000>();
+  expectTypeOf(
+    literalAsyncAddressResult.environments.local.services.db.tcp.address,
+  ).toEqualTypeOf<5432>();
+  expectTypeOf(
+    addressFactoryResult.environments.local.services.web.http.address,
+  ).toEqualTypeOf<3000>();
+  expectTypeOf(
+    addressFactoryResult.environments.local.services.db.tcp.address,
+  ).toEqualTypeOf<5432>();
+  expectTypeOf(
+    addressFactoryResult.environments.local.services.web.http.paths["/api"].service,
   ).toEqualTypeOf<"api">();
   expectTypeOf(
-    asyncAddressFactoryResult.deployments.local.targets.web.type,
-  ).toEqualTypeOf<"address">();
+    asyncAddressFactoryResult.environments.local.services.web.http.address,
+  ).toEqualTypeOf<3000>();
   expectTypeOf(
-    asyncAddressFactoryResult.deployments.local.targets.db.type,
-  ).toEqualTypeOf<"compose">();
+    asyncAddressFactoryResult.environments.local.services.db.tcp.compose,
+  ).toEqualTypeOf<"db">();
   expectTypeOf(
-    asyncAddressFactoryResult.deployments.local.targets.cache.type,
-  ).toEqualTypeOf<"docker">();
-  expectTypeOf(asyncAddressFactoryResult.services.db.protocol).toEqualTypeOf<"tcp">();
+    asyncAddressFactoryResult.environments.local.services.cache.tcp.docker,
+  ).toEqualTypeOf<"cache">();
+  expectTypeOf(
+    asyncAddressFactoryResult.environments.local.services.db.tcp.port,
+  ).toEqualTypeOf<5432>();
   expectTypeOf(asyncAddressFactoryResult.aliases.review.service).toEqualTypeOf<"web">();
 });
 
@@ -332,35 +355,44 @@ test("duration and byte-size values require their units", () => {
   "1.5MB" satisfies TnlByteSize;
 });
 declare const context: TnlConfigContext;
-declare const services: NonNullable<TnlConfig["services"]>;
+declare const services: NonNullable<
+  NonNullable<NonNullable<TnlConfig["environments"]>[string]>["services"]
+>;
 test("configuration context and arbitrary service lookups preserve absence", () => {
   expectTypeOf(context.env.ARBITRARY).toEqualTypeOf<string | undefined>();
   expectTypeOf(context.worktree.label.checkout).toEqualTypeOf<string | undefined>();
   expectTypeOf(context.project.relativeDirectory).toEqualTypeOf<string>();
   // @ts-expect-error arbitrary service keys may be absent.
-  services.arbitrary.protocol satisfies unknown;
+  services.arbitrary.http satisfies unknown;
   assert(services.arbitrary !== undefined);
-  assertType<unknown>(services.arbitrary.protocol);
+  assertType<unknown>(services.arbitrary.http);
 });
 
 test("configuration enforces service ownership and references for literals and factories", () => {
   defineConfig({
-    services: { web: {} },
-    deployments: {
+    environments: {
       local: {
-        targets: {
+        services: {
           web: {
+            http: {
+              app: true,
+              access: { mode: "restricted", ip: ["192.0.2.1"] },
+              limits: { total: 100 },
+            },
             public: true,
-            http: { access: { mode: "restricted", ip: ["192.0.2.1"] }, limits: { total: 100 } },
           },
         },
       },
       production: {
-        targets: {
+        via: "office",
+        services: {
           web: {
-            address: "http://web.internal:3000",
+            http: {
+              address: "http://web.internal:3000",
+              access: { mode: "restricted", ip: ["192.0.2.1"] },
+              limits: { total: 100 },
+            },
             public: true,
-            http: { access: { mode: "restricted", ip: ["192.0.2.1"] }, limits: { total: 100 } },
           },
         },
       },
@@ -368,37 +400,35 @@ test("configuration enforces service ownership and references for literals and f
   });
   // @ts-expect-error HTTP policy cannot revive the removed publicURL wrapper.
   defineConfig({
-    services: { web: {} },
-    deployments: {
-      local: { targets: { web: { publicURL: {}, http: { access: "restricted" } } } },
+    environments: {
+      local: { services: { web: { http: { app: true, access: "restricted" }, publicURL: {} } } },
     },
   });
   defineConfig({
-    services: { web: {}, api: {} },
-    deployments: {
+    environments: {
       production: {
-        targets: {
-          web: { public: true },
+        via: "office",
+        services: {
+          web: { http: { app: true }, public: true },
           api: {
-            address: "https://api.internal:8443",
-            tls: {},
+            http: { address: "https://api.internal:8443", tls: {}, access: "anonymous" },
             public: true,
-            http: { access: "anonymous" },
           },
         },
       },
     },
   });
   defineConfig({
-    services: { web: {} },
-    deployments: {
-      production: { targets: { web: { ephemeral: true } } },
+    environments: {
+      production: { via: "office", services: { web: { http: { app: true }, ephemeral: true } } },
     },
   });
   defineConfig({
-    services: { web: {} },
-    deployments: {
-      production: { targets: { web: { public: true, http: { access: "restricted" } } } },
+    environments: {
+      production: {
+        via: "office",
+        services: { web: { http: { app: true, access: "restricted" }, public: true } },
+      },
     },
   });
   // @ts-expect-error service-owned target definitions have been replaced.
@@ -415,26 +445,28 @@ test("configuration enforces service ownership and references for literals and f
   ({ publicURL: { open: true } }) satisfies TnlConfig;
   defineConfig(
     // @ts-expect-error HTTP limits use duration-literal periods.
-    local({ web: {} }, { web: { http: { limits: { rate: { count: 1, per: "minute" } } } } }),
+    local({ web: { http: { app: true, limits: { rate: { count: 1, per: "minute" } } } } }),
   );
   defineConfig(
     // @ts-expect-error body idle timeouts require duration-literal units.
-    local({ web: {} }, { web: { http: { requestBodyIdleTimeout: "minute" } } }),
+    local({ web: { http: { app: true, requestBodyIdleTimeout: "minute" } } }),
   );
   defineConfig(
     // @ts-expect-error numeric body idle timeouts are not durations.
-    local({ web: {} }, { web: { http: { requestBodyIdleTimeout: 30 } } }),
+    local({ web: { http: { app: true, requestBodyIdleTimeout: 30 } } }),
   );
   // @ts-expect-error combined byte totals are removed.
-  defineConfig(local({ web: {} }, { web: { traffic: { totalBytes: 1024 } } }));
-  // @ts-expect-error combined byte rates are removed.
-  defineConfig(local({ web: {} }, { web: { traffic: { rate: { bytes: 1024, per: "1s" } } } }));
+  defineConfig(local({ web: { http: { app: true }, traffic: { totalBytes: 1024 } } }));
+  defineConfig(
+    // @ts-expect-error combined byte rates are removed.
+    local({ web: { http: { app: true }, traffic: { rate: { bytes: 1024, per: "1s" } } } }),
+  );
   // @ts-expect-error version is implicit for TypeScript configuration.
   defineConfig({ version: 1 });
   // @ts-expect-error daemon configuration is static-only.
   defineConfig({ tnld: { role: "relay" } });
 
-  const mixedApp = local({ web: {} }, { web: { type: "app", address: 3000 } });
+  const mixedApp = local({ web: { http: { app: true, address: 3000 } } });
   // @ts-expect-error app targets cannot contain addresses, including non-fresh objects.
   mixedApp satisfies TnlConfig;
   // @ts-expect-error app targets cannot contain addresses.
@@ -443,10 +475,7 @@ test("configuration enforces service ownership and references for literals and f
   defineConfig(() => mixedApp);
   // @ts-expect-error asynchronous factory variants remain disjoint.
   defineConfig(async () => mixedApp);
-  const mixedAddress = local(
-    { web: {} },
-    { web: { type: "address", address: 3000, container: "web" } },
-  );
+  const mixedAddress = local({ web: { http: { address: 3000, docker: "web" } } });
   // @ts-expect-error address targets cannot contain Docker fields.
   mixedAddress satisfies TnlConfig;
   // @ts-expect-error inferred address targets remain disjoint.
@@ -455,19 +484,11 @@ test("configuration enforces service ownership and references for literals and f
   defineConfig(() => mixedAddress);
   // @ts-expect-error asynchronous address factories remain disjoint.
   defineConfig(async () => mixedAddress);
-  const mixedCompose = local(
-    { web: {} },
-    {
-      web: {
-        type: "compose",
-        project: "shop",
-        file: "compose.yml",
-        service: "web",
-        port: 3000,
-        container: "web",
-      },
+  const mixedCompose = local({
+    web: {
+      http: { project: "shop", file: "compose.yml", compose: "web", port: 3000, docker: "web" },
     },
-  );
+  });
   // @ts-expect-error Compose targets cannot contain Docker fields.
   mixedCompose satisfies TnlConfig;
   // @ts-expect-error inferred Compose targets remain disjoint.
@@ -476,10 +497,7 @@ test("configuration enforces service ownership and references for literals and f
   defineConfig(() => mixedCompose);
   // @ts-expect-error asynchronous Compose factories remain disjoint.
   defineConfig(async () => mixedCompose);
-  const mixedDocker = local(
-    { db: { protocol: "tcp" } },
-    { db: { type: "docker", container: "db", port: 3306, address: "db:3306" } },
-  );
+  const mixedDocker = local({ db: { tcp: { docker: "db", port: 3306, address: "db:3306" } } });
   // @ts-expect-error Docker targets cannot contain addresses.
   mixedDocker satisfies TnlConfig;
   // @ts-expect-error inferred Docker targets remain disjoint.
@@ -489,102 +507,102 @@ test("configuration enforces service ownership and references for literals and f
   // @ts-expect-error asynchronous Docker factories remain disjoint.
   defineConfig(async () => mixedDocker);
   // @ts-expect-error Compose discovery requires a private port.
-  local({ db: {} }, { db: { type: "compose", service: "db" } }) satisfies TnlConfig;
+  local({ db: { http: { compose: "db" } } }) satisfies TnlConfig;
   // @ts-expect-error Docker discovery requires a private port.
-  local({ db: {} }, { db: { type: "docker", container: "db" } }) satisfies TnlConfig;
+  local({ db: { http: { docker: "db" } } }) satisfies TnlConfig;
   // @ts-expect-error private TLS never accepts visitor passthrough.
-  local({ web: {} }, { web: { address: 3000, tls: { passthrough: true } } }) satisfies TnlConfig;
+  local({ web: { http: { address: 3000, tls: { passthrough: true } } } }) satisfies TnlConfig;
   // @ts-expect-error target configuration cannot contain application authentication.
-  local({ api: {} }, { api: { address: "https://api.example", auth: {} } }) satisfies TnlConfig;
-  const duplicatedPublicName = local(
-    { web: {} },
-    { web: { name: "site", publicURL: { name: "other", access: "anonymous" } } },
-  );
+  local({ api: { http: { address: "https://api.example" }, auth: {} } }) satisfies TnlConfig;
+  const duplicatedPublicName = local({
+    web: { http: { app: true }, name: "site", publicURL: { name: "other", access: "anonymous" } },
+  });
   // @ts-expect-error removed wrappers are rejected on spread objects.
   defineConfig({ ...duplicatedPublicName });
   // @ts-expect-error inferred public names are checked.
   defineConfig(duplicatedPublicName);
   // @ts-expect-error factory public names are checked.
   defineConfig(() => duplicatedPublicName);
-  const publicPool = local(
-    { web: {} },
-    { web: { publicURL: { publisherPool: true, access: "anonymous" } } },
-  );
+  const publicPool = local({
+    web: { http: { app: true }, publicURL: { publisherPool: true, access: "anonymous" } },
+  });
   // @ts-expect-error factories reject removed wrappers and their former settings.
   defineConfig(() => publicPool);
   // @ts-expect-error inferred pool settings are rejected.
   defineConfig(publicPool);
 
-  // logical declarations need no binding until a deployment selects them.
+  // @ts-expect-error service declarations belong to an environment.
   defineConfig({ services: { db: { protocol: "tcp" } } });
-  defineConfig(local({ db: { protocol: "postgres" } }, { db: { address: 5432 } }));
-  defineConfig(local({ db: { protocol: "tcp" } }, { db: { address: 5432, tls: {} } }));
-  defineConfig(local({ db: { protocol: "tcp" } }, { db: { name: "database", address: 5432 } }));
+  defineConfig(local({ db: { postgres: { address: 5432 } } }));
+  defineConfig(local({ db: { tcp: { address: 5432, tls: {} } } }));
+  defineConfig(local({ db: { tcp: { address: 5432 }, name: "database" } }));
   // @ts-expect-error saved endpoint names are strings.
-  defineConfig(local({ db: { protocol: "tcp" } }, { db: { name: 42, address: 5432 } }));
-  const tcpApp = local({ db: { protocol: "tcp" } }, { db: { type: "app" } });
+  defineConfig(local({ db: { tcp: { address: 5432 }, name: 42 } }));
+  const tcpApp = local({ db: { tcp: { app: true } } });
   // @ts-expect-error TCP bindings cannot use app discovery.
   defineConfig(tcpApp);
   // @ts-expect-error sync factories retain protocol boundaries.
   defineConfig(() => tcpApp);
   // @ts-expect-error async factories retain protocol boundaries.
   defineConfig(async () => tcpApp);
-  const missingTCPTarget = local({ db: { protocol: "tcp" } }, { db: {} });
+  const missingTCPTarget = local({ db: { tcp: {} } });
   // @ts-expect-error a selected TCP binding needs a target.
   defineConfig(missingTCPTarget);
   // @ts-expect-error sync factories require selected targets.
   defineConfig(() => missingTCPTarget);
   // @ts-expect-error async factories require selected targets.
   defineConfig(async () => missingTCPTarget);
-  const tcpHTTP = local(
-    { db: { protocol: "tcp" } },
-    { db: { address: 5432, http: { open: true } } },
-  );
+  const tcpHTTP = local({ db: { tcp: { address: 5432, open: true } } });
   // @ts-expect-error TCP bindings cannot use HTTP settings.
   defineConfig(tcpHTTP);
   // @ts-expect-error sync factories retain HTTP boundaries.
   defineConfig(() => tcpHTTP);
   // @ts-expect-error async factories retain HTTP boundaries.
   defineConfig(async () => tcpHTTP);
-  const tcpPublicURL = local(
-    { db: { protocol: "tcp" } },
-    { db: { address: 5432, publicURL: { hostname: "db.example" } } },
-  );
+  const tcpPublicURL = local({
+    db: { tcp: { address: 5432 }, publicURL: { hostname: "db.example" } },
+  });
   // @ts-expect-error TCP bindings also reject the removed wrapper.
   defineConfig(tcpPublicURL);
 
   const known = {
-    ...local(
-      { api: {}, web: {} },
-      { api: {}, web: { public: true, http: { paths: { "/api": "api" } } } },
-    ),
+    ...local({
+      api: { http: { app: true } },
+      web: { http: { app: true, paths: { "/api": "api" } }, public: true },
+    }),
     aliases: { review: { service: "web" } },
   } satisfies TnlConfigForServices<"api" | "web">;
   assertType<TnlConfigForServices<"api" | "web">>(known);
   // @ts-expect-error aliases name existing services.
-  defineConfig({ services: { api: {} }, aliases: { review: { service: "missing" } } });
+  defineConfig({ ...local({ api: { http: 3000 } }), aliases: { review: { service: "missing" } } });
   // @ts-expect-error sync factory aliases retain service names.
-  defineConfig(() => ({ services: { api: {} }, aliases: { review: { service: "missing" } } }));
-  const missingMount = local(
-    { web: {}, api: {} },
-    { web: { http: { paths: { "/api": "missing" } } }, api: {} },
-  );
+  defineConfig(() => ({
+    ...local({ api: { http: 3000 } }),
+    aliases: { review: { service: "missing" } },
+  }));
+  const missingMount = local({
+    web: { http: { app: true, paths: { "/api": "missing" } } },
+    api: { http: { app: true } },
+  });
   // @ts-expect-error path mounts name existing bindings.
   defineConfig(missingMount);
-  const missingObjectMount = local(
-    { web: {}, api: {} },
-    { web: { http: { paths: { "/api": { service: "missing" } } } }, api: {} },
-  );
+  const missingObjectMount = local({
+    web: { http: { app: true, paths: { "/api": { service: "missing" } } } },
+    api: { http: { app: true } },
+  });
   // @ts-expect-error object mounts name existing bindings.
   defineConfig(missingObjectMount);
   // @ts-expect-error services cannot mount themselves.
-  defineConfig(local({ api: {} }, { api: { http: { paths: { "/api": "api" } } } }));
+  defineConfig(local({ api: { http: { app: true, paths: { "/api": "api" } } } }));
   // @ts-expect-error async factories retain mount references.
   defineConfig(async () =>
-    local({ api: {}, web: {} }, { api: {}, web: { http: { paths: { "/api": "missing" } } } }),
+    local({
+      api: { http: { app: true } },
+      web: { http: { app: true, paths: { "/api": "missing" } } },
+    }),
   );
   const tcpAlias = {
-    ...local({ db: { protocol: "tcp" } }, { db: { address: 5432 } }),
+    ...local({ db: { tcp: { address: 5432 } } }),
     aliases: { review: { service: "db" } },
   } as const;
   // @ts-expect-error aliases select HTTP services.
@@ -594,7 +612,7 @@ test("configuration enforces service ownership and references for literals and f
   // @ts-expect-error async alias factories retain protocols.
   defineConfig(async () => tcpAlias);
   const tcpWebhook = {
-    ...local({ db: { protocol: "tcp" } }, { db: { address: 5432 } }),
+    ...local({ db: { tcp: { address: 5432 } } }),
     webhooks: { hook: { service: "db", path: "/hook", provider: "custom" } },
   } as const;
   // @ts-expect-error webhook receivers are HTTP services.
@@ -603,23 +621,20 @@ test("configuration enforces service ownership and references for literals and f
   defineConfig(() => tcpWebhook);
   // @ts-expect-error async webhook factories retain protocols.
   defineConfig(async () => tcpWebhook);
-  const tcpMount = local(
-    { web: {}, db: { protocol: "tcp" } },
-    { web: { http: { paths: { "/db": "db" } } }, db: { address: 5432 } },
-  );
+  const tcpMount = local({
+    web: { http: { app: true, paths: { "/db": "db" } } },
+    db: { tcp: { address: 5432 } },
+  });
   // @ts-expect-error mounts select HTTP services.
   defineConfig(tcpMount);
   // @ts-expect-error sync mount factories retain protocols.
   defineConfig(() => tcpMount);
   // @ts-expect-error async mount factories retain protocols.
   defineConfig(async () => tcpMount);
-  const tcpObjectMount = local(
-    { web: {}, db: { protocol: "tcp" } },
-    {
-      web: { http: { paths: { "/db": { service: "db" } } } },
-      db: { address: 5432 },
-    },
-  );
+  const tcpObjectMount = local({
+    web: { http: { app: true, paths: { "/db": { service: "db" } } } },
+    db: { tcp: { address: 5432 } },
+  });
   // @ts-expect-error object mounts select HTTP services.
   defineConfig(tcpObjectMount);
   // @ts-expect-error sync object mount factories retain protocols.
@@ -646,7 +661,7 @@ test("configuration enforces service ownership and references for literals and f
   // @ts-expect-error async factories require a named local HTTP binding.
   defineConfig(async () => unnamedWebhook);
   const privateAlias = {
-    ...local({ web: {} }, { web: {} }),
+    ...local({ web: { http: { app: true } } }),
     aliases: { review: { service: "web" } },
   } as const;
   // aliases have their own endpoint and visitor policy; the source can stay private.
@@ -654,30 +669,38 @@ test("configuration enforces service ownership and references for literals and f
   defineConfig(() => privateAlias);
   defineConfig(async () => privateAlias);
   const privateWebhook = {
-    ...local({ api: {} }, { api: {} }),
+    ...local({ api: { http: { app: true } } }),
     webhooks: { hook: { service: "api", path: "/hook", provider: "custom" } },
   } as const;
   // the webhook endpoint does not expose the source service's other paths.
   defineConfig(privateWebhook);
   const remote = {
-    services: { web: {}, api: {} },
-    deployments: { cloud: { targets: { web: { address: 3000 }, api: { address: 4000 } } } },
+    environments: {
+      cloud: {
+        via: "office",
+        services: { web: { http: { address: 3000 } }, api: { http: { address: 4000 } } },
+      },
+    },
   } as const;
   // @ts-expect-error remote assignments cannot honor local readiness.
   defineConfig({
     ...remote,
-    deployments: {
-      cloud: { targets: { web: { address: 3000, http: { readiness: { path: "/health" } } } } },
+    environments: {
+      cloud: {
+        via: "office",
+        services: { web: { http: { address: 3000, readiness: { path: "/health" } } } },
+      },
     },
   });
   // @ts-expect-error remote assignments cannot honor local mounts.
   defineConfig({
     ...remote,
-    deployments: {
+    environments: {
       cloud: {
-        targets: {
-          web: { address: 3000, http: { paths: { "/api": "api" } } },
-          api: { address: 4000 },
+        via: "office",
+        services: {
+          web: { http: { address: 3000, paths: { "/api": "api" } } },
+          api: { http: { address: 4000 } },
         },
       },
     },
@@ -686,52 +709,52 @@ test("configuration enforces service ownership and references for literals and f
   defineConfig({ ...remote, aliases: { review: { service: "web" } } });
 
   defineConfig({
-    services: { cluster: { protocol: "kubernetes" }, db: { protocol: "postgres" } },
-    deployments: {
+    environments: {
       production: {
-        targets: {
-          cluster: { type: "eks", cluster: "development", region: "us-east-1" },
-          db: { type: "rds", cluster: "orders", region: "us-east-1", endpoint: "reader" },
+        via: "office",
+        services: {
+          cluster: { kubernetes: { eks: "development", region: "us-east-1" } },
+          db: { postgres: { rdsCluster: "orders", region: "us-east-1", endpoint: "reader" } },
         },
       },
     },
     workloads: {
       deploy: {
-        deployment: "production",
+        environment: "production",
         github: { workflow: ".github/workflows/deploy.yml", branch: "main", events: ["push"] },
         services: ["cluster", "db"],
         maxDuration: "1h",
       },
     },
   });
-  const wrongEKSProtocol = local(
-    { cluster: { protocol: "http" } },
-    { cluster: { type: "eks", cluster: "development", region: "us-east-1" } },
-  );
+  const wrongEKSProtocol = local({
+    cluster: { http: { eks: "development", region: "us-east-1" } },
+  });
   // @ts-expect-error EKS targets require the Kubernetes protocol.
   defineConfig(wrongEKSProtocol);
-  const instanceReader = local(
-    { db: { protocol: "postgres" } },
-    { db: { type: "rds", instance: "orders", region: "us-east-1", endpoint: "reader" } },
-  );
+  const instanceReader = local({
+    db: { postgres: { rdsInstance: "orders", region: "us-east-1", endpoint: "reader" } },
+  });
   // @ts-expect-error RDS reader endpoints require a cluster.
   defineConfig(instanceReader);
-  // @ts-expect-error existing sshd services use opaque TCP.
-  ({ services: { shell: { protocol: "ssh" } } }) satisfies TnlConfig;
-  // @ts-expect-error workloads select bindings in their exact deployment.
+  ({
+    // @ts-expect-error existing sshd services use opaque TCP.
+    environments: { local: { services: { shell: { ssh: "localhost:22" } } } },
+  }) satisfies TnlConfig;
+  // @ts-expect-error workloads select bindings in their exact environment.
   defineConfig({
     ...remote,
-    workloads: { ci: { deployment: "cloud", fly: { app: "web" }, services: ["missing"] } },
+    workloads: { ci: { environment: "cloud", fly: { app: "web" }, services: ["missing"] } },
   });
   const missingDeployment = {
     ...remote,
-    workloads: { ci: { deployment: "missing", fly: { app: "web" }, services: ["web"] } },
+    workloads: { ci: { environment: "missing", fly: { app: "web" }, services: ["web"] } },
   } as const;
   // @ts-expect-error deployment selectors must exist.
   defineConfig(missingDeployment);
   const localWorkload = {
-    ...local({ web: {}, explicit: {} }, { web: {}, explicit: {} }),
-    workloads: { ci: { deployment: "local", fly: { app: "web" }, services: ["web", "explicit"] } },
+    ...local({ web: { http: { app: true } }, explicit: { http: { app: true } } }),
+    workloads: { ci: { environment: "local", fly: { app: "web" }, services: ["web", "explicit"] } },
   } as const;
   // @ts-expect-error provider workloads cannot select local bindings.
   defineConfig(localWorkload);
@@ -741,37 +764,40 @@ test("configuration enforces service ownership and references for literals and f
   defineConfig(async () => localWorkload);
 
   defineConfig({
-    services: { inventory: {}, models: { protocol: "postgres" } },
-    deployments: {
+    environments: {
       production: {
-        targets: { inventory: { address: 3000 }, models: { address: "localhost:5432" } },
+        via: "office",
+        services: {
+          inventory: { http: { address: 3000 } },
+          models: { postgres: { address: "localhost:5432" } },
+        },
       },
     },
     workloads: {
       storefront: {
-        deployment: "production",
+        environment: "production",
         vercel: { team: "acme", project: "store", environment: "production" },
         services: ["inventory", "models"],
       },
-      machine: { deployment: "production", fly: { app: "store" }, services: ["inventory"] },
+      machine: { environment: "production", fly: { app: "store" }, services: ["inventory"] },
       worker: {
-        deployment: "production",
+        environment: "production",
         oidc: { issuer: "https://issuer.example", claims: { sub: "service:store" } },
         token: { file: "/run/provider/token" },
         services: ["models"],
       },
       cloud: {
-        deployment: "production",
+        environment: "production",
         google: { serviceAccount: "orders@project.iam.gserviceaccount.com" },
         services: ["models"],
       },
       pod: {
-        deployment: "production",
+        environment: "production",
         kubernetes: { serviceAccount: "orders", namespace: "production" },
         services: ["models"],
       },
       gitlab: {
-        deployment: "production",
+        environment: "production",
         gitlab: { project: "shop/storefront", pipelineSource: "push" },
         services: ["models"],
       },
@@ -780,23 +806,23 @@ test("configuration enforces service ownership and references for literals and f
   ({
     workloads: {
       mixed: {
-        deployment: "production",
+        environment: "production",
         github: { workflow: ".github/workflows/test.yml" },
         // @ts-expect-error a workload selects exactly one provider.
         fly: { app: "worker" },
         services: ["db"],
       },
       // @ts-expect-error a provider block is required.
-      missing: { deployment: "production", services: ["db"] },
+      missing: { environment: "production", services: ["db"] },
       old: {
-        deployment: "production",
+        environment: "production",
         // @ts-expect-error provider blocks replace the old discriminator.
         provider: "fly",
         fly: { app: "worker" },
         services: ["db"],
       },
       refs: {
-        deployment: "production",
+        environment: "production",
         github: {
           workflow: ".github/workflows/test.yml",
           branch: "main",
@@ -806,7 +832,7 @@ test("configuration enforces service ownership and references for literals and f
         services: ["db"],
       },
       gitlabRefs: {
-        deployment: "production",
+        environment: "production",
         gitlab: {
           branch: "main",
           // @ts-expect-error GitLab branch and tag are mutually exclusive.
@@ -815,16 +841,16 @@ test("configuration enforces service ownership and references for literals and f
         services: ["db"],
       },
       gitlabSource: {
-        deployment: "production",
+        environment: "production",
         gitlab: {
           // @ts-expect-error GitLab sources are exact known values.
           pipelineSource: "*",
         },
         services: ["db"],
       },
-      gitlabDefaults: { deployment: "production", gitlab: {}, services: ["db"] },
+      gitlabDefaults: { environment: "production", gitlab: {}, services: ["db"] },
       sources: {
-        deployment: "production",
+        environment: "production",
         fly: { app: "worker" },
         token: {
           file: "/run/token",
@@ -834,7 +860,7 @@ test("configuration enforces service ownership and references for literals and f
         services: ["db"],
       },
       defaults: {
-        deployment: "production",
+        environment: "production",
         github: { workflow: ".github/workflows/test.yml" },
         token: { env: "TOKEN" },
         services: ["db"],

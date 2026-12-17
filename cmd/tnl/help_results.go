@@ -86,10 +86,14 @@ func commandResultHelp(cmd *cobra.Command) []helpResult {
 		return []helpResult{{Format: "json", Stdout: "One plan with --dry-run or one report of actual edits.", Stderr: "Diagnostics.",
 			Fields: []string{"schema_version", "project", "dry_run", "no_install", "files", "steps"},
 			Ends:   "After planning or applying setup.", Proves: "A dry run wrote no files. For an actual run, read the outstanding steps before starting the app."}}
-	case "apply":
+	case "diff":
 		return []helpResult{{Mode: "preview", Format: "json", Stdout: "One comparison with a string base_revision.", Stderr: "Diagnostics.",
-			Fields: []string{"team_id", "deployment", "base_revision", "changes"}, Ends: "After comparing against the saved deployment.",
+			Fields: []string{"team_id", "environment", "base_revision", "changes"}, Ends: "After comparing against the saved environment.",
 			Proves: "No change was applied and no endpoint or revision was reserved."}}
+	case "push":
+		return []helpResult{{Format: "json", Stdout: "The saved environment and its services.", Stderr: "Diagnostics.",
+			Fields: []string{"team_id", "project_key", "deployment", "via", "revision", "services"}, Ends: "After control saves the configuration.",
+			Proves: "Control accepted the configuration. Publisher readiness is reported separately by tnl status."}}
 	case "feedback list":
 		return []helpResult{{Format: "json", Stdout: "One page of feedback for the publishing worktree.", Stderr: "Diagnostics.",
 			Fields: []string{"threads"}, Ends: "After reading one page.", Proves: "This is not a team-wide feed."}}

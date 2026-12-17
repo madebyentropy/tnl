@@ -33,6 +33,10 @@ func (t CloudTarget) Normalize(protocol string) (CloudTarget, error) {
 	if len(t.Region) > 32 || !awsRegion.MatchString(t.Region) {
 		return CloudTarget{}, errors.New("cloud targets require a valid region")
 	}
+	return t.normalizeSelector(protocol)
+}
+
+func (t CloudTarget) normalizeSelector(protocol string) (CloudTarget, error) {
 	switch t.Type {
 	case "eks":
 		if protocol != "kubernetes" || !eksName.MatchString(t.Cluster) || t.Instance != "" || t.Endpoint != "" {
@@ -64,9 +68,18 @@ func (t CloudTarget) Normalize(protocol string) (CloudTarget, error) {
 // NormalizeCloudTarget preserves presence rules from source configuration and
 // control descriptors before projecting them to the value-only selector.
 func NormalizeCloudTarget(protocol string, target ServiceTarget) (CloudTarget, error) {
-	if target.Region == nil || target.Address != nil || target.Project != nil || target.File != nil || target.Service != nil || target.Port != nil || target.Container != nil ||
+	if target.Region == nil {
+		return CloudTarget{}, errors.New("cloud targets require a valid region")
+	}
+	return ProjectCloudSelector(protocol, target)
+}
+
+// ProjectCloudSelector accepts an omitted region during offline authoring.
+// control supplies the integration region before runtime discovery.
+func ProjectCloudSelector(protocol string, target ServiceTarget) (CloudTarget, error) {
+	if target.Address != nil || target.Project != nil || target.File != nil || target.Service != nil || target.Port != nil || target.Container != nil ||
 		target.TLS != nil && (target.TLS.Disabled || target.TLS.CA != nil || target.TLS.Hostname != nil) {
-		return CloudTarget{}, errors.New("cloud targets require region and an exact resource selector; discovered TLS and addresses belong to the publisher")
+		return CloudTarget{}, errors.New("cloud targets require an exact resource selector; the publisher discovers TLS and addresses")
 	}
 	for _, value := range []*string{target.Cluster, target.Instance, target.Endpoint} {
 		if value != nil && *value == "" {
@@ -82,7 +95,11 @@ func NormalizeCloudTarget(protocol string, target ServiceTarget) (CloudTarget, e
 		}
 		return *p
 	}
-	return (CloudTarget{Type: target.Type, Region: *target.Region, Cluster: value(target.Cluster), Instance: value(target.Instance), Endpoint: RDSEndpoint(value(target.Endpoint))}).Normalize(protocol)
+	selector := CloudTarget{Type: target.Type, Region: value(target.Region), Cluster: value(target.Cluster), Instance: value(target.Instance), Endpoint: RDSEndpoint(value(target.Endpoint))}
+	if target.Region == nil {
+		return selector.normalizeSelector(protocol)
+	}
+	return selector.Normalize(protocol)
 }
 
 // ValidateCloudTarget checks selectors without normalizing input or provider I/O.

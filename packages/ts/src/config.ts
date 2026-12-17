@@ -5,100 +5,90 @@ export type * from "./config.gen.js";
 type Field<Value, Key extends PropertyKey, Fallback = never> = Key extends keyof Value
   ? NonNullable<Value[Key]>
   : Fallback;
-type Services<Config> = Field<Config, "services", {}>;
-type Deployments<Config> = Field<Config, "deployments", {}>;
-type Targets<Config, Deployment extends PropertyKey> = Field<
-  Field<Deployments<Config>, Deployment>,
-  "targets",
+type Environments<Config> = Field<Config, "environments", {}>;
+type Services<Config, Env extends PropertyKey> = Field<
+  Field<Environments<Config>, Env>,
+  "services",
   {}
 >;
-type HTTPNames<Config, Deployment extends PropertyKey> = Extract<
+type HTTPNames<Config> = Extract<
   {
-    [Name in keyof Targets<Config, Deployment>]: Field<
-      Field<Services<Config>, Name>,
-      "protocol",
-      "http"
-    > extends "http"
+    [Name in keyof Services<Config, "local">]: Field<Services<Config, "local">, Name> extends {
+      http: unknown;
+    }
       ? Name
       : never;
-  }[keyof Targets<Config, Deployment>],
+  }[keyof Services<Config, "local">],
   string
 >;
 type Reference<Names extends string> = { readonly service: Names };
-type ProtocolTarget<Protocol> = Protocol extends "http"
-  ? { readonly type?: "app" | "address" | "compose" | "docker" }
-  : Protocol extends "kubernetes"
-    ? | { readonly type: "eks" }
-      | {
-          readonly type?: "address";
-          readonly address: string | number;
-          readonly tls: true | object;
-        }
-    : | { readonly type?: "address"; readonly address: string | number }
-      | { readonly type: "compose" | "docker" }
-      | (Protocol extends "postgres" | "mysql" ? { readonly type: "rds" } : never);
-type BindingReferences<
-  Config,
-  Deployment extends PropertyKey,
-  Name extends PropertyKey,
-  Binding,
-> = {
-  [Key in Exclude<keyof Binding, keyof TnlServiceTarget>]: never;
-} & {
-  [Key in keyof Binding as Key extends "http" ? Key : never]: {
-    [HTTP in keyof Binding[Key]]: HTTP extends "paths"
-      ? {
-          [Prefix in keyof Binding[Key][HTTP]]: Binding[Key][HTTP][Prefix] extends string
-            ? Exclude<HTTPNames<Config, Deployment>, Name>
-            : Reference<Exclude<HTTPNames<Config, Deployment>, Name>>;
-        }
-      : Binding[Key][HTTP];
-  };
-} & ProtocolTarget<Field<Field<Services<Config>, Name>, "protocol", "http">> &
-  (Field<Field<Services<Config>, Name>, "protocol", "http"> extends "http"
-    ? Deployment extends "local"
-      ? unknown
-      : {
-          readonly http?: { readiness?: never; paths?: never; open?: never };
-        }
-    : { readonly http?: never }) &
-  (Deployment extends "local" ? unknown : { readonly type?: "app" | "address" | "eks" | "rds" });
+type Keys<Value> = Value extends unknown ? keyof Value : never;
+type Protocols<Config, Name extends PropertyKey> = {
+  [Env in keyof Environments<Config>]: Extract<
+    Keys<Field<Services<Config, Env>, Name>>,
+    TnlProtocol
+  >;
+}[keyof Environments<Config>];
+type CheckedTarget<Config, Env, Name, Protocol extends TnlProtocol, Target> = Target extends object
+  ? {
+      [Key in keyof Target]: Key extends Exclude<
+        Keys<Extract<TnlServiceConfig[Protocol], object>>,
+        Env extends "local" ? never : "readiness" | "paths" | "open" | "compose" | "docker"
+      >
+        ? Key extends "paths"
+          ? {
+              [Prefix in keyof Target[Key]]: Target[Key][Prefix] extends string
+                ? Exclude<HTTPNames<Config>, Name>
+                : Reference<Exclude<HTTPNames<Config>, Name>>;
+            }
+          : Target[Key]
+        : never;
+    } & (Env extends "local"
+      ? Target extends { rdsInstance: unknown } | { rdsCluster: unknown } | { eks: unknown }
+        ? { region: string }
+        : unknown
+      : unknown)
+  : Target;
+
+type CheckedBinding<Config, Env, Name extends PropertyKey, Binding> = {
+  [Key in keyof Binding]: Key extends TnlProtocol
+    ? [Protocols<Config, Name>] extends [Key]
+      ? CheckedTarget<Config, Env, Name, Key, Binding[Key]>
+      : never
+    : Key extends Keys<TnlServiceConfig>
+      ? Binding[Key]
+      : never;
+} & (Binding extends { publisherAddresses: true }
+  ? Env extends "local"
+    ? never
+    : { http: unknown; public: true; hostname: string }
+  : unknown);
+
+type CheckedEnvironment<Config, Env, Value> = {
+  [Key in keyof Value]: Key extends "services"
+    ? { [Name in keyof Value[Key]]: CheckedBinding<Config, Env, Name, Value[Key][Name]> }
+    : Key extends (Env extends "local" ? "preferredRegions" : keyof Environment)
+      ? Value[Key]
+      : never;
+} & (Env extends "local" ? unknown : { via: string });
 
 type TargetReferences<Config> = { [Key in Exclude<keyof Config, keyof TnlConfig>]: never } & {
-  [Key in keyof Config as Key extends "services" ? Key : never]: {
-    [Name in keyof Config[Key]]: {
-      [Extra in Exclude<keyof Config[Key][Name], "protocol">]: never;
-    };
-  };
-} & {
-  [Key in keyof Config as Key extends "deployments" ? Key : never]: {
-    [Deployment in keyof Config[Key]]: {
-      [Property in keyof Config[Key][Deployment]]: Property extends "targets"
-        ? {
-            [Name in keyof Config[Key][Deployment][Property]]: Name extends keyof Services<Config>
-              ? BindingReferences<Config, Deployment, Name, Config[Key][Deployment][Property][Name]>
-              : never;
-          }
-        : Deployment extends "local"
-          ? never
-          : Property extends "description" | "domain"
-            ? Config[Key][Deployment][Property]
-            : never;
-    };
+  [Key in keyof Config as Key extends "environments" ? Key : never]: {
+    [Env in keyof Config[Key]]: CheckedEnvironment<Config, Env, Config[Key][Env]>;
   };
 } & {
   [Key in keyof Config as Key extends "workloads" ? Key : never]: {
     [Name in keyof Config[Key]]: {
-      deployment: Exclude<keyof Deployments<Config>, "local">;
+      environment: Exclude<keyof Environments<Config>, "local">;
       services: readonly Extract<
-        keyof Targets<Config, Field<Config[Key][Name], "deployment"> & PropertyKey>,
-        keyof Services<Config> & string
+        keyof Services<Config, Field<Config[Key][Name], "environment"> & PropertyKey>,
+        string
       >[];
     };
   };
 } & {
   [Key in keyof Config as Key extends "aliases" | "webhooks" ? Key : never]: {
-    [Name in keyof Config[Key]]: Reference<HTTPNames<Config, "local">> & {
+    [Name in keyof Config[Key]]: Reference<HTTPNames<Config>> & {
       [
         Extra in Exclude<keyof Config[Key][Name], keyof (Key extends "aliases" ? Alias : Webhook)>
       ]: never;
@@ -106,10 +96,10 @@ type TargetReferences<Config> = { [Key in Exclude<keyof Config, keyof TnlConfig>
   };
 };
 
-export type TnlServiceConfig = NonNullable<NonNullable<TnlConfig["services"]>[string]>;
-type Deployment = NonNullable<NonNullable<TnlConfig["deployments"]>[string]>;
-export type TnlServiceTarget = NonNullable<NonNullable<Deployment["targets"]>[string]>;
-export type TnlProtocol = NonNullable<TnlServiceConfig["protocol"]>;
+type Environment = NonNullable<NonNullable<TnlConfig["environments"]>[string]>;
+export type TnlServiceConfig = NonNullable<NonNullable<Environment["services"]>[string]>;
+export type TnlProtocol = "http" | "tcp" | "postgres" | "mysql" | "kubernetes";
+export type TnlServiceTarget = NonNullable<TnlServiceConfig[TnlProtocol]>;
 type Alias = NonNullable<NonNullable<TnlConfig["aliases"]>[string]>;
 type Webhook = NonNullable<NonNullable<TnlConfig["webhooks"]>[string]>;
 type WorkloadForNames<Policy, Names extends string> = Policy extends unknown
@@ -119,12 +109,11 @@ type WorkloadForNames<Policy, Names extends string> = Policy extends unknown
 /** use stable service keys when a factory cannot infer them from a literal. */
 export type TnlConfigForServices<Names extends string> = Omit<
   TnlConfig,
-  "services" | "deployments" | "aliases" | "webhooks" | "workloads"
+  "environments" | "aliases" | "webhooks" | "workloads"
 > & {
-  services?: { [Name in Names]: TnlServiceConfig };
-  deployments?: Record<
+  environments?: Record<
     string,
-    Omit<Deployment, "targets"> & { targets?: Partial<Record<NoInfer<Names>, TnlServiceTarget>> }
+    Omit<Environment, "services"> & { services?: Partial<Record<NoInfer<Names>, TnlServiceConfig>> }
   >;
   aliases?: Record<string, Omit<Alias, "service"> & { service: NoInfer<Names> }>;
   webhooks?: Record<
@@ -137,7 +126,7 @@ export type TnlConfigForServices<Names extends string> = Omit<
   >;
 };
 
-/** infer declarations and check references within each captured deployment. */
+/** check references within an environment and protocols across environments. */
 // keep editor context when neither validated overload matches an unfinished config.
 // the required never argument prevents this recovery overload from accepting calls.
 export function defineConfig(config: TnlConfigInput, invalidConfiguration: never): TnlConfigInput;

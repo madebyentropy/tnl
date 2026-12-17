@@ -635,6 +635,8 @@ components:
       $ref: "./schemas/projects.yaml#/schemas/ProjectServiceAccess"
     AppliedProjectConfiguration:
       $ref: "./schemas/projects.yaml#/schemas/AppliedProjectConfiguration"
+    EnvironmentPublisher:
+      $ref: "./schemas/projects.yaml#/schemas/EnvironmentPublisher"
     AppliedDeployment:
       $ref: "./schemas/projects.yaml#/schemas/AppliedDeployment"
     AppliedProjectService:

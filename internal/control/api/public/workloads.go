@@ -77,6 +77,9 @@ func privateSelectionResponse(selected controlstate.ServiceSelection) controlv1.
 	result := controlv1.ServiceSelection{ServiceId: selected.ServiceID, ServiceRunId: selected.ServiceRunID, RunNumber: selected.RunNumber,
 		Subject: visitorsubject.Wire(selected.Subject), ExpiresAt: selected.ExpiresAt,
 		Protocol: controlv1.ServiceProtocol(selected.Protocol), TrustRevision: selected.TrustRevision, Endpoint: endpointResponse(selected.Endpoint), KubernetesAuth: selected.KubernetesAuth}
+	if selected.Publisher != "" {
+		result.Publisher = &selected.Publisher
+	}
 	if selected.PairReady != nil {
 		result.PairReady = &controlv1.ConnectorPeerPairReady{PublisherIdentityId: selected.PairReady.PublisherIdentityID, Relays: connectorPairRelays(selected.PairReady.Relays)}
 	}

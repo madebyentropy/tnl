@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +15,6 @@ import (
 	clientproject "github.com/madebyentropy/tnl/internal/client/project"
 	"github.com/madebyentropy/tnl/internal/config"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
-	"github.com/madebyentropy/tnl/internal/naming"
 	ingresspool "github.com/madebyentropy/tnl/internal/naming/ingresspool"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
@@ -81,8 +79,8 @@ func schemaForType(valueType reflect.Type) *jsonschema.Schema {
 	case reflect.TypeOf(config.DeploymentWorkload{}):
 		result := schemaForType(reflect.TypeOf(config.Workload{}))
 		for _, variant := range result.OneOf {
-			variant.Properties.Set("deployment", &jsonschema.Schema{Type: "string", Pattern: `^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$`, Not: &jsonschema.Schema{Const: "local"}})
-			variant.Required = append(variant.Required, "deployment")
+			variant.Properties.Set("environment", &jsonschema.Schema{Type: "string", Pattern: `^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$`, Not: &jsonschema.Schema{Const: "local"}})
+			variant.Required = append(variant.Required, "environment")
 		}
 		return result
 	case reflect.TypeOf(config.Target("")):
@@ -94,12 +92,8 @@ func schemaForType(valueType reflect.Type) *jsonschema.Schema {
 		return &jsonschema.Schema{Type: "string", Pattern: config.DurationPattern}
 	case reflect.TypeOf(config.ByteSize(0)):
 		return &jsonschema.Schema{Type: "string", Pattern: `^(102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-9][0-9]{4,5}|10[0-3][0-9]{4}|104[0-7][0-9]{3}|1048[0-4][0-9]{2}|10485[0-6][0-9]|104857[0-6])KiB$|^([1-9]|[1-9][0-9]|[1-9][0-9]{2}|10[01][0-9]|102[0-4])MiB$|^1GiB$`}
-	case reflect.TypeOf(map[string]config.ServiceDeclaration{}):
-		return servicesSchema()
-	case reflect.TypeOf(config.DeploymentBinding{}):
-		return deploymentBindingSchema()
-	case reflect.TypeOf(map[string]config.DeploymentBinding{}):
-		return &jsonschema.Schema{Type: "object", PropertyNames: serviceNameSchema(), AdditionalProperties: deploymentBindingSchema()}
+	case reflect.TypeOf(map[string]config.Binding{}):
+		return &jsonschema.Schema{Type: "object", PropertyNames: serviceNameSchema(), AdditionalProperties: bindingSchema()}
 	case reflect.TypeOf(config.Workload{}):
 		type declaration config.Workload
 		base := (&jsonschema.Reflector{Anonymous: true, ExpandedStruct: true, DoNotReference: true, RequiredFromJSONSchemaTags: true, Mapper: schemaForType}).Reflect(declaration{})
@@ -162,22 +156,31 @@ func schemaForType(valueType reflect.Type) *jsonschema.Schema {
 			result.OneOf = append(result.OneOf, &jsonschema.Schema{Type: "object", Properties: props, Required: []string{key}, AdditionalProperties: jsonschema.FalseSchema})
 		}
 		return result
-	case reflect.TypeOf(map[string]config.Deployment{}):
+	case reflect.TypeOf(map[string]config.Environment{}):
 		properties := jsonschema.NewProperties()
+		properties.Set("via", serviceNameSchema())
 		properties.Set("description", &jsonschema.Schema{Type: "string", MaxLength: integerPointer(1024)})
 		properties.Set("domain", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), MaxLength: integerPointer(253)})
 		properties.Set("preferred_regions", &jsonschema.Schema{
 			Type: "array", MaxItems: integerPointer(region.MaxPreferences), UniqueItems: true,
 			Items:       &jsonschema.Schema{Type: "string"},
-			Description: "Explicit relay region ordering for this saved deployment; overrides automatic publisher measurements.",
+			Description: "Explicit relay region ordering for this environment; overrides automatic publisher measurements.",
 		})
 		properties.Set("public", jsonschema.FalseSchema)
-		properties.Set("targets", schemaForType(reflect.TypeOf(map[string]config.DeploymentBinding{})))
+		properties.Set("services", schemaForType(reflect.TypeOf(map[string]config.Binding{})))
 		// preserve rejection through TypeScript's structural assignment of inferred objects.
 		properties.Set("aws", jsonschema.FalseSchema)
-		return &jsonschema.Schema{Type: "object",
+		local := jsonschema.NewProperties()
+		for _, field := range []string{"services", "preferred_regions"} {
+			value, _ := properties.Get(field)
+			local.Set(field, value)
+		}
+		// the local key is the only environment without an integration.
+		entries := jsonschema.NewProperties()
+		entries.Set("local", &jsonschema.Schema{Type: "object", Properties: local, AdditionalProperties: jsonschema.FalseSchema})
+		return &jsonschema.Schema{Type: "object", Properties: entries,
 			PropertyNames:        serviceNameSchema(),
-			AdditionalProperties: &jsonschema.Schema{Type: "object", Properties: properties, AdditionalProperties: jsonschema.FalseSchema}}
+			AdditionalProperties: &jsonschema.Schema{Type: "object", Properties: properties, Required: []string{"via"}, AdditionalProperties: jsonschema.FalseSchema}}
 	case reflect.TypeOf(config.Webhook{}):
 		return webhookSchema()
 	case reflect.TypeOf(config.Alias{}):
@@ -221,37 +224,44 @@ func workloadRefSchema(base *jsonschema.Schema) *jsonschema.Schema {
 	return result
 }
 
-func servicesSchema() *jsonschema.Schema {
-	properties := jsonschema.NewProperties()
-	properties.Set("protocol", &jsonschema.Schema{Type: "string", Enum: []any{"http", "tcp", "mysql", "postgres", "kubernetes"}, Default: "http"})
-	return &jsonschema.Schema{
-		Type: "object", PropertyNames: serviceNameSchema(),
-		AdditionalProperties: &jsonschema.Schema{Type: "object", Properties: properties, AdditionalProperties: jsonschema.FalseSchema},
-	}
-}
-
 func serviceNameSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "string", Pattern: `^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$`}
 }
 
-// bindings have disjoint discovery variants; their protocol comes only from the
-// logical declaration and is checked with the selected deployment at runtime.
-func deploymentBindingSchema() *jsonschema.Schema {
+func bindingSchema() *jsonschema.Schema {
 	properties := jsonschema.NewProperties()
 	properties.Set("name", serviceNameSchema())
 	properties.Set("auth", jsonschema.FalseSchema)
-	access := jsonschema.NewProperties()
-	access.Set("team", &jsonschema.Schema{Type: "boolean", Const: true})
-	properties.Set("access", &jsonschema.Schema{Type: "object", Properties: access, Required: []string{"team"}, AdditionalProperties: jsonschema.FalseSchema})
+	properties.Set("access", &jsonschema.Schema{Type: "string", Const: "team"})
 	properties.Set("public", &jsonschema.Schema{Type: "boolean", Description: "Public endpoint access for this service binding, independent of visitor authorization. False keeps connector access only."})
 	properties.Set("inspection", &jsonschema.Schema{Ref: "#/$defs/Inspection"})
 	properties.Set("hostname", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), MaxLength: integerPointer(253), Description: "Exact canonical DNS hostname for the service endpoint; never an HTTPS origin."})
-	properties.Set("publisher_alias_parent", &jsonschema.Schema{Type: "string", MaxLength: integerPointer(naming.MaxGeneratedHostnameParentBytes), Description: "Give each publisher a stable HTTP hostname for this service beneath this authorized DNS parent. Empty disables aliases; public reachability remains separate."})
-	properties.Set("certificate_scope", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), MaxLength: integerPointer(naming.MaxGeneratedHostnameParentBytes), Description: "Authorize a managed wildcard for enrolled publishers of this public HTTP deployment binding. Match the publisher alias parent and directly contain the service hostname in a dedicated custom-domain subtree."})
 	properties.Set("domain", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), MaxLength: integerPointer(253), Description: "Ready team domain used for the service endpoint."})
 	properties.Set("ephemeral", &jsonschema.Schema{Type: "boolean", Description: "Remove the service after its publication stops."})
 	properties.Set("require_post_quantum", &jsonschema.Schema{Type: "boolean", Default: config.VisitorPostQuantumRequired(nil), Description: "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS."})
 	properties.Set("traffic", trafficLimitsSchema())
+	protocols := []string{"http", "tcp", "postgres", "mysql", "kubernetes"}
+	result := &jsonschema.Schema{}
+	for _, protocol := range protocols {
+		fields := jsonschema.NewProperties()
+		for pair := properties.Oldest(); pair != nil; pair = pair.Next() {
+			fields.Set(pair.Key, pair.Value)
+		}
+		for _, other := range protocols {
+			if other != protocol {
+				fields.Set(other, jsonschema.FalseSchema)
+			}
+		}
+		fields.Set(protocol, targetSchema(protocol))
+		if protocol == "http" {
+			fields.Set("publisher_addresses", &jsonschema.Schema{Type: "boolean", Description: "Give each publisher a hostname under publishers.<hostname>. Requires a public HTTP service and wildcard DNS."})
+		}
+		result.OneOf = append(result.OneOf, &jsonschema.Schema{Type: "object", Properties: fields, Required: []string{protocol}, AdditionalProperties: jsonschema.FalseSchema})
+	}
+	return result
+}
+
+func httpSettingsSchema() *jsonschema.Schema {
 	httpProperties := jsonschema.NewProperties()
 	httpProperties.Set("routing", &jsonschema.Schema{Type: "string", Enum: []any{"round-robin", "regional"}, Default: "regional",
 		Description: "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run."})
@@ -296,18 +306,7 @@ func deploymentBindingSchema() *jsonschema.Schema {
 		}},
 		Description: "Mount another local HTTP service at a path on this HTTP service. Remote publisher assignments do not support path mounts.",
 	})
-	properties.Set("http", &jsonschema.Schema{Type: "object", Properties: httpProperties, AdditionalProperties: jsonschema.FalseSchema})
-	result := targetSchema("*")
-	for _, variant := range result.OneOf {
-		for pair := properties.Oldest(); pair != nil; pair = pair.Next() {
-			variant.Properties.Set(pair.Key, pair.Value)
-		}
-		kind, _ := variant.Properties.Get("type")
-		if kind.Const == "address" || kind.Const == "app" {
-			variant.Required = slices.DeleteFunc(variant.Required, func(name string) bool { return name == "type" })
-		}
-	}
-	return result
+	return &jsonschema.Schema{Type: "object", Properties: httpProperties, AdditionalProperties: jsonschema.FalseSchema}
 }
 
 func workLimitsSchema() *jsonschema.Schema {
@@ -367,37 +366,40 @@ func rateSchema(count, burst string) *jsonschema.Schema {
 }
 
 func targetSchema(protocol string) *jsonschema.Schema {
-	variants := []*jsonschema.Schema{}
-	for _, kind := range []string{"app", "address", "compose", "docker", "eks", "rds"} {
-		if protocol != "*" && (kind == "app" && protocol != "http" || kind == "eks" && protocol != "kubernetes" || kind == "rds" && protocol != "postgres" && protocol != "mysql") {
+	variants := schemaForType(reflect.TypeOf(config.Target(""))).OneOf
+	for _, kind := range []string{"app", "address", "compose", "docker", "eks", "rds_instance", "rds_cluster"} {
+		rds := kind == "rds_instance" || kind == "rds_cluster"
+		if kind == "app" && protocol != "http" || kind == "eks" && protocol != "kubernetes" ||
+			rds && protocol != "postgres" && protocol != "mysql" ||
+			protocol == "kubernetes" && kind != "address" && kind != "eks" {
 			continue
 		}
 		properties := jsonschema.NewProperties()
-		properties.Set("type", &jsonschema.Schema{Type: "string", Const: kind})
-		required := []string{"type"}
+		required := []string{kind}
 		switch kind {
+		case "app":
+			properties.Set("app", &jsonschema.Schema{Type: "boolean", Const: true})
 		case "address":
 			properties.Set("address", schemaForType(reflect.TypeOf(config.Target(""))))
-			required = append(required, "address")
 		case "compose":
 			properties.Set("project", &jsonschema.Schema{Type: "string", Pattern: `^[a-z0-9][a-z0-9_-]{0,62}$`})
 			properties.Set("file", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), Pattern: `^(?!/)(?!.*(?:^|[/\\])\.\.(?:[/\\]|$))[^\\\u0000]+$`})
-			properties.Set("service", &jsonschema.Schema{Type: "string", Pattern: `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`})
-			required = append(required, "service", "port")
+			properties.Set("compose", &jsonschema.Schema{Type: "string", Pattern: `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`})
+			required = append(required, "port")
 		case "docker":
-			properties.Set("container", &jsonschema.Schema{Type: "string", Pattern: `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`})
-			required = append(required, "container", "port")
-		case "eks", "rds":
+			properties.Set("docker", &jsonschema.Schema{Type: "string", Pattern: `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`})
+			required = append(required, "port")
+		case "eks", "rds_instance", "rds_cluster":
 			properties.Set("region", &jsonschema.Schema{Type: "string", Pattern: config.AWSRegionPattern, MaxLength: integerPointer(32)})
-			properties.Set("cluster", &jsonschema.Schema{Type: "string", Pattern: config.EKSNamePattern})
-			required = append(required, "region")
 			if kind == "eks" {
-				required = append(required, "cluster")
+				properties.Set("eks", &jsonschema.Schema{Type: "string", Pattern: config.EKSNamePattern})
 			} else {
-				nameSchema := &jsonschema.Schema{Type: "string", Pattern: config.RDSNamePattern, Not: &jsonschema.Schema{Pattern: `--|-$`}}
-				properties.Set("cluster", nameSchema)
-				properties.Set("instance", nameSchema)
-				properties.Set("endpoint", &jsonschema.Schema{Type: "string", Enum: []any{string(config.RDSWriter), string(config.RDSReader)}, Default: string(config.RDSWriter)})
+				properties.Set(kind, &jsonschema.Schema{Type: "string", Pattern: config.RDSNamePattern, Not: &jsonschema.Schema{Pattern: `--|-$`}})
+				endpoints := []any{string(config.RDSWriter)}
+				if kind == "rds_cluster" {
+					endpoints = append(endpoints, string(config.RDSReader))
+				}
+				properties.Set("endpoint", &jsonschema.Schema{Type: "string", Enum: endpoints, Default: string(config.RDSWriter)})
 			}
 		}
 		if kind == "compose" || kind == "docker" {
@@ -408,11 +410,16 @@ func targetSchema(protocol string) *jsonschema.Schema {
 		tls.Set("ca", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), MaxLength: integerPointer(1 << 20), Description: "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."})
 		tls.Set("allow_classical", &jsonschema.Schema{Type: "boolean", Description: "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."})
 		enabled := &jsonschema.Schema{Type: "boolean"}
-		if kind == "eks" || kind == "rds" {
+		if protocol == "kubernetes" {
+			enabled.Const = true
+		}
+		if kind == "eks" || rds {
 			// cloud discovery owns certificate trust; only key-agreement policy
 			// can be selected here, never plaintext or replacement trust.
 			tls.Delete("hostname")
 			tls.Delete("ca")
+			tls.Set("ca", jsonschema.FalseSchema)
+			tls.Set("hostname", jsonschema.FalseSchema)
 			enabled.Const = true
 		}
 		properties.Set("tls", &jsonschema.Schema{OneOf: []*jsonschema.Schema{
@@ -421,29 +428,17 @@ func targetSchema(protocol string) *jsonschema.Schema {
 		}, Description: "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."})
 		// explicit forbidden fields also reject structurally inferred mixed targets
 		// in defineConfig, rather than relying on fresh-object excess checks.
-		for _, field := range []string{"address", "project", "file", "service", "port", "container", "tls", "region", "cluster", "instance", "endpoint"} {
+		for _, field := range []string{"address", "project", "file", "compose", "port", "docker", "app", "region", "rds_cluster", "rds_instance", "eks", "endpoint"} {
 			if _, found := properties.Get(field); !found {
 				properties.Set(field, jsonschema.FalseSchema)
 			}
 		}
-		if kind == "rds" {
-			for _, selector := range []string{"instance", "cluster"} {
-				copyProperties := jsonschema.NewProperties()
-				for pair := properties.Oldest(); pair != nil; pair = pair.Next() {
-					copyProperties.Set(pair.Key, pair.Value)
-				}
-				other := "instance"
-				if selector == "instance" {
-					other = "cluster"
-					copyProperties.Set("endpoint", &jsonschema.Schema{Type: "string", Const: string(config.RDSWriter)})
-				}
-				copyProperties.Set(other, jsonschema.FalseSchema)
-				variants = append(variants, &jsonschema.Schema{Type: "object", Properties: copyProperties, Required: append(append([]string{}, required...), selector), AdditionalProperties: jsonschema.FalseSchema})
+		if protocol == "http" {
+			for pair := httpSettingsSchema().Properties.Oldest(); pair != nil; pair = pair.Next() {
+				properties.Set(pair.Key, pair.Value)
 			}
-		} else {
-			variant := &jsonschema.Schema{Type: "object", Properties: properties, Required: required, AdditionalProperties: jsonschema.FalseSchema}
-			variants = append(variants, variant)
 		}
+		variants = append(variants, &jsonschema.Schema{Type: "object", Properties: properties, Required: required, AdditionalProperties: jsonschema.FalseSchema})
 	}
 	return &jsonschema.Schema{OneOf: variants}
 }

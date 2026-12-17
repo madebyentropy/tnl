@@ -51,6 +51,8 @@ func (Signer) GoString() string { return "private connector signer" }
 // Run is control's selected publisher and approved visitor TLS identity. target
 // trust stays at the publisher; a selection alone does not admit a stream.
 type Run struct {
+	// pinned selections may finish admitted streams but cannot hand off.
+	Pinned                  bool
 	ServiceID, ServiceRunID string
 	RunNumber               uint64
 	ValidUntil              time.Time

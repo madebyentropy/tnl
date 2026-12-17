@@ -119,6 +119,8 @@ paths:
 
         For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 
+        To connect to one running publisher, send its display ID. A pinned request never starts a publisher or selects a replacement.
+
         `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
       security:
         - bearerAuth: []
@@ -138,6 +140,10 @@ paths:
                   type: string
                   pattern: "^vdev_[A-Za-z0-9]{22}$"
                   description: The enrolled visitor device ID.
+                publisher:
+                  type: string
+                  pattern: "^p-[a-z2-7]{12}$"
+                  description: Restrict selection to this publisher display ID. Omit to choose any eligible publisher.
               description: The enrolled visitor device used to select a service run.
       responses:
         "201":

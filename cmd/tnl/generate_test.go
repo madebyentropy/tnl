@@ -33,9 +33,9 @@ func TestGenerateTypesWithoutGitOriginOrRuntimeValues(t *testing.T) {
 	for _, name := range []string{"tnl.yml", "tnl.config.ts"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			source := "version: 1\ntnl:\n  services:\n    api: {}\n"
+			source := "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        api: {http: 3000}\n"
 			if name == "tnl.config.ts" {
-				source = `import { defineConfig } from "@madebyentropy/tnl/config"; export default defineConfig({ services: { api: {} } });`
+				source = `import { defineConfig } from "@madebyentropy/tnl/config"; export default defineConfig({ environments: { local: {services: { api: {http: 3000} }} } });`
 			}
 			if err := os.WriteFile(filepath.Join(root, name), []byte(source), 0600); err != nil {
 				t.Fatal(err)
@@ -70,7 +70,7 @@ func TestGenerateTypesWithoutGitOriginOrRuntimeValues(t *testing.T) {
 			var facts meta.Completion
 			decoder := json.NewDecoder(bytes.NewReader(data))
 			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&facts); err != nil || !reflect.DeepEqual(facts.Services, map[string]string{"api": "http"}) || len(facts.Deployments) != 0 {
+			if err := decoder.Decode(&facts); err != nil || !reflect.DeepEqual(facts.Services, map[string]string{"api": "http"}) || !reflect.DeepEqual(facts.Deployments, []string{"local"}) {
 				t.Fatalf("unexpected completion facts: %s (%v)", data, err)
 			}
 			if _, err := os.Stat(filepath.Join(root, "unused-state")); !os.IsNotExist(err) {
@@ -99,7 +99,13 @@ func TestGenerateOfflineAcrossWorktreesAndReadOnlyCheck(t *testing.T) {
 	t.Setenv("TNL_STATE_DIR", state)
 	t.Setenv("TNL_ACCESS_TOKEN", "do-not-serialize-session")
 	t.Setenv("TNL_SERVER", "https://do-not-contact.invalid")
-	configSource := `export default { deployments: { production: {} } };`
+	configSource := `export default { environments: {
+  local: {services: {orders: {postgres: 5432}}},
+  production: {via: "aws-production", services: {
+    orders: {postgres: {rdsInstance: "orders-private"}},
+    cluster: {kubernetes: {eks: "cluster-private"}},
+  }},
+} };`
 	var expected map[string][]byte
 	for _, directory := range []string{first, second} {
 		if err := os.WriteFile(filepath.Join(directory, "tnl.config.ts"), []byte(configSource), 0644); err != nil {

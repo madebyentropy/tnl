@@ -51,8 +51,8 @@ var guideRecipes = []guideRecipe{
 	{"Read feedback", []guideStep{
 		{feedbackListExample, "Read the feedback IDs in this checkout. Feedback watch uses its own numeric cursor, not the one from tnl watch."},
 	}},
-	{"Review a deployment", []guideStep{
-		{applyPreviewExample, "Read team_id, deployment, base_revision, and changes. Nothing was applied or reserved. Review the selected team before applying."},
+	{"Review an environment", []guideStep{
+		{applyPreviewExample, "Read team_id, environment, base_revision, and changes. Check the selected team and integration before pushing."},
 	}},
 }
 

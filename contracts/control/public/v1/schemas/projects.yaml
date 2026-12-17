@@ -844,6 +844,29 @@ schemas:
         description: Allow current team members to connect to the service.
     description: Whether team members may connect to this service.
     title: Project Service Access
+  EnvironmentPublisher:
+    title: Environment Publisher
+    type: object
+    additionalProperties: false
+    description: A service on one publisher, or its state when no publisher is running.
+    required:
+      - service
+      - state
+    properties:
+      service:
+        type: string
+        description: The service name in the environment.
+      publisher:
+        type: string
+        pattern: "^p-[a-z2-7]{12}$"
+        description: Display ID for exact publisher selection. Omitted until a publisher registers.
+      state:
+        type: string
+        description: Observed state, such as idle, starting, preparing, ready, capacity, draining, stopped or unavailable.
+      drain_until:
+        type: string
+        format: date-time
+        description: Deadline for existing connections on a withdrawing publisher. Omitted otherwise.
   AppliedProjectConfiguration:
     type: object
     additionalProperties: false
@@ -859,6 +882,17 @@ schemas:
       - services
       - members
     properties:
+      compute:
+        type: string
+        description: The assigned integration's compute type. Omitted when unassigned.
+      region:
+        type: string
+        description: The assigned AWS integration's region. Omitted for other environments.
+      publishers:
+        type: array
+        description: Last observed service availability for this assignment. Reading this list does not start a publisher.
+        items:
+          $ref: "../openapi.yaml#/components/schemas/EnvironmentPublisher"
       via:
         type: string
         description: The current name of the integration assigned to this environment. Omitted when unassigned.

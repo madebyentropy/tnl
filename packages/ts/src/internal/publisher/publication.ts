@@ -42,21 +42,7 @@ export type {
 } from "../publication_certificate.js";
 export type { PublicationRun } from "../publication_run.js";
 
-type PublisherCredentialFile = {
-  readonly publisherCredentialFile: string;
-  readonly publisherIdentityID?: never;
-};
-type PublisherIdentityID = {
-  readonly publisherIdentityID: string;
-  readonly publisherCredentialFile?: never;
-};
-type InvocationOptions = InvocationSettings &
-  (
-    | PublisherCredentialFile
-    | PublisherIdentityID
-    | { readonly publisherCredentialFile?: never; readonly publisherIdentityID?: never }
-  );
-interface InvocationSettings {
+interface InvocationOptions {
   /** safe portable-publisher observations; native publishers retain process logs. */
   readonly onDiagnostic?: PublicationDiagnosticObserver;
   readonly certificate?: ServiceCertificateSource;
@@ -83,11 +69,11 @@ interface InvocationSettings {
 }
 
 export type NamedPublicationOptions = Pick<
-  InvocationSettings,
+  InvocationOptions,
   "targetHostname" | "signal" | "telemetry" | "certificate" | "onDiagnostic"
 >;
 export type TemporaryPublicationOptions = NamedPublicationOptions &
-  Pick<InvocationSettings, "requirePostQuantum" | "access" | "limits" | "public">;
+  Pick<InvocationOptions, "requirePostQuantum" | "access" | "limits" | "public">;
 
 export function validatePublicationOptions(
   options: TemporaryPublicationOptions,
@@ -197,7 +183,7 @@ async function publishServerUntraced(
   publication?: PublicationSelection,
   shutdown?: () => PublicationShutdown,
 ): Promise<Publication> {
-  validateOptions(options);
+  validateInvocation(options, publication);
   const target = await listeningTarget(server, options);
   bound();
   const directory = path.resolve(options.directory ?? process.cwd());
@@ -217,20 +203,6 @@ async function publishServerUntraced(
     { length: 22 },
     () => "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[randomInt(62)],
   ).join("")}`;
-  // the SDK process may receive this environment variable after the native
-  // owner starts. pass the path, never the credential contents, to that owner.
-  const publisherCredentialFile =
-    localService === undefined &&
-    publication?.kind !== "deployment" &&
-    publication?.kind !== "enrolled" &&
-    options.publisherIdentityID === undefined
-      ? (options.publisherCredentialFile ?? environment.TNL_PUBLISHER_CREDENTIAL_FILE)
-      : undefined;
-  if (
-    publisherCredentialFile !== undefined &&
-    !validPublisherCredentialFile(publisherCredentialFile)
-  )
-    throw new TnlError("sdk.configuration_invalid");
   const request = {
     version: 1,
     invocation_id: invocationID,
@@ -259,12 +231,6 @@ async function publishServerUntraced(
     telemetry_disabled:
       options.telemetry === false || /^(1|true)$/i.test(environment.TNL_NO_TELEMETRY ?? ""),
     ...(options.server === undefined ? {} : { server_url: options.server }),
-    ...(options.publisherIdentityID === undefined
-      ? {}
-      : { publisher_identity_id: options.publisherIdentityID }),
-    ...(publisherCredentialFile === undefined
-      ? {}
-      : { publisher_credential_file: publisherCredentialFile }),
     ...(options.access === undefined
       ? {}
       : {
@@ -613,7 +579,6 @@ async function publishServerUntraced(
   }
 }
 
-const credentialFileSchema = pathTextSchema.refine(path.isAbsolute);
 const networkSchema = z
   .string()
   .max(64)
@@ -628,48 +593,44 @@ const networkSchema = z
     );
   });
 const accessModeSchema = z.enum(["restricted", "anonymous"]);
-const invocationOptionsSchema = z
-  .strictObject({
-    publisherCredentialFile: credentialFileSchema.optional(),
-    publisherIdentityID: z
-      .string()
-      .regex(/^pub_[A-Za-z0-9]{22}$/)
-      .optional(),
-    server: httpsOriginSchema.refine((value) => value.length <= 4096).optional(),
-    directory: pathTextSchema.optional(),
-    stateDir: pathTextSchema.optional(),
-    targetHostname: z.string().min(1).optional(),
-    certificate: serviceCertificateSourceSchema.optional(),
-    onDiagnostic: z
-      .custom<PublicationDiagnosticObserver>((value) => typeof value === "function")
-      .optional(),
-    requirePostQuantum: z.boolean().optional(),
-    public: z.boolean().optional(),
-    telemetry: z.boolean().optional(),
-    access: z
-      .union([
-        accessModeSchema,
-        z.strictObject({
-          mode: accessModeSchema.optional(),
-          ip: z.array(networkSchema).min(1).max(32).optional(),
-        }),
-      ])
-      .optional(),
-    // control owns limit normalization, including the generated rate-period contract.
-    limits: z.unknown().optional(),
-    signal: z.instanceof(AbortSignal).optional(),
-  })
-  .refine(
-    (options) =>
-      options.publisherCredentialFile === undefined || options.publisherIdentityID === undefined,
-  );
+const invocationOptionsSchema = z.strictObject({
+  server: httpsOriginSchema.refine((value) => value.length <= 4096).optional(),
+  directory: pathTextSchema.optional(),
+  stateDir: pathTextSchema.optional(),
+  targetHostname: z.string().min(1).optional(),
+  certificate: serviceCertificateSourceSchema.optional(),
+  onDiagnostic: z
+    .custom<PublicationDiagnosticObserver>((value) => typeof value === "function")
+    .optional(),
+  requirePostQuantum: z.boolean().optional(),
+  public: z.boolean().optional(),
+  telemetry: z.boolean().optional(),
+  access: z
+    .union([
+      accessModeSchema,
+      z.strictObject({
+        mode: accessModeSchema.optional(),
+        ip: z.array(networkSchema).min(1).max(32).optional(),
+      }),
+    ])
+    .optional(),
+  // control owns limit normalization, including the generated rate-period contract.
+  limits: z.unknown().optional(),
+  signal: z.instanceof(AbortSignal).optional(),
+});
 
 function validateOptions(options: InvocationOptions): void {
   parseValue(invocationOptionsSchema, options, "sdk.configuration_invalid");
   if (options.onDiagnostic !== undefined) throw new TnlError("sdk.capability_unsupported");
 }
-function validPublisherCredentialFile(value: unknown): value is string {
-  return credentialFileSchema.safeParse(value).success;
+
+function validateInvocation(options: InvocationOptions, selection?: PublicationSelection): void {
+  validateOptions(options);
+  if (selection && (selection.kind !== "local" || selection.service !== undefined)) return;
+  // a running native owner may predate changes to the application's environment.
+  const env = selection?.environment ?? process.env;
+  if (env.TNL_ENROLL_KEY || env.TNL_PUBLISHER_IDENTITY_ID || env.TNL_PUBLISHER_CREDENTIAL_FILE)
+    throw new TnlError("sdk.publisher_credentials_retired");
 }
 
 function aborted(): DOMException {
@@ -714,7 +675,7 @@ export async function publishFetch(
   runtime: Dependencies = nativePublicationRuntime,
   publication?: PublicationSelection,
 ): Promise<Publication> {
-  validateOptions(options);
+  validateInvocation(options, publication);
   const { createFetchServer } = await import("./fetch.js");
   const server = await createFetchServer(handler);
   let shutdown: PublicationShutdown | undefined;

@@ -12,11 +12,21 @@ import (
 	"os"
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
 var ErrSetupRequired = errors.New("run tnl auth login before publishing a temporary URL")
+var ErrSelection = errors.New("unset retired publisher credentials before publishing with your sign-in")
+
+// never interpret a stale unattended setup as a request to use a person's session.
+func RetiredCredentialVariable() string {
+	for _, name := range []string{"TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"} {
+		if os.Getenv(name) != "" {
+			return name
+		}
+	}
+	return ""
+}
 
 func namespaceScope(team, domain, namespace string) string {
 	digest := sha256.Sum256([]byte(team + "\x00" + domain + "\x00" + namespace))
@@ -155,75 +165,4 @@ func LoadPreviewPublisher(ctx context.Context, state *clientstate.Store, control
 	}
 	native, err := NewNative(NativeControl{Services: control}, authority, identity, saved.SigningKey)
 	return native, err == nil, err
-}
-
-// LoadFile uses only a portable signing key. an explicit server must match the
-// exact recorded control URL; invalid files never fall back to a login session.
-func LoadFile(path, server string, control NativeControl, authority AssertionExchanger) (*Native, error) {
-	f, err := credentialfile.Read(path)
-	if err != nil {
-		return nil, err
-	}
-	if server == "" || f.ControlURL != server {
-		return nil, ErrScope
-	}
-	i, key, err := f.Validate()
-	if err != nil {
-		return nil, err
-	}
-	native, err := NewNative(control, authority, i, key)
-	if err != nil {
-		return nil, err
-	}
-	if native.ControlURL() != f.ControlURL {
-		return nil, ErrScope
-	}
-	return native, nil
-}
-
-// ResolveAdHoc selects one scoped identity for temporary app-owned HTTP
-// publication. explicit selection wins over the local developer default; a
-// configured file always wins over that default and fails closed on errors.
-func ResolveAdHoc(ctx context.Context, state *clientstate.Store, control NativeControl, authority EnrollmentAuthority, server, team, domain, namespace, publisherCredentialFile, enrollmentKey, publisherIdentityID string, adapter *Native) (*Native, error) {
-	if publisherCredentialFile == "" && enrollmentKey == "" && publisherIdentityID == "" && adapter == nil {
-		if configured, present := os.LookupEnv("TNL_PUBLISHER_CREDENTIAL_FILE"); present {
-			if configured == "" {
-				return nil, credentialfile.ErrInvalid
-			}
-			publisherCredentialFile = configured
-		}
-	}
-	if publisherCredentialFile != "" {
-		if enrollmentKey != "" || publisherIdentityID != "" || adapter != nil {
-			return nil, ErrSelection
-		}
-		n, err := LoadFile(publisherCredentialFile, server, control, authority)
-		if err != nil {
-			return nil, err
-		}
-		if err := n.NamespaceScope(); err != nil {
-			return nil, err
-		}
-		if _, err := n.Access(ctx); err != nil {
-			return nil, err
-		}
-		return n, nil
-	}
-	if enrollmentKey != "" || publisherIdentityID != "" || adapter != nil {
-		n, err := Resolve(ctx, state, control, authority, enrollmentKey, publisherIdentityID, adapter)
-		if err != nil {
-			return nil, err
-		}
-		if err := n.NamespaceScope(); err != nil {
-			return nil, err
-		}
-		if n.ControlURL() != server {
-			return nil, ErrScope
-		}
-		return n, nil
-	}
-	if team == "" && domain == "" && namespace == "" {
-		return LoadDefaultNamespace(ctx, state, control, authority)
-	}
-	return LoadLocalNamespace(ctx, state, control, authority, team, domain, namespace)
 }

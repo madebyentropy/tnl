@@ -5,7 +5,6 @@ package adhoc
 import (
 	"context"
 	"net/http"
-	"os"
 
 	"github.com/madebyentropy/tnl/internal/client/auth"
 	"github.com/madebyentropy/tnl/internal/client/authority"
@@ -16,15 +15,16 @@ import (
 )
 
 type NamespaceOptions struct {
-	Server, ProjectTeam                       string
-	CredentialFile, EnrollmentKey, IdentityID string
-	Publisher                                 *identity.Native
-	HTTPClient                                *http.Client
+	Server, ProjectTeam string
+	HTTPClient          *http.Client
 }
 
-// explicit credentials never fall back to sign-in. a project with a team
-// selects that team's namespace rather than another project's saved default.
+// a project with a team selects that team's namespace rather than another
+// project's saved default.
 func PrepareNamespace(ctx context.Context, db *state.Database, profile *state.Store, o NamespaceOptions) (*identity.Native, error) {
+	if identity.RetiredCredentialVariable() != "" {
+		return nil, identity.ErrSelection
+	}
 	c, err := control.New(o.Server, o.HTTPClient, "")
 	if err != nil {
 		return nil, err
@@ -34,10 +34,6 @@ func PrepareNamespace(ctx context.Context, db *state.Database, profile *state.St
 		return nil, err
 	}
 	native := identity.NativeControl{Services: c, Allocations: c}
-	_, configured := os.LookupEnv("TNL_PUBLISHER_CREDENTIAL_FILE")
-	if configured || o.CredentialFile != "" || o.EnrollmentKey != "" || o.IdentityID != "" || o.Publisher != nil {
-		return identity.ResolveAdHoc(ctx, profile, native, a, o.Server, "", "", "", o.CredentialFile, o.EnrollmentKey, o.IdentityID, o.Publisher)
-	}
 	if o.ProjectTeam == "" {
 		saved, err := identity.LoadDefaultNamespace(ctx, profile, native, a)
 		if err != identity.ErrSetupRequired {

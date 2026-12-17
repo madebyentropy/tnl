@@ -399,12 +399,6 @@ type Invocation struct {
 	// Public Defaults to true for a temporary service. False enables connector access only. Omit for a saved named binding.
 	Public *bool `json:"public,omitempty"`
 
-	// PublisherCredentialFile Path to the private publisher credential file.
-	PublisherCredentialFile string `json:"publisher_credential_file,omitempty"`
-
-	// PublisherIdentityId The enrolled publisher identity ID.
-	PublisherIdentityId string `json:"publisher_identity_id,omitempty"`
-
 	// RequirePostQuantum Require hybrid post-quantum key agreement for visitor TLS on a temporary publication. Omission uses true; set false explicitly to accept classical TLS visitors. Omit when publishing a saved named binding, which uses its saved policy.
 	//
 	// Example: false

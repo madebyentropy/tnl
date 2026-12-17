@@ -65,9 +65,6 @@ type Options struct {
 	// AllowClassicalVisitorTLS permits classical key agreement for visitor TLS.
 	// it does not weaken publisher connections, connector sessions, or target TLS.
 	AllowClassicalVisitorTLS bool
-	EnrollmentKey            string
-	PublisherIdentityID      string
-	PublisherCredentialFile  string
 	PublisherIdentity        *PublisherIdentity
 	ServerURL                string
 	StateDir                 string
@@ -154,7 +151,7 @@ func Open(ctx context.Context, handler http.Handler, options Options) (*Tunnel, 
 				CertificateExport:   tunnel.certificate,
 				Resources:           options.Resources,
 				PathSelection:       mode,
-				ControlURL:          serverURL, HTTPClient: options.HTTPClient, State: profile,
+				ControlURL:          serverURL, State: profile,
 				Publisher: native, InvocationID: invocationID, ExpiresAt: options.ExpiresAt, Public: &public,
 				Target: "http://" + listener.Addr().String(), AccessMode: options.AccessMode, IP: slices.Clone(options.IP), Limits: limits,
 				OnAllocated: func(service controlv1.Service) error {

@@ -185,16 +185,6 @@ schemas:
         maxLength: 32
         x-go-type-skip-optional-pointer: true
         description: Named app assignment on an SDK-enrolled publisher owner. Cannot be combined with any credential or authority selection.
-      publisher_identity_id:
-        type: string
-        maxLength: 128
-        x-go-type-skip-optional-pointer: true
-        description: The enrolled publisher identity ID.
-      publisher_credential_file:
-        type: string
-        maxLength: 4096
-        x-go-type-skip-optional-pointer: true
-        description: Path to the private publisher credential file.
       access_mode:
         type: string
         enum:

@@ -329,8 +329,8 @@ function runtimeRequestUntraced(
                       ? "sdk.authentication_required"
                       : problem.code === "runtime.publisher_setup_required"
                         ? "sdk.publisher_setup_required"
-                        : problem.code === "runtime.publisher_credential_file_invalid"
-                          ? "sdk.publisher_credential_file_invalid"
+                        : problem.code === "runtime.publisher_credentials_retired"
+                          ? "sdk.publisher_credentials_retired"
                           : problem.code === "TNL_CLIENT_SERVER_UNAVAILABLE" ||
                               (response.statusCode !== undefined && response.statusCode >= 500)
                             ? "sdk.dev_unavailable"

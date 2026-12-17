@@ -68,7 +68,7 @@ func invocationRuntime(t *testing.T) (*appRuntime, publisherprotocol.Endpoint, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, identity, err := publisheridentity.EnsureNamespace(t.Context(), profile, owner, authority, "tm_0000000000000000000001", f.DomainID, f.Namespace)
+	_, _, err = publisheridentity.EnsureNamespace(t.Context(), profile, owner, authority, "tm_0000000000000000000001", f.DomainID, f.Namespace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +78,21 @@ func invocationRuntime(t *testing.T) (*appRuntime, publisherprotocol.Endpoint, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := map[string]any{"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef", "pid": os.Getpid(), "target": target.URL, "server_url": f.URL, "publisher_identity_id": identity.ClientId}
+	body := map[string]any{"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef", "pid": os.Getpid(), "target": target.URL, "server_url": f.URL}
 	return a, endpoint, body, f
+}
+
+func selectedInvocationPublisher(t *testing.T, a *appRuntime, server string) string {
+	t.Helper()
+	profile, err := a.state.Server(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, ok, err := profile.SelectedPublisherIdentity(t.Context(), "default_namespace", "")
+	if err != nil || !ok || saved.ID == "" {
+		t.Fatal("missing developer namespace", err)
+	}
+	return saved.ID
 }
 
 type invocationTransport func(*http.Request) (*http.Response, error)
@@ -156,7 +169,7 @@ func TestInvocationWorkerPublicationAndLimits(t *testing.T) {
 		allocation.Configuration.RequirePostQuantum == nil || !*allocation.Configuration.RequirePostQuantum {
 		t.Fatalf("default allocation changed strict visitor TLS, limits, or traffic: %+v", allocation)
 	}
-	if cfg.ServiceID == "" || cfg.PublisherIdentityID != body["publisher_identity_id"] || cfg.PublisherGrantID == "" || cfg.PublisherKeyID == "" {
+	if cfg.ServiceID == "" || cfg.PublisherIdentityID != selectedInvocationPublisher(t, a, f.URL) || cfg.PublisherGrantID == "" || cfg.PublisherKeyID == "" {
 		t.Fatalf("invocation lost its actual service or publisher identity: %+v", cfg)
 	}
 	var snapshot publisherapp.Snapshot
@@ -646,7 +659,7 @@ func TestInvocationLostAllocationReplyCleansOriginalDeclarationAfterCancellation
 	if err := json.Unmarshal(encoded, &request); err != nil {
 		t.Fatal(err)
 	}
-	originalID, originalPublisher := request.InvocationId, request.PublisherIdentityId
+	originalID, originalPublisher := request.InvocationId, selectedInvocationPublisher(t, a, f.URL)
 	enrollments := f.Enrollments.Load()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -666,7 +679,7 @@ func TestInvocationLostAllocationReplyCleansOriginalDeclarationAfterCancellation
 		if err == nil && len(declarations) == 1 {
 			_ = response.Body.Close()
 			*request.Limits.Total = 99
-			request.InvocationId, request.PublisherIdentityId = "changed-invocation", "changed-publisher"
+			request.InvocationId, *request.ServerUrl = "changed-invocation", "https://other.example"
 			cancel()
 			return nil, io.ErrUnexpectedEOF
 		}
@@ -683,7 +696,7 @@ func TestInvocationLostAllocationReplyCleansOriginalDeclarationAfterCancellation
 	if err := json.Unmarshal([]byte(declarations[0]), &captured); err != nil {
 		t.Fatal(err)
 	}
-	if originalPublisher == "" || captured.InvocationId != originalID || captured.ExpiresAt != nil ||
+	if selectedInvocationPublisher(t, a, f.URL) != originalPublisher || captured.InvocationId != originalID || captured.ExpiresAt != nil ||
 		captured.Configuration.Http.Limits.Total == nil || *captured.Configuration.Http.Limits.Total != 7 ||
 		captured.Configuration.DomainId != nil || captured.Configuration.Hostname != nil ||
 		f.Enrollments.Load() != enrollments || f.Runs.Load() != 0 {

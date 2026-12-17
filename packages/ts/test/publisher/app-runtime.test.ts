@@ -724,9 +724,9 @@ test("native publisher selection errors are authored without copying private det
   for (const [nativeCode, sdkCode, hint] of [
     ["runtime.publisher_setup_required", "sdk.publisher_setup_required", "tnl auth login"],
     [
-      "runtime.publisher_credential_file_invalid",
-      "sdk.publisher_credential_file_invalid",
-      "publisher file",
+      "runtime.publisher_credentials_retired",
+      "sdk.publisher_credentials_retired",
+      "unset TNL_ENROLL_KEY",
     ],
   ] as const) {
     const bootstrap = await startTestBootstrap({

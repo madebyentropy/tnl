@@ -266,8 +266,8 @@ class NativeRuntime:
                         "runtime.publisher_setup_required": "sdk.publisher_setup_required",
                         "runtime.certificate_unavailable": "sdk.certificate_unavailable",
                         "runtime.certificate_invalid": "sdk.certificate_invalid",
-                        "runtime.publisher_credential_file_invalid": (
-                            "sdk.publisher_credential_file_invalid"
+                        "runtime.publisher_credentials_retired": (
+                            "sdk.publisher_credentials_retired"
                         ),
                     }.get(value["code"], "sdk.request_rejected")
                     if response.status_code >= 500 and code == "sdk.request_rejected":
@@ -280,9 +280,9 @@ class NativeRuntime:
                         "sdk.publisher_setup_required": (
                             "run tnl auth login before publishing a temporary URL"
                         ),
-                        "sdk.publisher_credential_file_invalid": (
-                            "the selected publisher file is invalid; check the file"
-                            " and its permissions"
+                        "sdk.publisher_credentials_retired": (
+                            "unset TNL_ENROLL_KEY, TNL_PUBLISHER_IDENTITY_ID and "
+                            "TNL_PUBLISHER_CREDENTIAL_FILE before publishing with your sign-in"
                         ),
                     }.get(code, "the local publisher rejected the request")
                     raise TnlError(code, message)

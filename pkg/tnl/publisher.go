@@ -44,20 +44,7 @@ func PreparePublisherIdentity(ctx context.Context, options Options) (*PublisherI
 }
 
 func preparePublisher(ctx context.Context, options Options) (*clientstate.Database, *clientstate.Store, string, *publisheridentity.Native, error) {
-	selected := 0
-	if options.EnrollmentKey != "" {
-		selected++
-	}
-	if options.PublisherIdentityID != "" {
-		selected++
-	}
-	if options.PublisherIdentity != nil {
-		selected++
-	}
-	if options.PublisherCredentialFile != "" {
-		selected++
-	}
-	if selected > 1 {
+	if publisheridentity.RetiredCredentialVariable() != "" {
 		return nil, nil, "", nil, ErrPublisherSelection
 	}
 	server := options.ServerURL
@@ -105,14 +92,14 @@ func preparePublisher(ctx context.Context, options Options) (*clientstate.Databa
 	if err != nil {
 		return fail(err)
 	}
-	var selectedIdentity *publisheridentity.Native
+	var native *publisheridentity.Native
 	if options.PublisherIdentity != nil {
-		selectedIdentity = options.PublisherIdentity.value
+		native, err = options.PublisherIdentity.value.Fork()
+	} else {
+		native, err = adhoc.PrepareNamespace(ctx, database, profile, adhoc.NamespaceOptions{
+			Server: server, HTTPClient: options.HTTPClient,
+		})
 	}
-	native, err := adhoc.PrepareNamespace(ctx, database, profile, adhoc.NamespaceOptions{
-		Server: server, HTTPClient: options.HTTPClient, CredentialFile: options.PublisherCredentialFile,
-		EnrollmentKey: options.EnrollmentKey, IdentityID: options.PublisherIdentityID, Publisher: selectedIdentity,
-	})
 	if err != nil {
 		return fail(err)
 	}

@@ -139,8 +139,8 @@ func ServeSDKPublisher(ctx context.Context, options Options, instance, controlUR
 
 func (a *appRuntime) prepareEnrolledInvocation(ctx context.Context, r publisherprotocol.Invocation) (result deploymentInvocation, err error) {
 	owner := a.sdkPublisher
-	if owner == nil || r.Deployment != nil || r.ServerUrl != nil || r.PublisherCredentialFile != "" || r.Public != nil ||
-		r.PublisherIdentityId != "" || r.AccessMode != nil || r.Ip != nil || r.Limits != nil || r.RequirePostQuantum != nil {
+	if owner == nil || r.Deployment != nil || r.ServerUrl != nil || r.Public != nil ||
+		r.AccessMode != nil || r.Ip != nil || r.Limits != nil || r.RequirePostQuantum != nil {
 		return result, publisheridentity.ErrScope
 	}
 	native, service, err := owner.identity.HTTPApp(ctx, owner.control, r.EnrolledService)

@@ -41,21 +41,15 @@ func TestForegroundServingClientCannotSupplyManagementAuthority(t *testing.T) {
 	}
 }
 
-func TestForegroundSelectedSignedIdentityRejectsSpoofedCallerSelection(t *testing.T) {
+func TestForegroundForkRetainsOnlyTheSelectedSignedIdentity(t *testing.T) {
 	f := newForegroundFixture(t)
 	native, _, _, err := prepareForegroundService(t.Context(), f.services, PublicOptions{}, resolvedVisitorAccess{}, foregroundPlan())
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := f.requests
-	selected, err := publisheridentity.Resolve(t.Context(), f.services.state, publisheridentity.NativeControl{},
-		f.services.authenticated.Authority, "", serviceTestID(t, opaqueid.PublisherIdentityPrefix), native)
-	if !errors.Is(err, publisheridentity.ErrSelection) || selected != nil || f.requests != before {
-		t.Fatal("caller identity overrode the selected signed publisher", err)
-	}
-	selected, err = publisheridentity.Resolve(t.Context(), f.services.state, publisheridentity.NativeControl{},
-		f.services.authenticated.Authority, "", "", native)
-	if err != nil || selected.PublisherIdentityID() != native.PublisherIdentityID() ||
+	selected, err := native.Fork()
+	if err != nil || selected == native || f.requests != before || selected.PublisherIdentityID() != native.PublisherIdentityID() ||
 		selected.PublisherGrantID() != native.PublisherGrantID() || selected.PublisherKeyID() != native.PublisherKeyID() {
 		t.Fatal("explicit signed publisher selection changed its authority", err)
 	}

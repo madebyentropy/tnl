@@ -20,6 +20,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	"github.com/madebyentropy/tnl/internal/region"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -233,13 +234,10 @@ func (flags *tunnelFlags) resolveVisitorTLSFlags() error {
 
 func (a *commandApp) publish(call commandCall) error {
 	ctx, flags := call.ctx, a.flags
-	// a stale unattended configuration must never fall back to a person's session.
-	for _, name := range []string{"TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"} {
-		if os.Getenv(name) != "" {
-			return &commandGuidance{error: publisherCLIError("retired publisher credentials"),
-				message: "Unset " + name + " to publish with your sign-in. To run a self-managed publisher, pair this host.",
-				help:    []string{"tnl", "publisher", "pair", "NAME", "--team", "TEAM"}}
-		}
+	if name := identity.RetiredCredentialVariable(); name != "" {
+		return &commandGuidance{error: publisherCLIError("retired publisher credentials"),
+			message: "Unset " + name + " to publish with your sign-in. To run a self-managed publisher, pair this host.",
+			help:    []string{"tnl", "publisher", "pair", "NAME", "--team", "TEAM"}}
 	}
 	flags.Publish.projectArgs = scopedConfigArgv(*flags)
 	if flags.Publish.Foreground && (flags.Publish.Install || flags.Publish.Background) {

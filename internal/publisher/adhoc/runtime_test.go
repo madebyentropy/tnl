@@ -49,10 +49,6 @@ func TestRunTargetTLSKeepsRelayAndVisitorTrustSeparate(t *testing.T) {
 	target.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519}}
 	target.StartTLS()
 	defer target.Close()
-	enrollment, err := fixture.NamespaceEnrollment(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	database, err := clientstate.OpenWithOptions(ctx, filepath.Join(t.TempDir(), "state"), clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
 	if err != nil {
 		t.Fatal(err)
@@ -66,13 +62,14 @@ func TestRunTargetTLSKeepsRelayAndVisitorTrustSeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	native := namespacePublisher(t, fixture, profile)
 	ready := make(chan struct{}, 1)
 	allocated := make(chan controlv1.Service, 1)
 	done, joined := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(joined)
-		done <- Run(ctx, Options{ControlURL: fixture.URL, HTTPClient: fixture.HTTP, State: profile,
-			EnrollmentKey: enrollment, InvocationID: invocation, Target: target.URL,
+		done <- Run(ctx, Options{ControlURL: fixture.URL, State: profile,
+			Publisher: native, InvocationID: invocation, Target: target.URL,
 			TargetTLS:          &controlv1.ProjectTargetTLS{Hostname: "target.example.test", CaPem: new(string(root))},
 			RequirePostQuantum: true, AccessMode: controlv1.Anonymous, Limits: applicationlimits.Limits{Requests: 1},
 			TargetSecurity: config.TargetSecurity{AllowClassicalTLS: true},

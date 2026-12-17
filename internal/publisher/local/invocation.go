@@ -6,10 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,7 +24,6 @@ import (
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
 	"github.com/madebyentropy/tnl/internal/publisher/httpaccess"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	"github.com/madebyentropy/tnl/internal/publisher/requestlimit"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
@@ -54,7 +50,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	finish := a.manager.BeginPreparation()
 	defer finish()
 	canonical, err := targetsyntax.NormalizeTarget(request.Target)
-	if err != nil || canonical != request.Target || request.PublisherCredentialFile != "" && request.PublisherIdentityId != "" ||
+	if err != nil || canonical != request.Target ||
 		request.AccessMode != nil && !request.AccessMode.Valid() || request.Ip != nil && len(*request.Ip) > 32 {
 		return publisherprotocol.Registration{}, errors.New("invalid invocation target or policy")
 	}
@@ -68,13 +64,6 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		if err := supplied.replace(request.Certificate.CertificatePem, request.Certificate.PrivateKeyPem); err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-	}
-	file := request.PublisherCredentialFile
-	if file == "" && request.PublisherIdentityId == "" && request.Deployment == nil && a.sdkPublisher == nil {
-		file = os.Getenv("TNL_PUBLISHER_CREDENTIAL_FILE")
-	}
-	if file != "" && (!filepath.IsAbs(file) || len(file) > 4096 || strings.ContainsRune(file, 0)) {
-		return publisherprotocol.Registration{}, credentialfile.ErrInvalid
 	}
 	for _, service := range a.manager.Snapshot().Services {
 		if service.Name != request.InvocationId || service.RegistrationID == "" {
@@ -169,12 +158,8 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		}
 		native, err = publisheradhoc.PrepareNamespace(ctx, a.state, profile, publisheradhoc.NamespaceOptions{
 			Server: server, ProjectTeam: valueOrEmpty(a.project.Config.Team),
-			CredentialFile: file, IdentityID: request.PublisherIdentityId,
 		})
 		if err != nil {
-			if file != "" && errors.Is(err, publisheridentity.ErrScope) {
-				return publisherprotocol.Registration{}, credentialfile.ErrInvalid
-			}
 			return publisherprotocol.Registration{}, err
 		}
 		options.ControlURL, options.State, options.Publisher = server, profile, native

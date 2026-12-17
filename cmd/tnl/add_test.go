@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,15 +39,16 @@ func TestAddLocalWithoutLogin(t *testing.T) {
 func TestAddManualAWSWithoutProfile(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	for _, tc := range []struct {
-		input, protocol string
+		kind, answers, protocol string
 	}{
-		{"2\n2\norders\n1\n2\n2\n", "postgres"},
-		{"1\n2\norders\n2\n1\n", "mysql"},
-		{"3\n2\nmy-cluster\n1\n", "kubernetes"},
+		{"2", "orders\n1\n2\n2\n", "postgres"},
+		{"1", "orders\n2\n1\n", "mysql"},
+		{"3", "my-cluster\n1\n", "kubernetes"},
 	} {
 		var prompts bytes.Buffer
-		q := setupQuestions{bufio.NewScanner(strings.NewReader(tc.input)), &prompts}
-		protocol, target, err := q.target(t.Context(), controlv1.IntegrationSpec{Name: "production", Provider: "aws"}, addCommand{})
+		q := setupQuestions{bufio.NewScanner(strings.NewReader(tc.kind + "\n2\n" + tc.answers)), &prompts}
+		spec := controlv1.IntegrationSpec{Name: "production", Provider: "aws", AccountId: "123456789012", Region: "us-west-2"}
+		protocol, target, err := q.target(t.Context(), spec, addCommand{})
 		if err != nil || protocol != tc.protocol || target.Region != nil || target.Address != nil {
 			t.Fatal(err, protocol, prompts.String())
 		}
@@ -63,6 +65,15 @@ func TestAddManualAWSWithoutProfile(t *testing.T) {
 			if *target.EKS != "my-cluster" || target.TLS != nil {
 				t.Fatal("lost EKS selector or overrode discovered trust")
 			}
+		}
+		// a generated integration has no account yet. the resource identifier
+		// follows the target choice immediately, with no profile selection.
+		spec.AccountId, spec.Region = "", ""
+		prompts.Reset()
+		q.input = bufio.NewScanner(strings.NewReader(tc.kind + "\n" + tc.answers))
+		offline, manual, err := q.target(t.Context(), spec, addCommand{})
+		if err != nil || offline != protocol || !reflect.DeepEqual(manual, target) || strings.Contains(prompts.String(), "AWS profile") {
+			t.Fatal("offline target differs from manual selection", err, prompts.String())
 		}
 	}
 }

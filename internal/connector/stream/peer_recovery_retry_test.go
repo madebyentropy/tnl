@@ -656,6 +656,18 @@ func recoveryCancellationGuard(t *testing.T, p *connectorConnection, phase *conn
 			t.Error("an unavailable owner received or installed a binding")
 		}
 		return err
+	case "activate delivery":
+		active := p.pair
+		active.PublisherPreparedUntil = &p.preparedUntil
+		op := &connectorRebindOperation{pair: active, until: active.ExpiresAt, activate: phase}
+		for slot := range op.legs {
+			op.legs[slot] = &connectorRelayLeg{until: active.ExpiresAt, receipt: tunnelv1.ConnectorPairLegAccepted{SourceIP: *active.SourceIp}}
+		}
+		return p.installActiveBinding(op, controlv1.ConnectorPeerPairRebindState{
+			Active: &active, Operation: &controlv1.ConnectorPeerPairRebindOperation{Status: controlv1.ConnectorPeerPairOperationActive},
+		})
+	case "refill after activation":
+		return p.fillOpenings(p.ctx)
 	default:
 		t.Fatal("unknown local recovery guard", boundary)
 		return nil
@@ -663,7 +675,7 @@ func recoveryCancellationGuard(t *testing.T, p *connectorConnection, phase *conn
 }
 
 func TestConnectorRecoveryCancellationOrigin(t *testing.T) {
-	boundaries := []string{"ready recovery", "inspection recovery", "new inspect phase", "existing phase call"}
+	boundaries := []string{"ready recovery", "inspection recovery", "new inspect phase", "existing phase call", "activate delivery", "refill after activation"}
 	t.Run("stopped local guard", func(t *testing.T) {
 		for _, boundary := range boundaries {
 			for _, stop := range []struct {

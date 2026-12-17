@@ -722,7 +722,11 @@ func (p *connectorConnection) fillOpenings(ctx context.Context) error {
 		p.mu.Unlock()
 		return nil
 	}
-	if !p.currentLocked() {
+	if err := p.ownerErrorLocked(); err != nil {
+		p.mu.Unlock()
+		return err
+	}
+	if !p.preparedUntil.After(time.Now()) {
 		p.mu.Unlock()
 		return ErrServiceConnection
 	}

@@ -624,21 +624,28 @@ func (p *connectorConnection) installActiveBinding(op *connectorRebindOperation,
 	if !installedUntil.After(time.Now()) {
 		return p.abandonPending(op)
 	}
+	// publish the resumed packet path and the owner's binding together.
+	// a visitor can finish as soon as packets flow again. its terminal
+	// exchange must not see a suspended binding after that point.
 	p.mu.Lock()
-	if !p.ownerCurrentLocked() {
+	if err := p.ownerErrorLocked(); err != nil {
 		p.mu.Unlock()
-		return ErrServiceConnection
+		return err
 	}
-	p.mu.Unlock()
 	if err := p.endpoint.ActivateBinding(connectorBindingRevision(*active)); err != nil {
+		p.mu.Unlock()
 		return err
 	}
 	if err := p.permissions.Resume(); err != nil {
 		p.endpoint.SuspendBinding()
+		p.mu.Unlock()
 		return err
 	}
-	p.mu.Lock()
-	if !p.ownerCurrentLocked() {
+	// a concurrent serving stop still needs the authenticated packet path
+	// for retirement. neither admission nor retirement can outlive authority.
+	now := time.Now()
+	if !p.authorityCurrentLocked(now) || !installedUntil.After(now) {
+		p.endpoint.SuspendBinding()
 		p.mu.Unlock()
 		return ErrServiceConnection
 	}

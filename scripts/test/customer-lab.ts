@@ -190,7 +190,7 @@ function createStack(name: string, file: string, parameters: Record<string, stri
       ),
     );
 }
-function waitStack(stack: string, action: "create" | "delete") {
+function waitStack(stack: string, action: "create" | "update" | "delete") {
   aws("cloudformation", "wait", `stack-${action}-complete`, "--stack-name", stack);
 }
 const networkId = createStack(network, "development/customer-lab/fixture.yaml", {
@@ -438,11 +438,118 @@ const parameters = {
   ImageDigest: image,
   LauncherDigest: launcher,
 };
-stacks.set(name, createStack(name, file, parameters));
+const stackId = createStack(name, file, parameters);
+stacks.set(name, stackId);
 // a healthy service at zero can precede creation of the scaling policies.
 // release the first visitors only when a deployer would see the setup URL.
 waitStack(name, "create");
-aws("s3api", "put-object-tagging", ...object, "--tagging", "TagSet=[{Key=stack,Value=ready}]");
+function signal(phase: "ready" | "updated") {
+  aws("s3api", "put-object-tagging", ...object, "--tagging", `TagSet=[{Key=stack,Value=${phase}}]`);
+}
+signal("ready");
+
+// change only discovery permissions while the fixture holds a live transaction.
+// these identifiers need not exist yet. the fixture has no stack or IAM access.
+function changeDiscovery() {
+  const role = z
+    .string()
+    .min(1)
+    .parse(
+      capture(
+        "cloudformation",
+        "describe-stack-resource",
+        "--stack-name",
+        stackId,
+        "--logical-resource-id",
+        "ExecutionRole",
+        "--query",
+        "StackResourceDetail.PhysicalResourceId",
+      ),
+    );
+  const roleID = () => capture("iam", "get-role", "--role-name", role, "--query", "Role.RoleId");
+  const before = z.string().min(1).parse(roleID());
+  const service = () =>
+    z
+      .object({
+        desiredCount: z.literal(1),
+        runningCount: z.literal(1),
+        taskDefinition: z.string(),
+        deployments: z.tuple([z.object({ id: z.string() })]),
+      })
+      .parse(
+        capture(
+          "ecs",
+          "describe-services",
+          "--cluster",
+          name,
+          "--services",
+          name,
+          "--query",
+          "services[0]",
+        ),
+      );
+  const active = service();
+  const region = stackId.split(":")[3];
+  const grants = {
+    RdsInstances: `arn:aws:rds:${region}:${account}:db:${name}`,
+    RdsClusters: `arn:aws:rds:${region}:${account}:cluster:${name}`,
+    EksClusters: `arn:aws:eks:${region}:${account}:cluster/${name}`,
+  };
+  for (const enable of [true, false]) {
+    console.log(`${enable ? "Adding" : "Removing"} discovery permissions on ${name}`);
+    const update = Object.entries(grants).map(([ParameterKey, arn]) => ({
+      ParameterKey,
+      ParameterValue: enable ? arn : "",
+    }));
+    aws(
+      "cloudformation",
+      "update-stack",
+      "--stack-name",
+      stackId,
+      "--use-previous-template",
+      "--capabilities",
+      "CAPABILITY_IAM",
+      "--parameters",
+      JSON.stringify([
+        ...Object.keys(parameters).map((ParameterKey) => ({
+          ParameterKey,
+          UsePreviousValue: true,
+        })),
+        ...update,
+      ]),
+    );
+    waitStack(stackId, "update");
+    const after = service();
+    if (
+      roleID() !== before ||
+      after.taskDefinition !== active.taskDefinition ||
+      after.deployments[0].id !== active.deployments[0].id
+    )
+      throw new Error("Permission update replaced the role or ECS deployment");
+    const resources = z
+      .array(z.string())
+      .parse(
+        capture(
+          "iam",
+          "get-role-policy",
+          "--role-name",
+          role,
+          "--policy-name",
+          "Runtime",
+          "--query",
+          "PolicyDocument.Statement[?starts_with(to_string(Action), 'rds:') || starts_with(to_string(Action), 'eks:')].Resource[]",
+        ),
+      );
+    if (
+      resources.length !== (enable ? 3 : 0) ||
+      (enable && Object.values(grants).some((arn) => !resources.includes(arn)))
+    )
+      throw new Error("Publisher role did not receive the exact requested discovery permissions");
+  }
+  signal("updated");
+}
+
+let needUpdate = !samples;
 async function until(description: string, minutes: number, check: () => boolean) {
   const deadline = Date.now() + minutes * 60_000;
   while (!check()) {
@@ -457,7 +564,22 @@ await until("PostgreSQL tests", 56, () => {
       containers: z.array(z.object({ name: z.string(), exitCode: z.number().optional() })),
     })
     .parse(capture("ecs", "describe-tasks", ...cluster, "--tasks", task, "--query", "tasks[0]"));
-  if (state.lastStatus !== "STOPPED") return false;
+  if (state.lastStatus !== "STOPPED") {
+    if (
+      needUpdate &&
+      capture(
+        "s3api",
+        "get-object-tagging",
+        ...object,
+        "--query",
+        "TagSet[?Key=='stack'].Value | [0]",
+      ) === "transaction"
+    ) {
+      changeDiscovery();
+      needUpdate = false;
+    }
+    return false;
+  }
   stopped = true;
   const messages = z
     .array(z.string())

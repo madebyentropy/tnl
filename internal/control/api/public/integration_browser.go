@@ -41,7 +41,8 @@ Amazon ECS on Fargate</p>
 {{if not .Paired}}
 <details>
 <summary>Review permissions · tnl AWS template v1</summary>
-<p>The pairing function reads this stack and reports its identity to control. Publishers can describe RDS databases and EKS clusters in this region, write logs, and read and write certificates in a private S3 bucket shared by this integration.</p>
+<p>The pairing function reads this stack and reports its identity to control. Publishers can describe the RDS databases and EKS clusters you specify, write logs, and read and write certificates in a private S3 bucket shared by this integration.</p>
+<p>Manual targets use the publisher's network access without an AWS lookup.</p>
 <p>Fargate pulls the publisher image from ECR. Publishers can inspect this ECS service and manage scale-in protection on its tasks. Service Auto Scaling adjusts the task count within your limits.</p>
 <p>If the minimum is zero, control can invoke the stack's activation function to request capacity when a visitor connects.</p>
 <p>Choose subnets with outbound access to control, relays and AWS. Allow the publisher security group to reach your targets. The stack retains the certificate bucket on deletion.</p>

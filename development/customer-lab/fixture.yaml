@@ -163,7 +163,7 @@ Resources:
                 Action: [ecs:GetTaskProtection, ecs:DescribeTasks]
                 Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task/tnl-ecs-${Run}/*"
               - Effect: Allow
-                Action: [s3:PutObject, s3:GetObjectTagging]
+                Action: [s3:PutObject, s3:GetObjectTagging, s3:PutObjectTagging]
                 Resource: !Sub "arn:aws:s3:::${Artifacts}/fixture/${Run}.json"
   Test:
     Type: AWS::ECS::TaskDefinition

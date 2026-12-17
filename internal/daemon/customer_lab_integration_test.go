@@ -23,6 +23,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/jackc/pgx/v5"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
@@ -174,6 +175,25 @@ func labWait(t *testing.T, timeout time.Duration, description string, check func
 	}
 }
 
+func waitLabStack(t *testing.T, cfg aws.Config, phase string) {
+	t.Helper()
+	store := s3.NewFromConfig(cfg)
+	labWait(t, 5*time.Minute, "customer stack "+phase, func(ctx context.Context) (bool, error) {
+		out, err := store.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{
+			Bucket: labBucket, Key: aws.String("fixture/" + *labRun + ".json"), ExpectedBucketOwner: labAccount,
+		})
+		if err != nil {
+			return false, err
+		}
+		for _, tag := range out.TagSet {
+			if aws.ToString(tag.Key) == "stack" && aws.ToString(tag.Value) == phase {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+}
+
 func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, name, target string, web *labHTTP) (controlv1.Service, labHTTPServices) {
 	t.Helper()
 	ctx := t.Context()
@@ -193,21 +213,7 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 	}
 	// the driver observes CREATE_COMPLETE before approval. ECS can be
 	// steady at zero while the wake alarm is still being created.
-	store := s3.NewFromConfig(cfg)
-	labWait(t, 5*time.Minute, "completed customer stack", func(ctx context.Context) (bool, error) {
-		out, err := store.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{
-			Bucket: labBucket, Key: aws.String("fixture/" + *labRun + ".json"), ExpectedBucketOwner: labAccount,
-		})
-		if err != nil {
-			return false, err
-		}
-		for _, tag := range out.TagSet {
-			if aws.ToString(tag.Key) == "stack" && aws.ToString(tag.Value) == "ready" {
-				return true, nil
-			}
-		}
-		return false, nil
-	})
+	waitLabStack(t, cfg, "ready")
 	waitLabService(t, cfg, name, 0)
 	person, err := f.identity.authority.IdentityContext(ctx)
 	if err != nil {
@@ -336,6 +342,21 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 	transaction.check(t, ctx)
 	first := readRebindingObservation(t, f, svc.Id)
 	t.Log("transaction started", first.runID, "backend", transaction.pid)
+	// only the deployer can edit IAM. hold a transaction through both
+	// updates while the service is running above its declared zero minimum.
+	_, err = s3.NewFromConfig(cfg).PutObjectTagging(ctx, &s3.PutObjectTaggingInput{
+		Bucket: labBucket, Key: aws.String("fixture/" + *labRun + ".json"), ExpectedBucketOwner: labAccount,
+		Tagging: &s3types.Tagging{TagSet: []s3types.Tag{{Key: aws.String("stack"), Value: aws.String("transaction")}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitLabStack(t, cfg, "updated")
+	transaction.check(t, ctx)
+	if readRebindingObservation(t, f, svc.Id).runID != first.runID {
+		t.Fatal("changing discovery permissions replaced the service run")
+	}
+	t.Log("same service run and backend after adding and removing discovery permissions")
 	web.exercise(t, sites, false)
 	startLabRollout(t, ecs.NewFromConfig(cfg), name)
 	waitLabWithdrawal(t, warning)

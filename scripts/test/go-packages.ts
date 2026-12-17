@@ -8,19 +8,24 @@ export interface GoPackage {
 
 type Mode = "routine" | "race";
 
-// Rough seconds from checks run 49906594311, adjusted for the removed waits.
-// Only the outliers need hints. The race detector changes the cost of SQLite
-// enough that client state needs its own estimate on Linux.
+// Rounded package seconds from checks run 50179973844 (macOS and Linux race).
+// Update the outliers from package-level pass events, not the sum of subtests.
 const estimates = new Map<string, Record<Mode, number>>([
-  ["cmd/tnl", { routine: 120, race: 220 }],
-  ["internal/client/state", { routine: 20, race: 285 }],
-  ["internal/connector", { routine: 20, race: 40 }],
-  ["internal/connector/stream", { routine: 30, race: 130 }],
-  ["internal/installed", { routine: 30, race: 130 }],
-  ["internal/publisher/app", { routine: 20, race: 75 }],
-  ["internal/publisher/invocation", { routine: 15, race: 140 }],
-  ["internal/publisher/local", { routine: 20, race: 65 }],
-  ["internal/publisher/service", { routine: 75, race: 180 }],
+  ["cmd/tnl", { routine: 60, race: 150 }],
+  ["internal/client/auth", { routine: 10, race: 55 }],
+  ["internal/client/project", { routine: 10, race: 15 }],
+  ["internal/client/project/meta", { routine: 10, race: 2 }],
+  ["internal/client/state", { routine: 25, race: 175 }],
+  ["internal/connector", { routine: 15, race: 30 }],
+  ["internal/connector/stream", { routine: 30, race: 105 }],
+  ["internal/daemon", { routine: 10, race: 25 }],
+  ["internal/ingress", { routine: 15, race: 25 }],
+  ["internal/installed", { routine: 25, race: 130 }],
+  ["internal/publisher/app", { routine: 5, race: 80 }],
+  ["internal/publisher/integrations", { routine: 5, race: 40 }],
+  ["internal/publisher/invocation", { routine: 15, race: 150 }],
+  ["internal/publisher/local", { routine: 15, race: 60 }],
+  ["internal/publisher/service", { routine: 55, race: 280 }],
 ]);
 
 function packageWeight(pkg: GoPackage, mode: Mode): number {

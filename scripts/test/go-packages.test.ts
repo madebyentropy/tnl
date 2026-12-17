@@ -11,6 +11,7 @@ const packages = [
   { path: `${root}/internal/control/state`, tests: 480 },
   { path: `${root}/cmd/tnl`, tests: 100 },
   { path: `${root}/internal/publisher/service`, tests: 80 },
+  { path: `${root}/internal/publisher/invocation`, tests: 75 },
   { path: `${root}/internal/connector/stream`, tests: 60 },
   { path: `${root}/internal/client/state`, tests: 40 },
   { path: `${root}/pkg/tnl/testdata/publicapi`, tests: 0 },
@@ -38,17 +39,15 @@ describe("routine Go package shards", () => {
   test("start the expensive packages first even when an opt-in suite has more files", () => {
     const shards = packageShards(packages, 2);
     expect(shards).toEqual(packageShards([...packages].reverse(), 2));
-    expect(shards.map(([first]) => first)).toEqual([
-      `${root}/cmd/tnl`,
-      `${root}/internal/publisher/service`,
-    ]);
+    const slow = [`${root}/cmd/tnl`, `${root}/internal/publisher/service`];
+    expect(new Set(shards.map(([first]) => first))).toEqual(new Set(slow));
     const race = packageShards(packages, 3, "race");
     expect(race).toEqual(packageShards([...packages].reverse(), 3, "race"));
-    expect(race.map(([first]) => first)).toEqual([
-      `${root}/internal/client/state`,
-      `${root}/cmd/tnl`,
-      `${root}/internal/publisher/service`,
-    ]);
+    expect(new Set(race.map(([first]) => first))).toEqual(
+      new Set([...slow, `${root}/internal/client/state`]),
+    );
+    const service = race.find((shard) => shard.includes(`${root}/internal/publisher/service`));
+    expect(service).not.toContain(`${root}/internal/publisher/invocation`);
   });
 
   test("reject invalid and empty selections", () => {

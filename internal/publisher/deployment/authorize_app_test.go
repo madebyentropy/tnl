@@ -37,7 +37,7 @@ func TestAppAuthorizerPinsInstallationAndSignedSelection(t *testing.T) {
 		t.Helper()
 		pair, err := json.Marshal(HostPairing{
 			Server: origin, Team: "acme", Name: host.Name, Fingerprint: fingerprint,
-			Setup: controlv1.IntegrationReference{Reference: reference, SetupUrl: origin + "/setup/host/" + reference},
+			Setup: controlv1.IntegrationReference{Reference: reference, SetupUrl: origin + "/setup/" + reference},
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -39,7 +39,7 @@ func TestHostRenewsExpiredApprovalWithoutReplacingLiveInstallation(t *testing.T)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.MarshalWrite(w, controlv1.IntegrationReference{
-			Reference: ref, SetupUrl: origin + "/setup/host/" + ref, ApproveBefore: time.Now().Add(time.Hour),
+			Reference: ref, SetupUrl: origin + "/setup/" + ref, ApproveBefore: time.Now().Add(time.Hour),
 		}); err != nil {
 			t.Error(err)
 		}
@@ -138,7 +138,7 @@ func TestHostStatusRequiresBothLiveProcessAndCurrentLease(t *testing.T) {
 	const ref = "setup_0123456789abcdefghijkl"
 	pair, err := json.Marshal(HostPairing{
 		Server: origin, Team: "shop", Name: host.Name, Fingerprint: fingerprint,
-		Setup: controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/host/" + ref},
+		Setup: controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + ref},
 	})
 	if err != nil {
 		t.Fatal(err)

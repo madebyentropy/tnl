@@ -511,42 +511,6 @@ export type GetIntegrationSetupResponses = {
 export type GetIntegrationSetupResponse =
   GetIntegrationSetupResponses[keyof GetIntegrationSetupResponses];
 
-export type ApproveIntegrationData = {
-  body?: never;
-  path: {
-    /**
-     * The nonsecret reference of the verified installation.
-     */
-    reference: string;
-  };
-  query: {
-    /**
-     * The stable ID of the team.
-     */
-    team_id: ResourceId;
-  };
-  url: "/v1/integration-setups/{reference}";
-};
-
-export type ApproveIntegrationErrors = {
-  /**
-   * Request failed
-   */
-  default: Problem;
-};
-
-export type ApproveIntegrationError = ApproveIntegrationErrors[keyof ApproveIntegrationErrors];
-
-export type ApproveIntegrationResponses = {
-  /**
-   * Paired integration
-   */
-  200: Integration;
-};
-
-export type ApproveIntegrationResponse =
-  ApproveIntegrationResponses[keyof ApproveIntegrationResponses];
-
 export type ListIntegrationsData = {
   body?: never;
   path?: never;

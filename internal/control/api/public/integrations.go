@@ -139,23 +139,6 @@ func (h *handler) GetIntegrationSetup(w http.ResponseWriter, r *http.Request, re
 	writeJSON(w, 200, result)
 }
 
-func (h *handler) ApproveIntegration(w http.ResponseWriter, r *http.Request, reference string, params controlv1.ApproveIntegrationParams) {
-	actor, ok := h.integrationMember(w, r, params.TeamId)
-	if !ok {
-		return
-	}
-	if r.ContentLength != 0 {
-		writeProblem(w, 400, controlv1.InvalidRequest, "approve the verified installation without a request body")
-		return
-	}
-	i, err := h.dependencies.Integrations.ApproveIntegration(r.Context(), params.TeamId, actor, reference, time.Now())
-	if err != nil {
-		integrationProblem(w, r, err)
-		return
-	}
-	writeJSON(w, 200, integrationRecord(i))
-}
-
 func (h *handler) SetIntegrationUse(w http.ResponseWriter, r *http.Request, id string, params controlv1.SetIntegrationUseParams) {
 	actor, ok := h.integrationMember(w, r, params.TeamId)
 	if !ok {

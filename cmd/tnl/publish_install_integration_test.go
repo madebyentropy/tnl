@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/client/project/resolve"
 	clientteam "github.com/madebyentropy/tnl/internal/client/team"
 	"github.com/madebyentropy/tnl/internal/config"
@@ -417,7 +416,7 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 	if err := os.WriteFile(override, []byte("services:\n  publisher:\n    network_mode: container:"+*publisherInstallNetwork+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pairedComposePublisher(t, f, current.Authenticated().Control, team, target.URL, project, image, override)
+	pairedComposePublisher(t, f, current, team, target.URL, project, image, override)
 	recovered, err := current.Authenticated().Control.GetService(t.Context(), serviceID)
 	if err != nil || recovered.Id != saved.Id || recovered.Endpoint == nil || *recovered.Endpoint != *saved.Endpoint {
 		t.Fatal("paired host changed the operator's saved publication", err)
@@ -477,9 +476,10 @@ func installPairedSystemPublisher(t *testing.T, f *cliWorkflow, registry *instal
 
 // pair from a one-off container, then replace the serving container without
 // passing it a server, team, project, enrollment key or installation name.
-func pairedComposePublisher(t *testing.T, f *cliWorkflow, control *clientcontrol.Client, team authorityv1.Team, target, project, image, override string) {
+func pairedComposePublisher(t *testing.T, f *cliWorkflow, session *clientteam.Session, team authorityv1.Team, target, project, image, override string) {
 	t.Helper()
 	ctx := t.Context()
+	control := session.Authenticated().Control
 	command := func(ctx context.Context, args ...string) *exec.Cmd {
 		base := []string{"compose", "--project-name", project, "--file", "../../tests/integration/fixtures/publisher-install/compose.yaml", "--file", override}
 		cmd := exec.CommandContext(ctx, "docker", append(base, args...)...)
@@ -530,7 +530,7 @@ func pairedComposePublisher(t *testing.T, f *cliWorkflow, control *clientcontrol
 	if process("pending approval") != "" {
 		t.Fatal("unapproved installation got a publisher lease")
 	}
-	integration, err := control.ApproveIntegration(ctx, team.Id, pairing.Setup.Reference)
+	integration, err := f.database.ApproveIntegration(ctx, team.Id, session.Identity().Identity.Id, pairing.Setup.Reference, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -569,7 +569,7 @@ func pairedComposePublisher(t *testing.T, f *cliWorkflow, control *clientcontrol
 	if err == nil || !bytes.Contains(output, []byte("Pair this host first.")) {
 		t.Fatal("expected an unpaired installation on the shared volume", err, string(output))
 	}
-	if retained, err := control.IntegrationByName(ctx, team.Id, "office"); err != nil || retained.IntegrationId != integration.IntegrationId {
+	if retained, err := control.IntegrationByName(ctx, team.Id, "office"); err != nil || retained.IntegrationId != integration.ID {
 		t.Fatal("local unpair removed the team integration", err)
 	}
 }

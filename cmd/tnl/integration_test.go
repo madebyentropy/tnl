@@ -37,7 +37,7 @@ func TestIntegrationCLIPairsHostOutsideProject(t *testing.T) {
 		}
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/host/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
+		_ = json.NewEncoder(w).Encode(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
 	}))
 	defer server.Close()
 	original := http.DefaultTransport
@@ -50,7 +50,7 @@ func TestIntegrationCLIPairsHostOutsideProject(t *testing.T) {
 	root := filepath.Join(dir, "host state")
 	args := []string{"--no-telemetry", "--cwd", dir, "publisher", "pair", "office", "--team", "shop", "--server", server.URL, "--registration", registration, "--state-dir", root}
 	var stdout, stderr bytes.Buffer
-	if err := run(t.Context(), args, &stdout, &stderr); err != nil || stderr.Len() != 0 || !strings.Contains(stdout.String(), server.URL+"/setup/host/"+ref) || !strings.Contains(stdout.String(), "sha256:") || !strings.Contains(stdout.String(), "tnl publisher serve --state-dir") {
+	if err := run(t.Context(), args, &stdout, &stderr); err != nil || stderr.Len() != 0 || !strings.Contains(stdout.String(), server.URL+"/setup/"+ref) || !strings.Contains(stdout.String(), "sha256:") || !strings.Contains(stdout.String(), "tnl publisher serve --state-dir") {
 		t.Fatal("pair", err, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
@@ -132,7 +132,7 @@ func TestIntegrationCLIUsesSelectedServerAndImmutableID(t *testing.T) {
 				t.Error(err)
 			}
 			item.IntegrationId, item.TeamId = id, policyDiagnosticTeam
-			setup = "https://" + r.Host + "/setup/aws/" + id
+			setup = "https://" + r.Host + "/setup/" + id
 			w.WriteHeader(201)
 			_ = json.NewEncoder(w).Encode(item)
 		case "GET /v1/integrations":

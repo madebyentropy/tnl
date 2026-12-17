@@ -1,7 +1,6 @@
 # generated from the public control contract; do not edit.
 
 OPERATIONS: dict[str, tuple[str, str, int]] = {
-    "approveIntegration": ("POST", "/v1/integration-setups/{reference}", 200),
     "createDeployment": ("POST", "/v1/projects/{project_key}/deployments", 201),
     "createIntegration": ("POST", "/v1/integrations", 201),
     "deleteDeployment": ("DELETE", "/v1/projects/{project_key}/deployments/{deployment}", 204),

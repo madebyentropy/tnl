@@ -108,7 +108,7 @@ func TestIntegrationInfrastructureApprovalAndAssignments(t *testing.T) {
 	if repeated, err := d.RecordVerifiedInstallation(ctx, retry, retry.VerifiedAt); err != nil || repeated != ref {
 		t.Fatal("repeat setup lost the approved installation", err)
 	}
-	if team, err := d.IntegrationSetupTeam(ctx, retry.Provider, ref, retry.VerifiedAt); err != nil || team != r.TeamID {
+	if team, err := d.IntegrationSetupTeam(ctx, ref, retry.VerifiedAt); err != nil || team != r.TeamID {
 		t.Fatal("approved setup URL expired", err)
 	}
 	if review, err := d.ReviewIntegration(ctx, r.TeamID, r.ActorID, ref, retry.VerifiedAt); err != nil || !review.Paired || review.ID != first.ID || review.Name != "shared" || review.Installation != nil {

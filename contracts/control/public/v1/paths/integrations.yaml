@@ -187,7 +187,7 @@ paths:
     post:
       operationId: reportIntegrationInstallation
       summary: Report an installation
-      description: Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+      description: Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
       tags:
         - integrations
       security: []
@@ -276,30 +276,5 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/IntegrationSetup"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-    post:
-      operationId: approveIntegration
-      summary: Approve an installation
-      description: A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
-      tags:
-        - integrations
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
-        - name: reference
-          in: path
-          required: true
-          description: The nonsecret reference of the verified installation.
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Paired integration
-          content:
-            application/json:
-              schema:
-                $ref: "../openapi.yaml#/components/schemas/Integration"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"

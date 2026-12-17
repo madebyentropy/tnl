@@ -7161,12 +7161,6 @@ type GetIntegrationSetupParams struct {
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 }
 
-// ApproveIntegrationParams defines parameters for ApproveIntegration.
-type ApproveIntegrationParams struct {
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-}
-
 // ListIntegrationsParams defines parameters for ListIntegrations.
 type ListIntegrationsParams struct {
 	// TeamId The stable ID of the team.
@@ -8233,7 +8227,7 @@ type ClientInterface interface {
 
 	// ReportIntegrationInstallationWithBody Report an installation
 	//
-	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8242,7 +8236,7 @@ type ClientInterface interface {
 
 	// ReportIntegrationInstallation Report an installation
 	//
-	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8255,13 +8249,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/integration-setups/{reference} (the `GetIntegrationSetup` operationId).
 	GetIntegrationSetup(ctx context.Context, reference string, params *GetIntegrationSetupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ApproveIntegration Approve an installation
-	//
-	// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
-	//
-	// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
-	ApproveIntegration(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListIntegrations List integrations
 	//
@@ -10360,7 +10347,7 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 
 // ReportIntegrationInstallationWithBody Report an installation
 //
-// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10379,7 +10366,7 @@ func (c *Client) ReportIntegrationInstallationWithBody(ctx context.Context, cont
 
 // ReportIntegrationInstallation Report an installation
 //
-// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -10403,23 +10390,6 @@ func (c *Client) ReportIntegrationInstallation(ctx context.Context, body ReportI
 // Corresponds with GET /v1/integration-setups/{reference} (the `GetIntegrationSetup` operationId).
 func (c *Client) GetIntegrationSetup(ctx context.Context, reference string, params *GetIntegrationSetupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetIntegrationSetupRequest(c.Server, reference, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ApproveIntegration Approve an installation
-//
-// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
-//
-// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
-func (c *Client) ApproveIntegration(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewApproveIntegrationRequest(c.Server, reference, params)
 	if err != nil {
 		return nil, err
 	}
@@ -14524,63 +14494,6 @@ func NewGetIntegrationSetupRequest(server string, reference string, params *GetI
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewApproveIntegrationRequest constructs an http.Request for the ApproveIntegration method
-func NewApproveIntegrationRequest(server string, reference string, params *ApproveIntegrationParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "reference", reference, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/integration-setups/%s", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -20542,7 +20455,7 @@ type ClientWithResponsesInterface interface {
 
 	// ReportIntegrationInstallationWithBodyWithResponse Report an installation
 	//
-	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20551,7 +20464,7 @@ type ClientWithResponsesInterface interface {
 
 	// ReportIntegrationInstallationWithResponse Report an installation
 	//
-	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20566,15 +20479,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/integration-setups/{reference} (the `GetIntegrationSetup` operationId).
 	GetIntegrationSetupWithResponse(ctx context.Context, reference string, params *GetIntegrationSetupParams, reqEditors ...RequestEditorFn) (*GetIntegrationSetupResponse, error)
-
-	// ApproveIntegrationWithResponse Approve an installation
-	//
-	// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
-	ApproveIntegrationWithResponse(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*ApproveIntegrationResponse, error)
 
 	// ListIntegrationsWithResponse List integrations
 	//
@@ -23146,54 +23050,6 @@ func (r GetIntegrationSetupResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetIntegrationSetupResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type ApproveIntegrationResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *Integration
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ApproveIntegrationResponse) GetJSON200() *Integration {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r ApproveIntegrationResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r ApproveIntegrationResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ApproveIntegrationResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ApproveIntegrationResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ApproveIntegrationResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -28664,7 +28520,7 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 
 // ReportIntegrationInstallationWithBodyWithResponse Report an installation
 //
-// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -28679,7 +28535,7 @@ func (c *ClientWithResponses) ReportIntegrationInstallationWithBodyWithResponse(
 
 // ReportIntegrationInstallationWithResponse Report an installation
 //
-// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -28705,21 +28561,6 @@ func (c *ClientWithResponses) GetIntegrationSetupWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseGetIntegrationSetupResponse(rsp)
-}
-
-// ApproveIntegrationWithResponse Approve an installation
-//
-// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
-func (c *ClientWithResponses) ApproveIntegrationWithResponse(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*ApproveIntegrationResponse, error) {
-	rsp, err := c.ApproveIntegration(ctx, reference, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseApproveIntegrationResponse(rsp)
 }
 
 // ListIntegrationsWithResponse List integrations
@@ -32058,39 +31899,6 @@ func ParseGetIntegrationSetupResponse(rsp *http.Response) (*GetIntegrationSetupR
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest IntegrationSetup
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseApproveIntegrationResponse parses an HTTP response from a ApproveIntegrationWithResponse call
-func ParseApproveIntegrationResponse(rsp *http.Response) (*ApproveIntegrationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ApproveIntegrationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Integration
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -35876,9 +35684,6 @@ type ServerInterface interface {
 	// GetIntegrationSetup Review an installation
 	// (GET /v1/integration-setups/{reference})
 	GetIntegrationSetup(w http.ResponseWriter, r *http.Request, reference string, params GetIntegrationSetupParams)
-	// ApproveIntegration Approve an installation
-	// (POST /v1/integration-setups/{reference})
-	ApproveIntegration(w http.ResponseWriter, r *http.Request, reference string, params ApproveIntegrationParams)
 	// ListIntegrations List integrations
 	// (GET /v1/integrations)
 	ListIntegrations(w http.ResponseWriter, r *http.Request, params ListIntegrationsParams)
@@ -36631,48 +36436,6 @@ func (siw *ServerInterfaceWrapper) GetIntegrationSetup(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetIntegrationSetup(w, r, reference, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ApproveIntegration operation middleware
-func (siw *ServerInterfaceWrapper) ApproveIntegration(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "reference" -------------
-	var reference string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "reference", r.PathValue("reference"), &reference, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "reference", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ApproveIntegrationParams
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ApproveIntegration(w, r, reference, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -40808,7 +40571,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/integrations/{integration_id}/use", wrapper.SetIntegrationUse)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integration-setups", wrapper.ReportIntegrationInstallation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/integration-setups/{reference}", wrapper.GetIntegrationSetup)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integration-setups/{reference}", wrapper.ApproveIntegration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/integrations", wrapper.RegisterIntegrationPublisher)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/publisher/environment", wrapper.GetAssignedEnvironment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/resolve-source", wrapper.ResolveProjectSource)

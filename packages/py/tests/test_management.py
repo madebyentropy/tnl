@@ -71,18 +71,16 @@ def test_team_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
             assert request.url.params["cursor"] == "a+b/c"
             return httpx.Response(200, json={"integrations": [record]})
         if path == "/v1/integration-setups/setup_one":
-            if method == "GET":
-                return httpx.Response(
-                    200,
-                    json={
-                        "spec": spec,
-                        "resource_id": "host",
-                        "runtime_identity": "key",
-                        "approve_before": "2026-12-20T00:00:00Z",
-                    },
-                )
-            assert method == "POST"
-            return httpx.Response(200, json={**record, "paired": True, "can_use": True})
+            assert method == "GET"
+            return httpx.Response(
+                200,
+                json={
+                    "spec": spec,
+                    "resource_id": "host",
+                    "runtime_identity": "key",
+                    "approve_before": "2026-12-20T00:00:00Z",
+                },
+            )
         if path == "/v1/integrations/int_office/publishers":
             assert method == "GET" and request.url.params["cursor"] == "a+b/c"
             process = {
@@ -114,19 +112,17 @@ def test_team_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
         assert not pending.paired
         assert (await integrations.list(cursor="a+b/c")).integrations == [pending]
         assert (await integrations.get_setup("setup_one")).spec == pending.spec
-        approved = await integrations.approve("setup_one")
-        assert approved.paired and approved.can_use
-        page = await integrations.publishers(approved.integration_id, cursor="a+b/c")
+        page = await integrations.publishers(pending.integration_id, cursor="a+b/c")
         assert page.publishers[0].publisher == "p-abcdefghijkl"
         assert page.publishers[0].state == models.IntegrationPublisherObservationState.READY
-        await integrations.set_use(approved.integration_id, "member", allow=True)
-        await integrations.rename(approved.integration_id, "shared")
-        await integrations.remove(approved.integration_id)
+        await integrations.set_use(pending.integration_id, "member", allow=True)
+        await integrations.rename(pending.integration_id, "shared")
+        await integrations.remove(pending.integration_id)
         with pytest.raises(tnl.TnlError):
-            await integrations.approve("../other")
+            await integrations.get_setup("../other")
 
     asyncio.run(run())
-    assert len(calls) == 8
+    assert len(calls) == 7
 
 
 def test_explicit_control_wire_contract(monkeypatch: pytest.MonkeyPatch) -> None:

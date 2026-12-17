@@ -298,11 +298,6 @@ export const teamIdQuerySchema = resourceIdSchema;
 export const getIntegrationSetupResponseSchema = integrationSetupSchema;
 
 /**
- * Paired integration
- */
-export const approveIntegrationResponseSchema = integrationSchema;
-
-/**
  * Visible integrations
  */
 export const listIntegrationsResponseSchema = integrationPageSchema;

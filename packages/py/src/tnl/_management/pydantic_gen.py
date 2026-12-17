@@ -518,20 +518,6 @@ class GetIntegrationSetupResponse(RootModel[IntegrationSetup]):
     root: IntegrationSetup
 
 
-class ApproveIntegrationPath(BaseModel):
-    reference: str = Field(..., description="The nonsecret reference of the verified installation.")
-
-
-class ApproveIntegrationQuery(BaseModel):
-    team_id: ResourceId = Field(..., description="The stable ID of the team.")
-
-
-class ApproveIntegrationResponse(RootModel[Integration]):
-    """Paired integration"""
-
-    root: Integration
-
-
 class ListIntegrationsQuery(BaseModel):
     team_id: ResourceId = Field(..., description="The stable ID of the team.")
     cursor: Annotated[str, Field(max_length=2048)] | None = Field(

@@ -45,7 +45,11 @@ func pairedRuntimeAt(t *testing.T, f *privateSeparatedFixture, root string) (dep
 	if err != nil || review.RuntimeIdentity != pair.Fingerprint {
 		t.Fatal("host fingerprint does not match", err)
 	}
-	if _, err = f.identity.routes.ApproveIntegration(ctx, pair.Team, pair.Setup.Reference); err != nil {
+	person, err := f.identity.authority.IdentityContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.database.ApproveIntegration(ctx, pair.Team, person.Identity.Id, pair.Setup.Reference, time.Now()); err != nil {
 		t.Fatal("approve host", err)
 	}
 	if again, err := host.Pair(ctx, origin, pair.Team, ""); err != nil || again.Setup.Reference != pair.Setup.Reference {

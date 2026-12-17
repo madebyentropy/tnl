@@ -85,12 +85,6 @@ func (c *Client) GetIntegrationSetup(ctx context.Context, team, reference string
 	})
 }
 
-func (c *Client) ApproveIntegration(ctx context.Context, team, reference string) (controlv1.Integration, error) {
-	return requestWithAccess[controlv1.Integration](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.ApproveIntegration(ctx, reference, &controlv1.ApproveIntegrationParams{TeamId: team}, e...)
-	})
-}
-
 func (c *Client) RenameIntegration(ctx context.Context, team, id, name string) error {
 	_, err := requestWithAccess[struct{}](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.RenameIntegration(ctx, id, &controlv1.RenameIntegrationParams{TeamId: team}, controlv1.RenameIntegrationJSONRequestBody{Name: name}, e...)

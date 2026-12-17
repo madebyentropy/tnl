@@ -59,7 +59,7 @@ func AppControl(t *testing.T) string {
 				reject()
 				return
 			}
-			reply(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/host/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
+			reply(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
 		case "/v1/publisher/integrations":
 			var body controlv1.IntegrationPublisherRequest
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Reference != ref {

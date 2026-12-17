@@ -67,7 +67,7 @@ func TestIntegrationDeploymentPublisherClient(t *testing.T) {
 	if recovered, err := client.ReportIntegrationInstallation(ctx, report); err != nil || recovered != ref {
 		t.Fatal("retry created a second installation", err)
 	}
-	office, err := owner.ApproveIntegration(ctx, team, ref.Reference)
+	office, err := d.ApproveIntegration(ctx, team, session.Identity.Identity.ID, ref.Reference, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestIntegrationDeploymentPublisherClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := owner.RenameIntegration(ctx, team, office.IntegrationId, "shared"); err != nil {
+	if err := owner.RenameIntegration(ctx, team, office.ID, "shared"); err != nil {
 		t.Fatal(err)
 	}
 	other, err := owner.CreateIntegration(ctx, team, report.Spec)
@@ -97,17 +97,17 @@ func TestIntegrationDeploymentPublisherClient(t *testing.T) {
 	if page, err := owner.IntegrationPublishers(ctx, team, other.IntegrationId); err != nil || len(page) != 0 {
 		t.Fatal("reused name inherited a live publisher", err)
 	}
-	page, err := owner.IntegrationPublishers(ctx, team, office.IntegrationId)
+	page, err := owner.IntegrationPublishers(ctx, team, office.ID)
 	if err != nil || len(page) != 1 || page[0].Publisher != lease.DisplayId || page[0].State != "idle" {
 		t.Fatal("rename lost a live publisher or reported false readiness", err)
 	}
-	if err := owner.RemoveIntegration(ctx, team, office.IntegrationId); err != nil {
+	if err := owner.RemoveIntegration(ctx, team, office.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.RegisterIntegrationPublisher(ctx, request); err == nil {
 		t.Fatal("removed installation recovered its lease")
 	}
-	if _, err := owner.IntegrationPublishers(ctx, team, office.IntegrationId); err == nil {
+	if _, err := owner.IntegrationPublishers(ctx, team, office.ID); err == nil {
 		t.Fatal("removed installation retained inventory access")
 	}
 	if current, err := owner.IntegrationByName(ctx, team, "office"); err != nil || current.IntegrationId != other.IntegrationId || current.Paired {

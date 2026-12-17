@@ -233,6 +233,9 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/AWSIntegrationProof"
       host_key:
         type: string
+        minLength: 2603
+        maxLength: 2603
+        pattern: "^[A-Za-z0-9_-]+$"
         x-go-type-skip-optional-pointer: true
         description: Host installation's ML-DSA-65 public key in unpadded base64url.
       host_assertion:
@@ -306,6 +309,9 @@ schemas:
         description: The installation reference returned when reporting infrastructure.
       public_key:
         type: string
+        minLength: 2603
+        maxLength: 2603
+        pattern: "^[A-Za-z0-9_-]+$"
         description: Fresh process ML-DSA-65 public key in unpadded base64url. Reuse this key only to renew the same process.
       assertion:
         type: string

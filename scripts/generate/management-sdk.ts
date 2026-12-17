@@ -15,7 +15,6 @@ export const managementOperations: ReadonlySet<string> = new Set([
   "removeIntegration",
   "setIntegrationUse",
   "getIntegrationSetup",
-  "approveIntegration",
   "createDeployment",
   "listDeployments",
   "getDeployment",

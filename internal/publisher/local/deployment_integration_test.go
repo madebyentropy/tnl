@@ -108,7 +108,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.ApproveIntegration(ctx, team, pair.Setup.Reference); err != nil {
+	if _, err := d.ApproveIntegration(ctx, team, actor, pair.Setup.Reference, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	mode := controlv1.Anonymous

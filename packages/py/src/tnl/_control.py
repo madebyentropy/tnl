@@ -27,7 +27,6 @@ _operations = {
     "integrations.remove": "removeIntegration",
     "integrations.set_use": "setIntegrationUse",
     "integrations.get_setup": "getIntegrationSetup",
-    "integrations.approve": "approveIntegration",
     "deployments.create": "createDeployment",
     "deployments.list": "listDeployments",
     "deployments.get": "getDeployment",

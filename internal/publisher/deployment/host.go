@@ -79,7 +79,7 @@ func (h Host) saved(files *state.PrivateDirectory) (HostPairing, error) {
 	}
 	if json.Unmarshal(data, &p, json.RejectUnknownMembers(true)) != nil ||
 		p.Name != h.Name || !opaqueid.Valid(p.Setup.Reference, opaqueid.IntegrationSetupPrefix) ||
-		p.Setup.SetupUrl != p.Server+"/setup/host/"+p.Setup.Reference || p.Fingerprint == "" {
+		p.Setup.SetupUrl != p.Server+"/setup/"+p.Setup.Reference || p.Fingerprint == "" {
 		return HostPairing{}, ErrHostConflict
 	}
 	return p, files.Sync("installation.json")
@@ -184,7 +184,7 @@ func (h Host) Pair(ctx context.Context, server, team, registration string) (p Ho
 	if err != nil {
 		return p, err
 	}
-	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != server+"/setup/host/"+ref.Reference || !ref.ApproveBefore.After(now) {
+	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != server+"/setup/"+ref.Reference || !ref.ApproveBefore.After(now) {
 		return p, ErrHostConflict
 	}
 	p = HostPairing{Server: server, Team: team, Name: h.Name, Registration: registration, Fingerprint: fingerprint, Setup: ref}

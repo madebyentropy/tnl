@@ -27,7 +27,7 @@ const (
 )
 
 type IntegrationBrowserStore interface {
-	IntegrationSetupTeam(context.Context, string, string, time.Time) (string, error)
+	IntegrationSetupTeam(context.Context, string, time.Time) (string, error)
 	ReviewIntegration(context.Context, string, string, string, time.Time) (state.IntegrationReview, error)
 	SealIntegrationBrowser(string, state.IntegrationBrowser) (string, error)
 	OpenIntegrationBrowser(string, string, time.Time) (state.IntegrationBrowser, error)
@@ -118,18 +118,18 @@ func (h *handler) integrationBrowser(r *http.Request) (state.IntegrationBrowser,
 	return b, c.Value
 }
 
-func (h *handler) beginIntegrationLogin(w http.ResponseWriter, r *http.Request, provider, ref string) {
+func (h *handler) beginIntegrationLogin(w http.ResponseWriter, r *http.Request, ref string) {
 	now := time.Now()
-	team, err := h.dependencies.IntegrationBrowser.IntegrationSetupTeam(r.Context(), provider, ref, now)
+	team, err := h.dependencies.IntegrationBrowser.IntegrationSetupTeam(r.Context(), ref, now)
 	if err != nil {
-		if provider == "host" && opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix) && failure.Only(err, state.ErrServiceAccess) {
-			writeProblem(w, http.StatusForbidden, controlv1.Forbidden, "this setup URL is no longer available; if approval expired, stop any waiting publishers and repeat the original pairing command on the host")
+		if opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix) && failure.Only(err, state.ErrServiceAccess) {
+			writeProblem(w, http.StatusForbidden, controlv1.Forbidden, "this setup URL is no longer available; if approval expired, request a new installation report or repeat the pairing command on the host")
 			return
 		}
 		integrationProblem(w, r, err)
 		return
 	}
-	b := state.IntegrationBrowser{Provider: provider, Reference: ref, TeamID: team, Nonce: oauth2.GenerateVerifier(), Verifier: oauth2.GenerateVerifier(), ExpiresAt: now.Add(5 * time.Minute)}
+	b := state.IntegrationBrowser{Reference: ref, TeamID: team, Nonce: oauth2.GenerateVerifier(), Verifier: oauth2.GenerateVerifier(), ExpiresAt: now.Add(5 * time.Minute)}
 	callback := h.config.ControlURL + browserCallbackPath
 	intent, err := h.dependencies.CompanyBrowser.PrepareCompanyBrowser(r.Context(), team, h.config.OIDCIssuer, h.config.OIDCClientID, callback, now)
 	if err != nil {
@@ -173,9 +173,9 @@ func (h *handler) completeIntegrationLogin(w http.ResponseWriter, r *http.Reques
 	}
 	// retain only the access token, scoped by the encrypted cookie to one
 	// setup. every review and approval checks the live session again.
-	b = state.IntegrationBrowser{Provider: b.Provider, Reference: b.Reference, TeamID: b.TeamID, AccessToken: issued.AccessToken.String(), ExpiresAt: issued.AccessExpiresAt}
+	b = state.IntegrationBrowser{Reference: b.Reference, TeamID: b.TeamID, AccessToken: issued.AccessToken.String(), ExpiresAt: issued.AccessExpiresAt}
 	if _, ok = h.saveIntegrationCookie(w, r, b); ok {
-		http.Redirect(w, r, "/setup/"+b.Provider+"/"+b.Reference, http.StatusSeeOther)
+		http.Redirect(w, r, "/setup/"+b.Reference, http.StatusSeeOther)
 	}
 }
 
@@ -183,8 +183,8 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 	w = failureproblem.BrowserResponse(w, r)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	provider, ref := r.PathValue("provider"), r.PathValue("reference")
-	if (provider != "host" && provider != "aws") || (!opaqueid.Valid(ref, opaqueid.IntegrationPrefix) && !opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix)) {
+	ref := r.PathValue("reference")
+	if !opaqueid.Valid(ref, opaqueid.IntegrationPrefix) && !opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix) {
 		writeProblem(w, 404, controlv1.NotFound, "setup not found")
 		return
 	}
@@ -193,12 +193,12 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, cookie := h.integrationBrowser(r)
-	if b.Reference != ref || b.Provider != provider || b.AccessToken == "" {
+	if b.Reference != ref || b.AccessToken == "" {
 		if r.Method != http.MethodGet {
 			writeProblem(w, 403, controlv1.Forbidden, "open the setup page again")
 			return
 		}
-		h.beginIntegrationLogin(w, r, provider, ref)
+		h.beginIntegrationLogin(w, r, ref)
 		return
 	}
 	principal, err := h.authorizer.AuthorizeControlReads(r.Context(), b.AccessToken)
@@ -235,11 +235,11 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		http.Redirect(w, r, "/setup/"+provider+"/"+paired.ID, http.StatusSeeOther)
+		http.Redirect(w, r, "/setup/"+paired.ID, http.StatusSeeOther)
 		return
 	}
 	var setup awsstack.Setup
-	if !review.Paired && review.Installation == nil && provider == "aws" {
+	if !review.Paired && review.Installation == nil && review.Provider == "aws" {
 		setup = awsstack.Setup{Name: review.Name, Team: review.TeamName, Registration: review.ID, ControlURL: h.config.ControlURL,
 			Region: review.Region, Distribution: h.config.AWSIntegrations[review.Region]}
 	}

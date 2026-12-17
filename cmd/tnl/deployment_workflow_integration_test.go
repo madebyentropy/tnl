@@ -945,7 +945,7 @@ func (f *cliWorkflow) pairTeamHost(t *testing.T, person, name, selected, state s
 	if err = json.Unmarshal(data, &host); err != nil || host.Setup.Reference == "" {
 		t.Fatal("host pairing", err)
 	}
-	approved, err := session.Authenticated().Control.ApproveIntegration(t.Context(), team.Id, host.Setup.Reference)
+	approved, err := f.database.ApproveIntegration(t.Context(), team.Id, session.Identity().Identity.Id, host.Setup.Reference, time.Now())
 	if err != nil || !approved.Paired || !approved.CanUse {
 		t.Fatal("approve paired host", err)
 	}

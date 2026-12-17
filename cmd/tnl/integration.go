@@ -249,7 +249,7 @@ func (a *commandApp) runIntegration(ctx context.Context, action string, flags in
 		}
 		setup := ""
 		if !item.Paired {
-			setup = s.Authenticated().ServerEndpoint + "/setup/" + string(item.Spec.Provider) + "/" + item.IntegrationId
+			setup = s.Authenticated().ServerEndpoint + "/setup/" + item.IntegrationId
 		}
 		if flags.Output == statusOutputJSON {
 			return json.NewEncoder(a.out).Encode(struct {

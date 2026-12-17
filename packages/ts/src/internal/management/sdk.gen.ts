@@ -8,9 +8,6 @@ import type {
   TDataShape,
 } from "./client/index.js";
 import type {
-  ApproveIntegrationData,
-  ApproveIntegrationErrors,
-  ApproveIntegrationResponses,
   CreateDeploymentData,
   CreateDeploymentErrors,
   CreateDeploymentResponses,
@@ -49,7 +46,6 @@ import type {
   UpdateDeploymentResponses,
 } from "./types.gen.js";
 import {
-  approveIntegrationResponseSchema,
   createDeploymentResponseSchema,
   createIntegrationResponseSchema,
   deleteDeploymentResponseSchema,
@@ -95,31 +91,6 @@ export const getIntegrationSetup = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetIntegrationSetupResponses, GetIntegrationSetupErrors, ThrowOnError> =>
   options.client.get<GetIntegrationSetupResponses, GetIntegrationSetupErrors, ThrowOnError>({
     responseValidator: async (data) => await getIntegrationSetupResponseSchema.parseAsync(data),
-    security: [
-      {
-        key: "bearerAuth",
-        scheme: "bearer",
-        type: "http",
-      },
-    ],
-    url: "/v1/integration-setups/{reference}",
-    ...options,
-    headers:
-      options.headers instanceof Headers || Array.isArray(options.headers)
-        ? Object.fromEntries(new Headers(options.headers))
-        : options.headers,
-  });
-
-/**
- * Approve an installation
- *
- * A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
- */
-export const approveIntegration = <ThrowOnError extends boolean = false>(
-  options: Options<ApproveIntegrationData, ThrowOnError>,
-): RequestResult<ApproveIntegrationResponses, ApproveIntegrationErrors, ThrowOnError> =>
-  options.client.post<ApproveIntegrationResponses, ApproveIntegrationErrors, ThrowOnError>({
-    responseValidator: async (data) => await approveIntegrationResponseSchema.parseAsync(data),
     security: [
       {
         key: "bearerAuth",

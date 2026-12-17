@@ -211,8 +211,8 @@ func NewHandler(
 		BaseRouter: portableCORSRouter(mux), ErrorHandlerFunc: parameterError,
 		Middlewares: []controlv1.MiddlewareFunc{publisherRequestSourceMiddleware},
 	})
-	mux.HandleFunc("GET /setup/{provider}/{reference}", h.integrationSetupPage)
-	mux.HandleFunc("POST /setup/{provider}/{reference}", h.integrationSetupPage)
+	mux.HandleFunc("GET /setup/{reference}", h.integrationSetupPage)
+	mux.HandleFunc("POST /setup/{reference}", h.integrationSetupPage)
 	mux.HandleFunc("/", notFound)
 	return mux, nil
 }

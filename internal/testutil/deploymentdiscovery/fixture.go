@@ -232,7 +232,7 @@ func (f *Fixture) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.installation = installation
-		write(w, controlv1.IntegrationReference{Reference: reference, SetupUrl: f.Server.URL + "/setup/host/" + reference, ApproveBefore: time.Now().Add(time.Hour)})
+		write(w, controlv1.IntegrationReference{Reference: reference, SetupUrl: f.Server.URL + "/setup/" + reference, ApproveBefore: time.Now().Add(time.Hour)})
 	case "/v1/publisher/integrations":
 		var req controlv1.IntegrationPublisherRequest
 		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Reference != reference || req.App != nil {

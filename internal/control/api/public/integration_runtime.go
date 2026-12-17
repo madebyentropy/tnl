@@ -99,7 +99,7 @@ func (h *handler) ReportIntegrationInstallation(w http.ResponseWriter, r *http.R
 		integrationProblem(w, r, err)
 		return
 	}
-	writeJSON(w, 200, controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + installation.Provider + "/" + ref, ApproveBefore: installation.ApproveBefore})
+	writeJSON(w, 200, controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + ref, ApproveBefore: installation.ApproveBefore})
 }
 
 func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Request) {

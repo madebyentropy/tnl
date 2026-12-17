@@ -53,7 +53,7 @@ func (p pairing) handle(ctx context.Context, event cfn.Event) (string, map[strin
 	if err != nil {
 		return "", nil, errors.New("could not report the stack to tnl; check the control URL, team, account, region and pairing role")
 	}
-	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != p.control.ControlURL()+"/setup/aws/"+ref.Reference || !ref.ApproveBefore.After(time.Now()) {
+	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != p.control.ControlURL()+"/setup/"+ref.Reference || !ref.ApproveBefore.After(time.Now()) {
 		return "", nil, errors.New("invalid installation review URL")
 	}
 	return ref.Reference, map[string]any{"SetupUrl": ref.SetupUrl}, nil

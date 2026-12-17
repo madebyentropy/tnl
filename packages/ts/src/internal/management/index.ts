@@ -1,7 +1,6 @@
 // generated from contracts/control/public/v1 with @hey-api/openapi-ts; do not edit.
 
 export {
-  approveIntegration,
   createDeployment,
   createIntegration,
   deleteDeployment,
@@ -17,11 +16,6 @@ export {
   updateDeployment,
 } from "./sdk.gen.js";
 export type {
-  ApproveIntegrationData,
-  ApproveIntegrationError,
-  ApproveIntegrationErrors,
-  ApproveIntegrationResponse,
-  ApproveIntegrationResponses,
   ClientOptions,
   CreateDeploymentData,
   CreateDeploymentError,

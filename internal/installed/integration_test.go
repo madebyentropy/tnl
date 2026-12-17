@@ -39,7 +39,7 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 				return
 			}
 			resource.Store(&proof.ResourceID)
-			_ = json.NewEncoder(w).Encode(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/host/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
+			_ = json.NewEncoder(w).Encode(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
 		case "/v1/publisher/integrations":
 			var body controlv1.IntegrationPublisherRequest
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {

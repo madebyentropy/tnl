@@ -81,7 +81,7 @@ func TestIntegrationCLIAddEnvironmentService(t *testing.T) {
 		t.Fatal(err, prompts.String())
 	}
 	doc, err = config.LoadDocument(path)
-	if err != nil || *doc.TNL.Environments["staging"].Via != "office" || !strings.Contains(prompts.String(), "/setup/host/") {
+	if err != nil || *doc.TNL.Environments["staging"].Via != "office" || !strings.Contains(prompts.String(), "/setup/int_") {
 		t.Fatal("did not save a new pending integration", err)
 	}
 }

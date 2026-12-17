@@ -260,7 +260,7 @@ func (f *addCommand) integration(ctx context.Context, q setupQuestions, project 
 		}
 	}
 	server = session.Authenticated().ServerEndpoint
-	setup := server + "/setup/" + string(selected.Spec.Provider) + "/" + selected.IntegrationId
+	setup := server + "/setup/" + selected.IntegrationId
 	if err := writeIntegration(q.out, team.DisplayName, selected, setup); err != nil {
 		return empty, "", "", err
 	}

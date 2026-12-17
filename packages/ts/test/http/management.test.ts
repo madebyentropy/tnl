@@ -51,7 +51,6 @@ function mockTransport(implementation: FetchCall) {
 describe("HTTP management entry point", () => {
   it("exports only transport configuration and approved management operations", () => {
     expect(Object.keys(http).sort()).toEqual([
-      "approveIntegration",
       "control",
       "createConfig",
       "createDeployment",
@@ -106,8 +105,6 @@ describe("HTTP management entry point", () => {
             runtime_identity: "role",
             approve_before: "2026-12-20T00:00:00Z",
           });
-        case "POST /v1/integration-setups/setup_one":
-          return json({ ...pending, paired: true, can_use: true });
         case "PUT /v1/integrations/int_office/use":
           expect(await request.json()).toEqual({ membership_id: "member", allow: true });
           break;
@@ -133,9 +130,7 @@ describe("HTTP management entry point", () => {
     ).toEqual([pending]);
     const review = { ...options, path: { reference: "setup_one" } };
     expect((await http.getIntegrationSetup(review)).data.spec).toEqual(spec);
-    const { data } = await http.approveIntegration(review);
-    expect(data.can_use).toBe(true);
-    const selected = { ...options, path: { integration_id: data.integration_id } };
+    const selected = { ...options, path: { integration_id: pending.integration_id } };
     const page = await listIntegrationPublishers({
       ...selected,
       query: { ...query, cursor: "a+b/c" },
@@ -144,7 +139,7 @@ describe("HTTP management entry point", () => {
     await http.setIntegrationUse({ ...selected, body: { membership_id: "member", allow: true } });
     await http.renameIntegration({ ...selected, body: { name: "shared" } });
     await http.removeIntegration(selected);
-    expect(transport).toHaveBeenCalledTimes(8);
+    expect(transport).toHaveBeenCalledTimes(7);
   });
 
   it("uses the hosted origin for new clients and the generated client", async () => {

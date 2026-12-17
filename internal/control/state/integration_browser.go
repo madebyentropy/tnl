@@ -14,12 +14,12 @@ import (
 
 // a reference selects a team for sign-in, never an actor or a permission.
 // the browser must still prove current team administration after sign-in.
-func (d *Database) IntegrationSetupTeam(ctx context.Context, provider, reference string, now time.Time) (string, error) {
+func (d *Database) IntegrationSetupTeam(ctx context.Context, reference string, now time.Time) (string, error) {
 	var team string
 	err := d.pool.QueryRow(ctx, `SELECT team_id FROM control.integrations
-		WHERE (id=$1 OR installation_id=$1) AND provider=$2 AND removed_at IS NULL
+		WHERE (id=$1 OR installation_id=$1) AND removed_at IS NULL
 		UNION ALL SELECT team_id FROM control.integration_installations
-		WHERE id=$1 AND provider=$2 AND approve_before>$3`, reference, provider, now).Scan(&team)
+		WHERE id=$1 AND approve_before>$2`, reference, now).Scan(&team)
 	return team, publisherLookupError(err, ErrServiceAccess)
 }
 
@@ -78,11 +78,11 @@ func (d *Database) ReviewIntegration(ctx context.Context, team, actor, reference
 // short-lived, encrypted browser state is bound to the control origin and
 // this setup. only a callback exchanges a login for a non-refreshable session.
 type IntegrationBrowser struct {
-	Provider, Reference, TeamID string
-	Nonce, Verifier             string
-	CompanyIntent               *CompanyIntentBinding
-	AccessToken                 string
-	ExpiresAt                   time.Time
+	Reference, TeamID string
+	Nonce, Verifier   string
+	CompanyIntent     *CompanyIntentBinding
+	AccessToken       string
+	ExpiresAt         time.Time
 }
 
 func (d *Database) SealIntegrationBrowser(origin string, b IntegrationBrowser) (string, error) {

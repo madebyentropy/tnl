@@ -80,7 +80,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 		}
 	}
 	ref, err := publisher.ReportIntegrationInstallation(ctx, report)
-	if err != nil || ref.SetupUrl != origin+"/setup/host/"+ref.Reference {
+	if err != nil || ref.SetupUrl != origin+"/setup/"+ref.Reference {
 		t.Fatal("installation did not return the review URL", err)
 	}
 	if again, err := publisher.ReportIntegrationInstallation(ctx, report); err != nil || again != ref {
@@ -102,7 +102,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if _, err := publisher.RegisterIntegrationPublisher(ctx, before); !errors.Is(err, clientcontrol.ErrStatusConflict) {
 		t.Fatal("unapproved host registered")
 	}
-	approved, err := owner.ApproveIntegration(ctx, team, ref.Reference)
+	approved, err := f.d.ApproveIntegration(state.WithControlPrincipal(ctx, f.principal(session)), team, session.Identity.Identity.Id, ref.Reference, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +115,11 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if err != nil || len(warm.Assignments) != 0 || !warm.ExpiresAt.Equal(now.Add(2*time.Minute)) {
 		t.Fatal("warm publisher lease", err)
 	}
-	inventory, err := owner.IntegrationPublishers(ctx, team, approved.IntegrationId)
+	inventory, err := owner.IntegrationPublishers(ctx, team, approved.ID)
 	if err != nil || len(inventory) != 1 || inventory[0].Publisher != warm.DisplayId || inventory[0].State != "idle" || inventory[0].Services != 0 || inventory[0].Connections != 0 {
 		t.Fatal("missing idle publisher", inventory, err)
 	}
-	response, err := f.server.Client().Get(origin + "/v1/integrations/" + approved.IntegrationId + "/publishers?team_id=" + team)
+	response, err := f.server.Client().Get(origin + "/v1/integrations/" + approved.ID + "/publishers?team_id=" + team)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if _, err := publisher.RegisterIntegrationPublisher(ctx, before); err == nil {
 		t.Fatal("older proof renewed lease")
 	}
-	inventory, err = owner.IntegrationPublishers(ctx, team, approved.IntegrationId)
+	inventory, err = owner.IntegrationPublishers(ctx, team, approved.ID)
 	if err != nil || len(inventory) != 1 || inventory[0].Publisher != warm.DisplayId || inventory[0].State != "preparing" || inventory[0].Services != 1 {
 		t.Fatal("missing assigned publisher", inventory, err)
 	}
@@ -267,7 +267,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 			t.Fatal("retired environment still visible")
 		}
 	}
-	inventory, err = owner.IntegrationPublishers(ctx, team, approved.IntegrationId)
+	inventory, err = owner.IntegrationPublishers(ctx, team, approved.ID)
 	if err != nil || len(inventory) != 2 {
 		t.Fatal("lost a live publisher", inventory, err)
 	}
@@ -296,7 +296,7 @@ func TestIntegrationBrowserPairing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "/setup/aws/" + i.ID
+	path := "/setup/" + i.ID
 	var cookie *http.Cookie
 	call := func(method, path, origin, binding string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -315,7 +315,7 @@ func TestIntegrationBrowserPairing(t *testing.T) {
 		return w
 	}
 	call("POST", path, f.server.URL, "", 403)
-	call("GET", "/setup/host/"+i.ID, "", "", 403)
+	call("GET", "/setup/unknown", "", "", 404)
 	start := call("GET", path, "", "", 302)
 	cookie = start.Result().Cookies()[0]
 	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
@@ -444,15 +444,23 @@ func TestIntegrationTeamInfrastructureHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := anon.ApproveIntegration(ctx, team, ref); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
-		t.Fatal("anonymous approval", err)
+	if _, err := anon.GetIntegrationSetup(ctx, team, ref); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("anonymous review", err)
+	}
+	// even an administrator's bearer token cannot substitute for browser approval.
+	req := httptest.NewRequest(http.MethodPost, server.URL+"/v1/integration-setups/"+ref+"?team_id="+team, nil)
+	req.Header.Set("Authorization", "Bearer "+session.AccessToken.String())
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unexpected approval endpoint: %d", w.Code)
 	}
 	review, err := owner.GetIntegrationSetup(ctx, team, ref)
 	if err != nil || review.IntegrationId == nil || *review.IntegrationId != i.IntegrationId || review.Spec != spec || review.RuntimeIdentity != installation.RuntimeIdentity || review.ResourceId != installation.ResourceID || review.LauncherArn == nil || *review.LauncherArn != installation.LauncherARN {
 		t.Fatal("installation review", err)
 	}
-	paired, err := owner.ApproveIntegration(ctx, team, ref)
-	if err != nil || !paired.Paired || !paired.CanUse || i.IntegrationId != paired.IntegrationId {
+	paired, err := d.ApproveIntegration(ctx, team, session.Identity.Identity.ID, ref, time.Now())
+	if err != nil || !paired.Paired || !paired.CanUse || i.IntegrationId != paired.ID {
 		t.Fatal("approval", err)
 	}
 	if _, err := owner.GetIntegrationSetup(ctx, team, ref); err == nil {

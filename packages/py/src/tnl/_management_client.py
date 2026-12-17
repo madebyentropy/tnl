@@ -163,10 +163,6 @@ class Integrations:
         result = await self._management.request("integrations.get_setup", reference=reference)
         return _validated(models.IntegrationSetup, result.get("data"))
 
-    async def approve(self, reference: str) -> models.Integration:
-        result = await self._management.request("integrations.approve", reference=reference)
-        return _validated(models.Integration, result.get("data"))
-
     async def rename(self, integration_id: str, name: str) -> None:
         await self._management.request(
             "integrations.rename",

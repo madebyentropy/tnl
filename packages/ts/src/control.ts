@@ -16,7 +16,6 @@ export {
   removeIntegration,
   setIntegrationUse,
   getIntegrationSetup,
-  approveIntegration,
   createDeployment,
   deleteDeployment,
   getDeployment,

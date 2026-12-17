@@ -11,6 +11,7 @@ import {
   type Cleanup,
 } from "./contract.js";
 import { serviceNameSchema } from "../../packages/ts/src/internal/values.js";
+import { publisherSchema } from "../../packages/ts/src/internal/connector/selection.js";
 import { connectorJSON } from "./native.js";
 import { selectBinary } from "./resolve.js";
 import { ActionError, checkCancelled, ownedError, safeActionMessage } from "./errors.js";
@@ -103,6 +104,15 @@ async function setup(options: Parameters<typeof main>[0]): Promise<void> {
   const workload = core.getInput("workload");
   if (!serviceNameSchema.safeParse(workload).success)
     throw new ActionError("TNL_ACTION_WORKLOAD_INVALID");
+  const environment = core.getInput("environment") || undefined;
+  if (
+    environment !== undefined &&
+    (environment === "local" || !serviceNameSchema.safeParse(environment).success)
+  )
+    throw new ActionError("TNL_ACTION_ENVIRONMENT_INVALID");
+  const publisher = core.getInput("publisher") || undefined;
+  if (publisher !== undefined && !publisherSchema.safeParse(publisher).success)
+    throw new ActionError("TNL_ACTION_PUBLISHER_INVALID");
   const timeout = Number(core.getInput("timeout") || "90");
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300)
     throw new ActionError("TNL_ACTION_TIMEOUT_INVALID");
@@ -172,7 +182,10 @@ async function setup(options: Parameters<typeof main>[0]): Promise<void> {
     owned = { session, binary };
     await save();
     const commandOptions = { cwd: directory, timeout: 30_000, signal: options.signal };
-    checkCapabilities(await connectorJSON(binary, ["capabilities"], commandOptions));
+    checkCapabilities(
+      await connectorJSON(binary, ["capabilities"], commandOptions),
+      publisher !== undefined,
+    );
     const scopeArgs = [
       "--directory",
       directory,
@@ -186,6 +199,10 @@ async function setup(options: Parameters<typeof main>[0]): Promise<void> {
     if (!parsed.success)
       throw new ActionError("TNL_ACTION_CONTEXT_INVALID", { cause: parsed.error });
     const context = parsed.data;
+    if (environment !== undefined && context.deployment !== environment)
+      throw new ActionError("TNL_ACTION_ENVIRONMENT_INVALID");
+    if (publisher !== undefined && (!context.deployment || context.deployment === "local"))
+      throw new ActionError("TNL_ACTION_CONTEXT_INVALID");
     try {
       if ((await realpath(context.directory)) !== context.directory)
         throw new ActionError("TNL_ACTION_CONTEXT_INVALID");
@@ -246,6 +263,7 @@ async function setup(options: Parameters<typeof main>[0]): Promise<void> {
       input: JSON.stringify({
         schema: 1,
         context,
+        publisher,
         assertion,
         github_actions_refresh: githubActionsRefresh,
       }),
@@ -262,6 +280,7 @@ async function setup(options: Parameters<typeof main>[0]): Promise<void> {
     const ready = readySchema.safeParse(started);
     if (
       !ready.success ||
+      ready.data.publisher !== publisher ||
       ready.data.executable !== binary ||
       owned.handle !== ready.data.connection_handle ||
       Object.keys(ready.data.project_runtime.services).length !== context.services.length ||

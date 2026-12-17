@@ -703,6 +703,9 @@ export function deploymentConnector(
         });
       }
       const ipc = await borrowed;
+      if (ipc.publisher !== undefined && publisher !== undefined && publisher !== ipc.publisher)
+        throw new TnlError("sdk.configuration_invalid");
+      const selected = publisher ?? ipc.publisher;
       const prepared = parsePrepared(
         await ipc.prepare(
           name,
@@ -713,11 +716,11 @@ export function deploymentConnector(
             name: selection.name,
           },
           pathSelection,
-          publisher,
+          selected,
         ),
         name,
         file,
-        publisher,
+        selected,
       );
       if (closed) throw closedError;
       return prepared;

@@ -99,7 +99,7 @@ func TestGenerateOfflineAcrossWorktreesAndReadOnlyCheck(t *testing.T) {
 	t.Setenv("TNL_STATE_DIR", state)
 	t.Setenv("TNL_ACCESS_TOKEN", "do-not-serialize-session")
 	t.Setenv("TNL_SERVER", "https://do-not-contact.invalid")
-	configSource := `export default { environments: {
+	configSource := `export default { team: "acme", environments: {
   local: {services: {orders: {postgres: 5432}}},
   production: {via: "aws-production", services: {
     orders: {postgres: {rdsInstance: "orders-private"}},
@@ -149,17 +149,20 @@ func TestGenerateOfflineAcrossWorktreesAndReadOnlyCheck(t *testing.T) {
 			t.Fatal("check changed tracked/generated files")
 		}
 		files := map[string][]byte{}
-		for _, name := range []string{"project.d.ts", "services.ts", "python/pyproject.toml", "python/tnl_project/__init__.py", "python/tnl_project/py.typed"} {
+		for _, name := range []string{"project.d.ts", "services.ts", "environment.ts", "python/pyproject.toml", "python/tnl_project/__init__.py", "python/tnl_project/py.typed"} {
 			data, err := os.ReadFile(filepath.Join(directory, meta.GeneratedDirectoryName, name))
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, forbidden := range []string{root, "do-not-serialize-session", "git-credential", "do-not-contact.invalid"} {
+			for _, forbidden := range []string{root, "do-not-serialize-session", "git-credential", "do-not-contact.invalid", "orders-private", "cluster-private"} {
 				if bytes.Contains(data, []byte(forbidden)) {
 					t.Fatal("generation leaked local or secret input")
 				}
 			}
 			files[name] = data
+		}
+		if !bytes.Contains(files["environment.ts"], []byte(`"acme/`)) {
+			t.Fatal("generated helper did not capture the declared team and Git project")
 		}
 		if expected == nil {
 			expected = files

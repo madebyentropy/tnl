@@ -62,6 +62,8 @@ def isolated_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(key, raising=False)
 
     class IPC:
+        publisher = None
+
         def __init__(self, file: str) -> None:
             self.file = file
 

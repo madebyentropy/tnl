@@ -81,7 +81,7 @@ async def main() -> None:
                 assert connection.port == pinned_port
                 return await create(connection)
 
-            selected = tnl.client(
+            selected: tnl.ClientFactory[AsyncConnectionPool] = tnl.client(
                 deployment,
                 "database",
                 publisher=pin,

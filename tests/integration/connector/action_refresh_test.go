@@ -27,11 +27,13 @@ import (
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
+const actionPublisher = "p-abcdefghijkl"
+
 // the action returns after startup. only its explicit private job-runtime source
 // may outlive that call; SDK callbacks and static assertions remain finite.
 func TestIntegrationConnectionConnectorOwnerActionBackgroundRefresh(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
-	for _, source := range []string{"fresh", "unavailable", "stalled", "redirect", "replacement-job", "static", "wrong-audience", "wrong-provider"} {
+	for _, source := range []string{"fresh", "pinned", "unavailable", "stalled", "redirect", "replacement-job", "static", "wrong-audience", "wrong-provider"} {
 		t.Run(source, func(t *testing.T) {
 			runConnectionNativeOwnerStartup(t, "http", "action-"+source)
 		})
@@ -74,8 +76,9 @@ type actionRefreshFixture struct {
 
 func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 	t.Helper()
+	refreshes := f.mode == "action-fresh" || f.mode == "action-pinned"
 	t.Cleanup(func() {
-		if !t.Failed() || f.mode == "action-fresh" {
+		if !t.Failed() || refreshes {
 			return
 		}
 		data, readErr := os.ReadFile(filepath.Join(filepath.Dir(f.state.ConnectionHandle), "stopped.json"))
@@ -96,6 +99,9 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 	initialHandle, err := connectorruntime.ReadHandle(f.state.ConnectionHandle)
 	if err != nil || !initialHandle.ExpiresAt.Equal(f.state.ExpiresAt) || !initialHandle.ExpiresAt.Equal(connectorworkload.SessionDeadline(original)) {
 		t.Fatal("startup handle did not retain the accepted proof and optional hard deadline", err)
+	}
+	if f.mode == "action-pinned" && (first.Publisher != actionPublisher || f.state.Publisher != actionPublisher || initialHandle.Publisher != actionPublisher) {
+		t.Fatal("Action startup lost the selected publisher")
 	}
 	argv, err := exec.CommandContext(t.Context(), "ps", "-p", strconv.Itoa(f.state.PID), "-o", "command=").Output()
 	if err != nil {
@@ -131,7 +137,7 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 		line, err := reader.ReadString('\n')
 		result <- readResult{line, err}
 	}()
-	if f.mode == "action-fresh" {
+	if refreshes {
 		timer := time.NewTimer(time.Until(f.expiry))
 		defer timer.Stop()
 		select {
@@ -143,7 +149,7 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 	timer := time.NewTimer(time.Until(f.expiry.Add(time.Second)))
 	defer timer.Stop()
 	<-timer.C
-	if f.mode == "action-fresh" {
+	if refreshes {
 		close(f.release)
 		select {
 		case read := <-result:
@@ -162,6 +168,9 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 			t.Fatal(err)
 		}
 		calls, current, keys := f.inspect()
+		if state.Publisher != first.Publisher || after.Connection.Publisher != first.Publisher {
+			t.Fatal("refresh changed the job's publisher selection")
+		}
 		if state.PID != f.state.PID || state.ConnectionHandle != f.state.ConnectionHandle || first.TransportID != after.Connection.TransportID || first.Host != after.Connection.Host || first.Port != after.Connection.Port || !after.Connection.ExpiresAt.After(first.ExpiresAt) || f.streams.Load() != 1 {
 			t.Fatal("refresh replaced the Action owner, listener, transport or original stream")
 		}

@@ -11,6 +11,7 @@ import type { PathSelection } from "../path_selection.js";
 
 export interface OwnerIPC {
   readonly expiresAt: number;
+  readonly publisher?: string;
   prepare(
     service: string,
     assertion?: string,
@@ -219,6 +220,7 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
       });
     };
     return Object.freeze({
+      ...(handle.publisher === undefined ? {} : { publisher: handle.publisher }),
       get expiresAt() {
         return expires;
       },

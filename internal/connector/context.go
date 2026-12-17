@@ -258,7 +258,7 @@ func (o Operations) ServeOwner(ctx context.Context, options OwnerServeOptions, i
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(request.Context, scope) || (scope.Workload == "") != (request.Assertion == "") {
+	if !reflect.DeepEqual(request.Context, scope) || (scope.Workload == "") != (request.Assertion == "") || !scope.ValidJobPublisher(request.Publisher, options.ParentPID != 0 || options.SDKRegistry != "") {
 		return connectorruntime.ErrInvalid
 	}
 	if err := validateGitHubActionsRefresh(options.OwnerStartOptions, project, request); err != nil {
@@ -297,7 +297,13 @@ func (o Operations) ServeOwner(ctx context.Context, options OwnerServeOptions, i
 		backend.sdk = &SDKOptions{OwnerStartOptions: options.OwnerStartOptions, Registry: options.SDKRegistry}
 	}
 	if options.ParentPID == 0 {
-		backend.initialServices = slices.Clone(scope.Services)
+		for _, name := range scope.Services {
+			key, err := (connectorruntime.Request{Service: name, Publisher: request.Publisher}).ListenerKey()
+			if err != nil {
+				return err
+			}
+			backend.initialServices = append(backend.initialServices, key)
+		}
 	}
 	if options.Manifest != "" {
 		m, err := workloadmanifest.Read(options.Manifest)
@@ -321,7 +327,9 @@ func (o Operations) ServeOwner(ctx context.Context, options OwnerServeOptions, i
 	}
 	backend.executable = executable
 	writer := &connectionReadinessWriter{Writer: output}
-	err = connectorruntime.Serve(ctx, scope, options.OwnerDirectory, executable, backend.ownerConfig(), writer)
+	owner := backend.ownerConfig()
+	owner.Publisher = request.Publisher
+	err = connectorruntime.Serve(ctx, scope, options.OwnerDirectory, executable, owner, writer)
 	if err != nil && !writer.written {
 		reason := Reason(err)
 		if reason == "" {

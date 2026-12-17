@@ -736,6 +736,11 @@ class _Scope:
                     raise _error("closed")
                 if self.selected.ipc is None:
                     self.selected.ipc = OwnerIPC(self.mounted)
+            job_publisher = self.selected.ipc.publisher
+            if job_publisher is not None:
+                if publisher is not None and publisher != job_publisher:
+                    raise TnlError("sdk.configuration_invalid", "select the job's publisher")
+                publisher = job_publisher
             expected: dict[str, object] | None = (
                 None if self.selection is None else {"selection": self.selection}
             )

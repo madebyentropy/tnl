@@ -67,10 +67,10 @@ workload policy. Use a Linux GitHub-hosted runner on x64 or arm64.
 In your existing Drizzle configuration, read the prepared connection settings:
 
 ```ts
-import { connect, deployment } from "@madebyentropy/tnl/node";
+import { connect, environment } from "@madebyentropy/tnl/node";
 import { defineConfig } from "drizzle-kit";
 
-const production = deployment("production", {
+const production = environment("production", {
   project: "team/project",
   services: { database: { protocol: "postgres" } },
 });
@@ -94,7 +94,9 @@ Keep your existing migration directory and schema settings in the Drizzle config
 
 | Input               | Purpose                                                                                         |
 | ------------------- | ----------------------------------------------------------------------------------------------- |
-| `workload`          | Required key under `workloads`, with `provider: github`                                         |
+| `workload`          | Required key under `workloads`, with a `github` policy                                          |
+| `environment`       | Check the workload's environment before requesting GitHub OIDC                                  |
+| `publisher`         | Require one live publisher ID for all selected services throughout the job                      |
 | `working-directory` | Project directory relative to the workspace; default `.`                                        |
 | `services`          | Optional newline-separated service keys; narrows the workload's service list                    |
 | `timeout`           | Seconds allowed for each of OIDC acquisition and native startup; default `90`, range `1`-`300`  |
@@ -106,13 +108,18 @@ installed `@madebyentropy/tnl` package in the selected project and checks its na
 binary's version and digest. Install dependencies before this step. `timeout`
 does not extend the workload's fixed deadline.
 
+For a targeted check, set `environment: production` and `publisher: p-abcdefghijkl`
+using a live ID from `tnl status --env production`. A missing publisher fails
+setup without starting compute. Later steps using the handle inherit that pin.
+Omit `publisher` for normal deployment handoff.
+
 ## later steps and cleanup
 
 The action exports these environment variables to later steps:
 
 | Variable                | Use                                                       |
 | ----------------------- | --------------------------------------------------------- |
-| `TNL_CONNECTION_HANDLE` | Private connection handle read by the Node and Bun SDKs   |
+| `TNL_CONNECTION_HANDLE` | Private connection handle read by Node, Bun, and Python   |
 | `TNL_PROJECT_RUNTIME`   | Service metadata used by `tnl.services`                   |
 | `KUBECONFIG`            | Session kubeconfig, when the workload includes Kubernetes |
 

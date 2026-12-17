@@ -38,6 +38,9 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 	startup, finishStartup := observability.ClientOperation(ctx, "connector.connections.startup")
 	defer func() { finishStartup(result) }()
 	backend := config.Backend
+	if !scope.ValidJobPublisher(config.Publisher, config.SDKPrepare != nil || config.SDKWorkload != nil || config.Persistent) {
+		return ErrInvalid
+	}
 	if scope.Validate() != nil || backend == nil || config.Persistent && config.OwnerAlive == nil {
 		return ErrInvalid
 	}
@@ -123,6 +126,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 	handle := Handle{Schema: Schema, URL: "http://" + listener.Addr().String(), Key: key, Directory: scope.Directory, ConfigDigest: scope.ConfigDigest, ExpiresAt: expires, Executable: executable}
 	if scope.Workload != "" {
 		handle.Workload, handle.TeamID = scope.Workload, scope.TeamID
+		handle.Publisher = config.Publisher
 	}
 	if err := WriteHandle(path, handle); err != nil {
 		return err
@@ -137,6 +141,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 		_ = os.Remove(path)
 	}()
 	state := Status{Schema: Schema, State: "ready", PID: os.Getpid(), ExpiresAt: expires, ProjectRuntime: metadata, ConnectionHandle: path, Executable: executable}
+	state.Publisher = config.Publisher
 	if config.Kubernetes != nil {
 		state.Kubeconfig = config.Kubernetes.Kubeconfig()
 	}
@@ -157,6 +162,15 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 			return
 		}
 		operation := strings.TrimPrefix(r.URL.Path, "/v1/connections/")
+		// a job's pin applies to every borrower, including snapshot reads and
+		// kubeconfig exec helpers. a conflicting pin must never open a listener.
+		if config.Publisher != "" && request.Service != "" {
+			if request.Publisher != "" && request.Publisher != config.Publisher {
+				writeConnectionFailure(w, ErrConfigurationConflict)
+				return
+			}
+			request.Publisher = config.Publisher
+		}
 		if operation == "stop" {
 			deadline()
 			if request.ShutdownDeadline != nil {
@@ -273,6 +287,10 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 			}
 			if err != nil {
 				writeConnectionFailure(w, err)
+				return
+			}
+			if prepared.Connection.Publisher != request.Publisher {
+				writeConnectionFailure(w, ErrInvalid)
 				return
 			}
 			if err := prepared.Validate(); err != nil {

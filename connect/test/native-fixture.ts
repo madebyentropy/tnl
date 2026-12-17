@@ -17,6 +17,8 @@ const config = (
   ["status", "stop"].includes(op ?? "") ? {} : JSON.parse(await readFile("fixture.json", "utf8"))
 ) as {
   capabilities?: "old";
+  noPin?: boolean;
+  dropPin?: boolean;
   fail?: boolean;
   noisy?: boolean;
   delay?: number;
@@ -103,7 +105,7 @@ if (op === "oidc") {
   }
   emit({
     schema: config.capabilities === "old" ? 0 : 1,
-    capabilities: ["context", "start", "status", "stop"],
+    capabilities: ["context", "start", "status", "stop", ...(config.noPin ? [] : ["publisher"])],
     workload_private: true,
     opaque_private_preflight: true,
     team_names: "saved_policy",
@@ -113,6 +115,7 @@ if (op === "oidc") {
     schema: 1,
     team_name: "acme",
     deployment: "production",
+    path_selection: "prefer-direct",
     directory: config.contextDirectory ?? process.cwd(),
     config_digest: "a".repeat(64),
     server: "https://control.example",
@@ -130,7 +133,8 @@ if (op === "oidc") {
   for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
   const request = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
     assertion: string;
-    context: { audience: string };
+    context: { audience: string; path_selection: string };
+    publisher?: string;
     github_actions_refresh?: {
       audience: string;
       request_url: string;
@@ -138,6 +142,8 @@ if (op === "oidc") {
     };
   };
   await trace({
+    publisher: request.publisher,
+    pathSelection: request.context.path_selection,
     proofOnStdin: request.assertion === "fixture-jwt-never-log",
     audience: request.context.audience,
     actionRefreshOnStdin:
@@ -161,10 +167,14 @@ if (op === "oidc") {
       await trace({ waitingForSignal: true });
       await new Promise((resolve) => setTimeout(resolve, config.delay));
     }
-    const owner = spawn(executable, ["owner", "--runner-temp", flag("--runner-temp")], {
-      detached: true,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    const owner = spawn(
+      executable,
+      ["owner", "--runner-temp", flag("--runner-temp"), "--publisher", request.publisher ?? ""],
+      {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
     const output: Buffer[] = [];
     for await (const chunk of owner.stdout) output.push(Buffer.from(chunk));
     if (config.readyAfterSignal) {
@@ -244,6 +254,7 @@ if (op === "oidc") {
   ready = {
     schema: 1,
     state: "ready",
+    publisher: config.dropPin ? undefined : flag("--publisher") || undefined,
     pid: process.pid,
     expires_at: new Date(expires).toISOString(),
     executable,

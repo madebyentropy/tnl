@@ -35,6 +35,9 @@ func connectionSnapshot(ctx context.Context, path, operation string, request con
 		return connectorruntime.Prepared{}, err
 	}
 	var prepared connectorruntime.Prepared
+	if request.Publisher == "" {
+		request.Publisher = handle.Publisher
+	}
 	request.Schema, request.Directory, request.ConfigDigest = 1, handle.Directory, handle.ConfigDigest
 	if err := connectorruntime.Call(bounded, path, operation, request, &prepared); err != nil {
 		return connectorruntime.Prepared{}, err

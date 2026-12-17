@@ -135,6 +135,8 @@ class NativeFixture:
         fixture = self
 
         class IPC:
+            publisher = None
+
             def __init__(self, file: str) -> None:
                 self.file = file
 

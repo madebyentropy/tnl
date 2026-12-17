@@ -24,7 +24,7 @@ const requestSchema = z.strictObject({
   selection: z.strictObject({ project: z.string(), name: z.string() }),
 });
 
-async function fixture() {
+async function fixture(publisher?: string) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), "tnl-deployment-borrowed-")));
   const visits: string[] = [];
   const servernames: string[] = [];
@@ -111,6 +111,7 @@ async function fixture() {
       config_digest: "c".repeat(64),
       expires_at: new Date(Date.now() + 60_000).toISOString(),
       executable: process.execPath,
+      publisher,
     }),
     { mode: 0o600 },
   );
@@ -138,6 +139,23 @@ async function fixture() {
 }
 
 const services = { api: { protocol: "http" } } as const;
+
+test("a mounted job pin applies to each request and cannot be overridden", async () => {
+  const pin = "p-abcdefghijkl";
+  const owner = await fixture(pin);
+  const remote = environment("production", { project: "acme/project", services });
+  try {
+    const api = await connect(remote, "api");
+    expect(await (await api.fetch("/")).text()).toBe("verified deployment traffic");
+    await expect(connect(remote, "api", { publisher: "p-abcdefghijkm" })).rejects.toMatchObject({
+      code: "sdk.configuration_invalid",
+    });
+    expect(owner.requests.map((r) => r.publisher)).toEqual([pin, pin]);
+  } finally {
+    await remote.close();
+    await owner.close();
+  }
+});
 
 test("mounted selections keep HTTP refresh, stream openers and factories on their own publisher", async () => {
   const owner = await fixture();

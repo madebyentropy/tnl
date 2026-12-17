@@ -31,7 +31,7 @@ var (
 	ErrTeam                  = errors.New("workload requires a configured team selector")
 	ErrCleanup               = errors.New("connection owner cleanup failed")
 	ErrUnprepared            = errors.New("service is not prepared; await its connection handle first")
-	ErrConfigurationConflict = errors.New("path selection conflicts with the running connector owner")
+	ErrConfigurationConflict = errors.New("selection conflicts with the running connector owner")
 )
 
 // Context is nonsecret. the action requests an OIDC assertion for Audience only
@@ -58,6 +58,8 @@ type StartRequest struct {
 	Schema     int                `json:"schema"`
 	Context    Context            `json:"context"`
 	Deployment *DeploymentRequest `json:"deployment,omitempty"`
+	// publisher fixes every service prepared for a workload job to one process.
+	Publisher string `json:"publisher,omitempty"`
 	// Assertion is accepted on stdin/private IPC only. never persist this request.
 	Assertion string `json:"assertion,omitempty"`
 	// refresh carries only a selected native file or local platform source.
@@ -70,6 +72,11 @@ type StartRequest struct {
 
 func (StartRequest) String() string   { return "private connection startup request" }
 func (StartRequest) GoString() string { return "private connection startup request" }
+
+// a job-wide pin belongs to a prepared remote workload, never a shared SDK owner.
+func (c Context) ValidJobPublisher(publisher string, shared bool) bool {
+	return publisher == "" || !shared && c.Workload != "" && c.Deployment != "local" && naming.ValidServiceName(c.Deployment) && naming.ValidPublisherDisplayID(publisher)
+}
 
 type GitHubActionsRefresh struct {
 	Audience     string `json:"audience"`
@@ -299,6 +306,7 @@ func (p Prepared) Validate() error {
 }
 
 type Status struct {
+	Publisher        string              `json:"publisher,omitempty"`
 	Schema           int                 `json:"schema"`
 	State            string              `json:"state"`
 	PID              int                 `json:"pid"`
@@ -335,6 +343,7 @@ type PreparationBackend interface {
 // operation is intentionally unavailable, not inferred from the backend's type.
 type OwnerConfig struct {
 	Backend          Backend
+	Publisher        string
 	ShutdownDeadline func() time.Time
 	// refreshed authority may advance the proof horizon; the backend retains
 	// any absolute hard limit. without this source, renewal can only shorten it.

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"golang.org/x/sys/unix"
 )
@@ -33,6 +34,7 @@ type Handle struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 	Executable   string    `json:"executable"`
 	Workload     string    `json:"workload,omitempty"`
+	Publisher    string    `json:"publisher,omitempty"`
 	TeamID       string    `json:"team_id,omitempty"`
 }
 
@@ -112,7 +114,7 @@ func updateHandle(path string, previous, next Handle) error {
 func sameHandleCapability(a, b Handle) bool {
 	return a.Schema == b.Schema && a.Key == b.Key && a.URL == b.URL &&
 		a.Directory == b.Directory && a.ConfigDigest == b.ConfigDigest &&
-		a.Executable == b.Executable && a.Workload == b.Workload && a.TeamID == b.TeamID
+		a.Executable == b.Executable && a.Workload == b.Workload && a.TeamID == b.TeamID && a.Publisher == b.Publisher
 }
 
 func VerifyDirectory(path string) error {
@@ -158,6 +160,9 @@ func ReadHandle(path string) (Handle, error) {
 		return h, ErrUnauthorized
 	}
 	if ReadJSON(f, &h) != nil || h.Schema != Schema || len(h.Key) != 64 || !filepath.IsAbs(h.Directory) || len(h.ConfigDigest) != 64 {
+		return Handle{}, ErrUnauthorized
+	}
+	if h.Publisher != "" && (h.Workload == "" || !naming.ValidPublisherDisplayID(h.Publisher)) {
 		return Handle{}, ErrUnauthorized
 	}
 	if _, err := hex.DecodeString(h.Key); err != nil {

@@ -2,6 +2,8 @@ import path from "node:path";
 import * as z from "zod";
 import { ActionError } from "./errors.js";
 import { projectRuntimeSchema } from "../../packages/ts/src/internal/project/runtime.js";
+import { publisherSchema } from "../../packages/ts/src/internal/connector/selection.js";
+import { pathSelectionSchema } from "../../packages/ts/src/internal/path_selection.js";
 import {
   deadlineSchema,
   httpsOriginSchema,
@@ -25,6 +27,7 @@ export const contextSchema = z
     project_label: text,
     workload: serviceNameSchema,
     deployment: serviceNameSchema.optional(),
+    path_selection: pathSelectionSchema.exactOptional(),
     services: z
       .array(serviceNameSchema)
       .min(1)
@@ -34,6 +37,7 @@ export const contextSchema = z
 export const readySchema = z.object({
   schema: z.literal(1),
   state: z.literal("ready"),
+  publisher: publisherSchema.exactOptional(),
   pid: z.number().int().positive(),
   expires_at: deadlineSchema.refine((expires) => expires <= Date.now() + 6 * 60 * 60 * 1000),
   executable: absolute,
@@ -59,7 +63,7 @@ export function inside(parent: string, child: string): boolean {
   );
 }
 
-export function checkCapabilities(value: unknown): void {
+export function checkCapabilities(value: unknown, pinned = false): void {
   const result = z
     .object({
       schema: z.literal(1),
@@ -71,6 +75,7 @@ export function checkCapabilities(value: unknown): void {
     .safeParse(value);
   if (
     !result.success ||
+    (pinned && !result.data.capabilities.includes("publisher")) ||
     !["context", "start", "status", "stop"].every((name) => result.data.capabilities.includes(name))
   ) {
     throw new ActionError("TNL_ACTION_CAPABILITIES_INVALID", {

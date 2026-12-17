@@ -98,6 +98,7 @@ func run() error {
 	flags := flag.NewFlagSet("connection_owner", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	lifetime := flags.Duration("tnl-lifetime", 5*time.Minute, "owner deadline")
+	publisher := flags.String("tnl-publisher", "", "job publisher selection")
 	listenAddress := flags.String("tnl-listen-address", "127.0.0.1:0", "loopback listener")
 	postgresAuth := flags.Bool("tnl-postgres-auth", false, "serve a minimal PostgreSQL password handshake")
 	if err := flags.Parse(os.Args[1:]); err != nil {
@@ -155,7 +156,12 @@ func run() error {
 		return err
 	}
 	b.status = connectorruntime.Status{Schema: 1, State: "ready", PID: os.Getpid(), ExpiresAt: expires, ConnectionHandle: filepath.Join(directory, "handle.json"), Executable: flags.Arg(1), ProjectRuntime: metadata}
-	return connectorruntime.Serve(ctx, scope, directory, flags.Arg(1), connectorruntime.OwnerConfig{Backend: b, SDKPrepare: b.SDKPrepare}, os.Stdout)
+	config := connectorruntime.OwnerConfig{Backend: b, SDKPrepare: b.SDKPrepare}
+	if *publisher != "" {
+		scope.Workload = "deploy"
+		config.Publisher, config.SDKPrepare = *publisher, nil
+	}
+	return connectorruntime.Serve(ctx, scope, directory, flags.Arg(1), config, os.Stdout)
 }
 
 func echo(listener net.Listener, tlsConfig *tls.Config, postgresAuth bool) {

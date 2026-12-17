@@ -207,7 +207,7 @@ func runConnections(ctx context.Context, command string, flags connectionsComman
 	case "runtime connections recover":
 		return stopped(connectorruntime.OwnerStopped(flags.Recover.Handle))
 	case "runtime connections capabilities":
-		return write(map[string]any{"schema": 1, "capabilities": []string{"context", "identity", "start", "attach", "status", "stop", "recover", "connect", "prepare", "read", "kube-credential"}, "workload_private": true, "workload_manifest": true, "opaque_private_preflight": true, "team_names": "saved_policy"}, nil)
+		return write(map[string]any{"schema": 1, "capabilities": []string{"context", "identity", "start", "attach", "status", "stop", "recover", "connect", "prepare", "read", "kube-credential", "publisher"}, "workload_private": true, "workload_manifest": true, "opaque_private_preflight": true, "team_names": "saved_policy"}, nil)
 	case "runtime connections context":
 		return write(connector.ResolveContext(ctx, flags.Context.options()))
 	case "runtime connections start":

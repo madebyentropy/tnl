@@ -20,6 +20,7 @@ from starlette.types import ASGIApp
 from ._asgi import AccessPolicy, Limits, Publication, _join_cleanup, start_publication
 from ._certificate import ServiceCertificateSource
 from ._client import ClientFactory, _Binding, _Factory
+from ._connection_ipc import PUBLISHER_ID
 from ._connections import (
     Connection,
     ConnectionAcquisition,
@@ -174,9 +175,7 @@ class Deployment:
         if name not in self._services:
             raise TnlError("sdk.configuration_invalid", "select a declared service")
         if publisher is not None and (
-            self._local
-            or not isinstance(publisher, str)
-            or not re.fullmatch(r"p-[a-z2-7]{12}", publisher)
+            self._local or not isinstance(publisher, str) or not PUBLISHER_ID.fullmatch(publisher)
         ):
             raise TnlError("sdk.configuration_invalid", "select a remote publisher from tnl status")
 

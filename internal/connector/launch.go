@@ -33,7 +33,7 @@ func StartOwner(ctx context.Context, options OwnerStartOptions, input io.Reader,
 	}
 	request := connectorruntime.StartRequest{Schema: 1, Context: scope}
 	if options.Workload != "" {
-		if connectorruntime.ReadJSON(input, &request) != nil || request.Schema != 1 || !reflect.DeepEqual(request.Context, scope) {
+		if connectorruntime.ReadJSON(input, &request) != nil || request.Schema != 1 || !reflect.DeepEqual(request.Context, scope) || !scope.ValidJobPublisher(request.Publisher, options.ParentPID != 0 || options.SDKRegistry != "") {
 			return connectorruntime.ErrInvalid
 		}
 		if err := validateGitHubActionsRefresh(options, project, request); err != nil {
@@ -178,7 +178,7 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 	startupError := error(connectorruntime.ErrUnavailable)
 	select {
 	case result := <-ready:
-		if result.err == nil && result.status.Schema == 1 && result.status.State == "ready" && result.status.PID == child.Process.Pid {
+		if result.err == nil && result.status.Schema == 1 && result.status.State == "ready" && result.status.PID == child.Process.Pid && result.status.Publisher == request.Publisher {
 			if err := readyOwner(result.status); err != nil {
 				cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()

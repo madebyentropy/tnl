@@ -593,9 +593,33 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 			_ = json.NewEncoder(w).Encode(current)
 		case r.URL.Path == "/v1/workload/services":
 			_ = json.NewEncoder(w).Encode(map[string]any{"services": []any{map[string]any{"id": service, "service": serviceName, "protocol": protocol, "endpoint": map[string]any{"hostname": managedHostname, "port": publicPort, "public": true}}}})
+		case strings.HasSuffix(r.URL.Path, "/select"):
+			var input controlv1.SelectDeploymentServiceRunJSONRequestBody
+			var source controlv1.VisitorTokenWorkloadSource
+			if startup != "action-pinned" || r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&input) != nil || input.Publisher == nil || *input.Publisher != actionPublisher || json.Unmarshal(input.Source, &source) != nil || source.Kind != controlv1.VisitorTokenWorkload {
+				t.Error("named selection lost the workload or requested publisher")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			current = sessions[source.Credential]
+			if current == nil || current.revoked || r.URL.Path != "/v1/projects/"+current.ProjectKey+"/deployments/remote/services/"+serviceName+"/select" || r.URL.Query().Get("team_id") != team {
+				t.Error("named selection used a different service or authority")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			fallthrough
 		case strings.HasSuffix(r.URL.Path, "/run"):
+			var publisher *string
+			if startup == "action-pinned" {
+				if strings.HasSuffix(r.URL.Path, "/run") {
+					t.Error("pinned job tried to select any publisher")
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				publisher = new(actionPublisher)
+			}
 			_ = json.NewEncoder(w).Encode(controlv1.ServiceSelection{ServiceId: service, ServiceRunId: serviceRun, RunNumber: 1,
-				Protocol: controlv1.ServiceProtocol(protocol), TrustRevision: trustRevision, ExpiresAt: time.Now().Add(time.Minute), Subject: current.Subject,
+				Protocol: controlv1.ServiceProtocol(protocol), Publisher: publisher, TrustRevision: trustRevision, ExpiresAt: time.Now().Add(time.Minute), Subject: current.Subject,
 				Endpoint: &controlv1.ServiceEndpoint{Hostname: managedHostname, Port: publicPort, Public: true}, PairReady: &native.Ready})
 		case strings.HasPrefix(r.URL.Path, "/v1/services/"+service+"/connector-peer-pairs/") && strings.HasSuffix(r.URL.Path, "/retire"):
 			parts := strings.Split(r.URL.Path, "/")
@@ -1104,9 +1128,13 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 		if startup == "action-wrong-audience" {
 			audience = "https://wrong.example.test"
 		}
-		request, _ = json.Marshal(map[string]any{"schema": 1, "context": scope, "assertion": assertion, "github_actions_refresh": map[string]string{
-			"audience": audience, "request_url": server + "/action-provider-token?keep=yes&audience=wrong", "request_token": "action-private-runtime-bearer",
-		}})
+		startRequest.GitHubActionsRefresh = &connectorruntime.GitHubActionsRefresh{
+			Audience: audience, RequestURL: server + "/action-provider-token?keep=yes&audience=wrong", RequestToken: "action-private-runtime-bearer",
+		}
+		if startup == "action-pinned" {
+			startRequest.Publisher = actionPublisher
+		}
+		request, _ = json.Marshal(startRequest)
 	}
 	var state connectorruntime.Status
 	startArgs := []string{"start", "--directory", root, "--workload", "test", "--runner-temp", root}

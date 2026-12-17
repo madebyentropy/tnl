@@ -137,9 +137,6 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	request := controlv1.RegisterDeploymentCredentialRequest{
 		ExpiresIn: 1200, DeploymentIds: new([]string{(*applied.Deployments)[0].Id}),
 	}
-	request.Permissions.Publish = &controlv1.DeploymentPublishSelection{
-		Temporary: new(controlv1.TemporaryPublicationAnonymous),
-	}
 	selection := controlv1.DeploymentCredentialServiceSelection{"web", "private"}
 	request.Permissions.Connect = &selection
 	team, err := f.identity.authority.GetTeam(t.Context(), f.identity.teamID)
@@ -152,7 +149,7 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	if err != nil || authorizer.ControlURL() != f.controlConfig.ControlOrigin() || authorizer.Reference() != pair.Setup.Reference {
 		t.Fatal("open paired app authorizer", err)
 	}
-	// the connector and temporary publication fixture cannot publish named apps.
+	// the browser's connector key can only visit the selected services.
 	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

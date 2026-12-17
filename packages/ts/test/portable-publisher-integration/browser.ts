@@ -35,7 +35,6 @@ export async function smoke(input: unknown) {
     services: { web: { protocol: "http" }, private: { protocol: "http" } },
   } as const;
   const connector = environment(fixture.deployment, client);
-  const temporaryOwner = environment(fixture.deployment, client);
   const publisherRuntime = crypto.randomUUID();
   const handler = publisherHandler(publisherRuntime);
   const diagnostics: PublicationDiagnostic[] = [];
@@ -344,31 +343,31 @@ export async function smoke(input: unknown) {
       "named publication cleanup removed its saved service or retained a run",
     );
 
-    step("temporary");
-    const temporary = await publish(temporaryOwner, handler.handle, { access: "anonymous" });
-    check(temporary.url !== undefined, "public temporary publication omitted its URL");
-    const temporaryProof = await fixtureCall(fixture, "/observe", temporary.url);
+    step("connector isolation");
+    const before = runtimeStarts();
+    const rejected = await Promise.allSettled([
+      // @ts-expect-error a connector key cannot serve a named app.
+      publish(connector, "web", handler.handle),
+      // @ts-expect-error browser publishers cannot allocate temporary services.
+      publish(connector, handler.handle, { access: "anonymous" }),
+      // @ts-expect-error a paired publisher also requires a named app.
+      publish(publisher, handler.handle, { public: false }),
+    ]);
     check(
-      temporaryProof.status === 200 && temporaryProof.body === "portable-publisher",
-      "temporary WASM publication was not reachable",
+      rejected.every(
+        (result) =>
+          result.status === "rejected" &&
+          z.object({ code: z.literal("sdk.configuration_invalid") }).safeParse(result.reason)
+            .success,
+      ) && runtimeStarts() === before,
+      "invalid publication reached a runtime or received authority",
     );
-    await temporary.close();
-    await temporary.wait();
-    const removed = await fixtureCall(fixture, "/state", temporary.url);
-    check(
-      removed.deleted && removed.active_runs === 0,
-      "temporary publication survived joined close",
-    );
-    const privateTemporary = await publish(temporaryOwner, handler.handle, { public: false });
-    check(!("url" in privateTemporary), "private temporary publication exposed a public URL");
-    await privateTemporary.close();
-    await privateTemporary.wait();
     check(runtimeStarts() >= 2, "connector and publisher did not use separate actual Go runtimes");
     return {
       actualGoWasm: true,
       httpsBrowser: true,
       named: true,
-      temporary: true,
+      connectorPublicationDenied: true,
       streamedResponse: true,
       streamedRequest: true,
       plannedDrain: true,
@@ -378,7 +377,6 @@ export async function smoke(input: unknown) {
       restrictedDeniedBeforeHandler: true,
       connectorToWasmPublisher: true,
       connectorOnlyPublication: true,
-      connectorOnlyTemporary: true,
       exactRunAliases: true,
       noSiblingFallback: true,
       joined: true,
@@ -391,7 +389,6 @@ export async function smoke(input: unknown) {
     connector.close(),
     siblingPublisher.close(),
     publisher.close(),
-    temporaryOwner.close(),
   ]);
   const failures = [
     ...(result?.status === "rejected" ? publisherFailures(result.reason, phase) : []),

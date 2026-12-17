@@ -28,13 +28,13 @@ export type {
 const loadConnector = () => loadWasm(connector);
 
 export const connect = ((owner: object, name: string, options?: ConnectOptions) =>
-  portableOperation(owner, "connector", loadConnector).connect(
+  portableOperation(owner, loadConnector).connect(
     name,
     options,
   )) as Connect<TnlStreamConnectionRegistry>;
 
 export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, driver, options) =>
-  portableOperation(owner, "connector", loadConnector).client(
+  portableOperation(owner, loadConnector).client(
     name,
     {
       create: (connection) => driver.create(connection as Parameters<typeof driver.create>[0]),

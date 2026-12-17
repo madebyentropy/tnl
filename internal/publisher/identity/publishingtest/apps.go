@@ -41,6 +41,12 @@ func AppControl(t *testing.T) string {
 			w.WriteHeader(http.StatusForbidden)
 		}
 		switch r.URL.Path {
+		case "/v1/discovery":
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+				reject()
+				return
+			}
+			reply(controlv1.ControlDiscovery{BrowserLoginAvailable: new(false)})
 		case "/v1/integration-setups":
 			var report controlv1.IntegrationInstallation
 			if json.NewDecoder(r.Body).Decode(&report) != nil || installation.ResourceID != "" {
@@ -60,7 +66,7 @@ func AppControl(t *testing.T) string {
 				reject()
 				return
 			}
-			pub, _, err := integrationproof.VerifyProcess(origin, body, time.Now())
+			pub, until, err := integrationproof.VerifyProcess(origin, body, time.Now())
 			if err != nil {
 				reject()
 				return
@@ -75,6 +81,9 @@ func AppControl(t *testing.T) string {
 				return
 			}
 			seen[id] = true
+			if signed := until.Add(-publisherproof.AssertionLifetime); signed.Before(at) {
+				at = signed
+			}
 			publisher, err := opaqueid.New(opaqueid.PublisherIdentityPrefix)
 			if err != nil {
 				reject()

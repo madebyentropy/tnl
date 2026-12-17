@@ -2,7 +2,7 @@ import * as z from "zod";
 import { TnlError } from "../../errors.js";
 import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import type { loadWasm } from "../connector/wasm_loader.js";
-import type { WasmPublisherHost } from "../connector/wasm_abi.js";
+import type { WasmPublisher } from "../connector/wasm_abi.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type { NamedPublicationOptions, Publication } from "../publisher/publication.js";
 import { httpsOriginSchema, serviceNameSchema } from "../values.js";
@@ -53,12 +53,11 @@ export interface Publisher {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-interface RawPublisher {
+interface RawPublisher extends WasmPublisher {
   readonly publisherIdentityID: string;
   readonly environmentID: string;
   readonly controlUrl: string;
   readonly closed: Promise<unknown>;
-  publish(optionsJSON: string, host: WasmPublisherHost): Promise<unknown>;
   close(): Promise<unknown>;
 }
 
@@ -247,7 +246,7 @@ export async function openPortablePublisher(
         if (!serviceNameSchema.safeParse(name).success || typeof handler !== "function")
           throw new TnlError("sdk.configuration_invalid");
         if (pending.size + publications.size >= 32) throw new TnlError("sdk.client_capacity");
-        const parsed = portablePublicationOptions(options, true);
+        const parsed = portablePublicationOptions(options);
         const work = publishPortable({
           bridge: owner,
           selection: {
@@ -257,7 +256,6 @@ export async function openPortablePublisher(
               : { resources: publisherResourceSelection(selected.resources) }),
           },
           handler,
-          storage,
           signal: parsed.signal === undefined ? signal : AbortSignal.any([signal, parsed.signal]),
           certificate: parsed.certificate,
           onDiagnostic: parsed.onDiagnostic,

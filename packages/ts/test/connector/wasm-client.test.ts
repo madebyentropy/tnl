@@ -193,18 +193,14 @@ describe("automatic browser/worker Go connector binding", () => {
     expect(loader.load).not.toHaveBeenCalled();
   });
 
-  test("construction, native-only publication settings, and local rejection never load WASM", async () => {
+  test("connector owners have no publication capability and reject local before loading WASM", async () => {
     const app = createClient({ project: "acme/shop", services, token: "private-credential" });
     const remote = app.deployment("production");
     expect(loader.load).not.toHaveBeenCalled();
     expect(() => app.deployment("local")).toThrow(
       expect.objectContaining({ code: "sdk.capability_unsupported" }),
     );
-    await expect(
-      remote.publish(() => new Response(), { targetHostname: "localhost" }),
-    ).rejects.toMatchObject({
-      code: "sdk.capability_unsupported",
-    });
+    expect(remote).not.toHaveProperty("publish");
     await remote.close();
     expect(loader.load).not.toHaveBeenCalled();
   });

@@ -13,11 +13,7 @@ function sqlite() {
   fixtures.push(fixture);
   return fixture;
 }
-const scope = {
-  control_url: "https://control.example",
-  team_id: "team",
-  publisher_identity_id: "publisher",
-};
+const scope = { assignment_certificates: 1 };
 const scopeJSON = JSON.stringify(scope);
 const signal = () => new AbortController().signal;
 
@@ -29,46 +25,22 @@ test("host records use canonical scope and bounded opaque byte values", async ()
   expect(await host.read(scopeJSON, "certificate", 10, signal())).toBeNull();
   await host.write(scopeJSON, "certificate", new Uint8Array([1, 2]), signal());
   await host.sync(scopeJSON, "certificate", signal());
-  const reordered = JSON.stringify({
-    publisher_identity_id: scope.publisher_identity_id,
-    team_id: scope.team_id,
-    control_url: scope.control_url,
-  });
-  expect(await host.read(reordered, "certificate", 2, signal())).toEqual(new Uint8Array([1, 2]));
+  const formatted = JSON.stringify(scope, null, 2);
+  expect(await host.read(formatted, "certificate", 2, signal())).toEqual(new Uint8Array([1, 2]));
   await expect(host.read(scopeJSON, "certificate", 1, signal())).rejects.toMatchObject({
     code: "sdk.publisher_storage_invalid",
   });
-  for (const changed of [
-    { ...scope, control_url: "https://other.example" },
-    { ...scope, team_id: "other-team" },
-    { ...scope, publisher_identity_id: "other-publisher" },
-  ])
-    expect(await host.read(JSON.stringify(changed), "certificate", 2, signal())).toBeNull();
+  expect(await host.read(scopeJSON, "other-certificate", 2, signal())).toBeNull();
   expect(JSON.stringify(host)).toBe("{}");
 });
 
-test("teamless scopes support private records and independent certificate locks", async () => {
-  const fixture = sqlite();
-  const host = createPublisherStorageHost(
-    createDurableObjectPublisherStorage(fixture.state.storage),
-  );
-  const teamless = JSON.stringify({ ...scope, team_id: "" });
-  await host.write(teamless, "certificate", new Uint8Array([1]), signal());
-  expect(await host.read(teamless, "certificate", 1, signal())).toEqual(new Uint8Array([1]));
-  expect(await host.read(scopeJSON, "certificate", 1, signal())).toBeNull();
-  const releaseTeamless = await host.lock(teamless, "certificate", signal());
-  const releaseTeam = await host.lock(scopeJSON, "certificate", signal());
-  await releaseTeam();
-  await releaseTeamless();
-});
-
 test.each([
-  { ...scope, team_id: null },
-  { ...scope, team_id: "x".repeat(4097) },
-  { ...scope, team_id: "\0" },
-  { ...scope, control_url: "" },
-  { ...scope, publisher_identity_id: "" },
-])("scope text remains bounded and only team_id may be empty %#", async (invalid) => {
+  null,
+  {},
+  { ...scope, team_id: "" },
+  { assignment_certificates: 2 },
+  { assignment_certificates: "1" },
+])("host requires exactly the assignment certificate scope %#", async (invalid) => {
   const fixture = sqlite();
   const host = createPublisherStorageHost(
     createDurableObjectPublisherStorage(fixture.state.storage),
@@ -264,11 +236,7 @@ test("host locks return idempotent async release functions and scope lock identi
   );
   const first = await host.lock(scopeJSON, "certificate", signal());
   const second = host.lock(scopeJSON, "certificate", signal());
-  const otherScope = await host.lock(
-    JSON.stringify({ ...scope, publisher_identity_id: "other" }),
-    "certificate",
-    signal(),
-  );
+  const otherScope = await host.lock(scopeJSON, "other-certificate", signal());
   await otherScope();
   await first();
   await first();
@@ -315,13 +283,13 @@ test("host write joins underlying persistence even when cancellation races commi
     },
   });
   const controller = new AbortController();
-  const writing = host.write(scopeJSON, "identity", new Uint8Array([1]), controller.signal);
+  const writing = host.write(scopeJSON, "certificate", new Uint8Array([1]), controller.signal);
   void writing.catch(() => {});
   await entered.promise;
   controller.abort("private cancellation");
   commit.resolve();
   await expect(writing).rejects.toMatchObject({ name: "AbortError" });
-  expect(await host.read(scopeJSON, "identity", 1, signal())).toEqual(new Uint8Array([1]));
+  expect(await host.read(scopeJSON, "certificate", 1, signal())).toEqual(new Uint8Array([1]));
 });
 
 test("host never exposes provider record errors or accepts credentials in scope", async () => {

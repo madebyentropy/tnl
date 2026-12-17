@@ -210,9 +210,15 @@ test("assignment certificates cannot collide with legacy scopes or reopen enroll
     team_id: "team",
     publisher_identity_id: publisherIdentityID,
   });
-  await host.write(assignment, "identity.json", Uint8Array.of(1), signal);
-  await host.write(certificate, "identity.json", Uint8Array.of(2), signal);
-  expect(await host.read(assignment, "identity.json", 32, signal)).toEqual(Uint8Array.of(1));
-  expect(await host.read(certificate, "identity.json", 32, signal)).toEqual(Uint8Array.of(2));
-  expect(f.records.size).toBe(2);
+  await host.write(assignment, "certificate", Uint8Array.of(1), signal);
+  await expect(
+    host.write(certificate, "certificate", Uint8Array.of(2), signal),
+  ).rejects.toMatchObject({
+    code: "sdk.publisher_storage_invalid",
+  });
+  await expect(host.read(certificate, "certificate", 32, signal)).rejects.toMatchObject({
+    code: "sdk.publisher_storage_invalid",
+  });
+  expect(await host.read(assignment, "certificate", 32, signal)).toEqual(Uint8Array.of(1));
+  expect(f.records.size).toBe(1);
 });

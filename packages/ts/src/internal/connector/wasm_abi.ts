@@ -62,9 +62,11 @@ export interface WasmPublisherHost {
   readonly diagnostic?: (wire: unknown) => void;
   readonly certificate?: (signal: AbortSignal) => Promise<ServiceCertificate>;
   readonly fetch: (request: Request) => Response | Promise<Response>;
-  readonly controlFetch: TnlFetch;
-  readonly storage: PublisherStorageHost;
   readonly signal: AbortSignal;
+}
+
+export interface WasmPublisher {
+  publish(optionsJSON: string, host: WasmPublisherHost): Promise<unknown>;
 }
 
 export interface WasmPublication {
@@ -84,7 +86,6 @@ export interface WasmBridge {
     host: WasmHost,
     signal: AbortSignal,
   ): Promise<unknown>;
-  publish?(optionsJSON: string, host: WasmPublisherHost): Promise<unknown>;
   openPublisher?(
     optionsJSON: string,
     host: {

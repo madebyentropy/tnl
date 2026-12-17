@@ -4,7 +4,6 @@ import type { Deployment } from "./deployment_types.js";
 import { deploymentHandles } from "./operation_handles.js";
 import {
   createStreamClient,
-  type RuntimeKind,
   type StreamClientOptions,
   type StreamDeployment,
 } from "./wasm_client.js";
@@ -18,7 +17,7 @@ export type PortableDeployment<Services extends ServiceFacts> = Deployment<
 type Loader = () => Promise<WasmRuntime>;
 const owners = deploymentHandles<
   StreamDeployment<ServiceFacts> & {
-    use(kind: RuntimeKind, loader: Loader): void;
+    use(loader: Loader): void;
   }
 >();
 
@@ -26,22 +25,21 @@ export function portableDeployment<const Services extends ServiceFacts = Record<
   name: string,
   options: StreamClientOptions<Services>,
 ): PortableDeployment<Services> {
-  const loaders = new Map<RuntimeKind, Loader>();
-  const owner = createStreamClient(options, (kind) => {
-    const load = loaders.get(kind);
+  let load: Loader | undefined;
+  const owner = createStreamClient(options, () => {
     if (load === undefined) throw new TnlError("sdk.capability_unsupported");
     return load();
   }).deployment(name);
   return owners.handle({
     ...(owner as StreamDeployment<ServiceFacts>),
-    use(kind, load) {
-      if (!loaders.has(kind)) loaders.set(kind, load);
+    use(loader) {
+      load ??= loader;
     },
   });
 }
 
-export function portableOperation(owner: object, kind: RuntimeKind, load: Loader) {
+export function portableOperation(owner: object, load: Loader) {
   const operations = owners.get(owner);
-  operations.use(kind, load);
+  operations.use(load);
   return operations;
 }

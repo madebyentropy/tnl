@@ -4,13 +4,10 @@ import { ingress } from "./internal/ingress.js";
 import { serviceMetadata } from "./internal/project/service_metadata.js";
 import type { TnlRuntime } from "./internal/project/native_runtime.js";
 import type { TnlStreamConnectionRegistry } from "./project.js";
-import type { Connect, DriverClient, Publish } from "./internal/connector/deployment_types.js";
+import type { Connect, DriverClient } from "./internal/connector/deployment_types.js";
 import type { ConnectOptions } from "./internal/connector/selection.js";
 import type { FetchHandler } from "./internal/publisher/fetch_types.js";
-import type {
-  NamedPublicationOptions,
-  TemporaryPublicationOptions,
-} from "./internal/publisher/publication.js";
+import type { NamedPublicationOptions } from "./internal/publisher/publication.js";
 import { portableOperation } from "./internal/connector/portable_operations.js";
 import { loadWasm } from "./internal/connector/wasm_loader.js";
 import {
@@ -47,13 +44,13 @@ export function publisher(options: PublisherOptions) {
 }
 
 export const connect = ((owner: object, name: string, options?: ConnectOptions) =>
-  portableOperation(owner, "connector", loadConnector).connect(
+  portableOperation(owner, loadConnector).connect(
     name,
     options,
   )) as Connect<TnlStreamConnectionRegistry>;
 
 export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, driver, options) =>
-  portableOperation(owner, "connector", loadConnector).client(
+  portableOperation(owner, loadConnector).client(
     name,
     {
       create: (connection) => driver.create(connection as Parameters<typeof driver.create>[0]),
@@ -63,29 +60,15 @@ export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, d
     options,
   );
 
-export const publish: Publish<TnlStreamConnectionRegistry> & AppPublish = async (
-  owner: object,
-  first: string | FetchHandler,
-  second?: FetchHandler | TemporaryPublicationOptions,
-  third?: NamedPublicationOptions,
-) => {
-  if (isPublisherOwner(owner)) {
-    if (typeof first !== "string" || typeof second !== "function")
-      throw new TnlError("sdk.configuration_invalid");
-    return owner.publish(first, second, third);
-  }
-  const operations = portableOperation(owner, "publisher", loadPublisher);
-  return typeof first === "string"
-    ? operations.publish(first, second as FetchHandler, third)
-    : operations.publish(first, second as TemporaryPublicationOptions | undefined);
-};
-
-type AppPublish = (
+export async function publish(
   owner: Publisher,
   name: string,
   handler: FetchHandler,
   options?: NamedPublicationOptions,
-) => ReturnType<Publisher["publish"]>;
+) {
+  if (!isPublisherOwner(owner)) throw new TnlError("sdk.configuration_invalid");
+  return owner.publish(name, handler, options);
+}
 
 declare const process: { readonly env?: { readonly TNL_PROJECT_RUNTIME?: string } } | undefined;
 

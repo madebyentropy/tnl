@@ -9,13 +9,7 @@ import type { ServiceFacts } from "../../src/project.js";
 export function createClient<const Services extends ServiceFacts = Record<never, never>>(
   options: StreamClientOptions<Services>,
 ) {
-  return createStreamClient(options, (kind) =>
-    loadWasm(
-      new URL(
-        kind === "publisher"
-          ? "https://fixture.test/publisher.wasm"
-          : "https://fixture.test/connector.wasm",
-      ),
-    ),
+  return createStreamClient(options, () =>
+    loadWasm(new URL("https://fixture.test/connector.wasm")),
   );
 }

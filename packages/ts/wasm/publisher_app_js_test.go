@@ -91,6 +91,12 @@ func TestAppPublisherRetriesAndPreparesExactAppRun(t *testing.T) {
 	host := state.Get("host")
 	api := js.Global().Get("Object").New()
 	registerPublisher(api)
+	if !api.Get("publish").IsUndefined() {
+		t.Fatal("runtime exposed publication without an app owner")
+	}
+	runtimeMu.Lock()
+	before := len(runtimeResources)
+	runtimeMu.Unlock()
 	options := map[string]string{"control_url": server, "project": "team/project", "environment": scope.Name,
 		"reference": "setup_" + strings.Repeat("A", 22)}
 	open := func() (js.Value, error) {
@@ -104,8 +110,10 @@ func TestAppPublisherRetriesAndPreparesExactAppRun(t *testing.T) {
 	if keys.Length() != 2 || keys.Index(0).String() != keys.Index(1).String() || assertions.Index(0).String() == assertions.Index(1).String() {
 		t.Fatal("retry must authorize a fresh assertion for the same key")
 	}
-	if _, err := publisherAwait(t.Context(), owner.Call("publish", `{"service":"other"}`, host), nil); err == nil {
-		t.Fatal("app published a binding outside its assignment")
+	for _, invalid := range []string{`{"service":"other"}`, `{}`, `{"temporary":{"public":false}}`, `{"service":"web","temporary":{}}`, `{"service":"web","credential":"obsolete"}`, `{"service":"web","deployment":"other"}`} {
+		if _, err := publisherAwait(t.Context(), owner.Call("publish", invalid, host), nil); err == nil {
+			t.Fatal("app published outside its named assignment", invalid)
+		}
 	}
 	run, err := publisherAwait(t.Context(), owner.Call("publish", `{"service":"web"}`, host), nil)
 	if err != nil || run.Get("url").String() != "https://web.example.test" {
@@ -114,12 +122,25 @@ func TestAppPublisherRetriesAndPreparesExactAppRun(t *testing.T) {
 	if _, err := publisherAwait(t.Context(), run.Get("closed"), nil); err == nil {
 		t.Fatal("fixture run preparation failure was hidden")
 	}
+	if _, err := publisherAwait(t.Context(), run.Get("ready"), nil); err == nil {
+		t.Fatal("failed service became ready")
+	}
+	_, _ = publisherAwait(t.Context(), run.Call("close"), nil)
+	if state.Get("calls").Call("includes", "DELETE /v1/publisher/services/"+service.Id).Bool() {
+		t.Fatal("app handler deleted a retained service")
+	}
 	want := "POST /v1/services/" + service.Id + "/runs"
 	if !state.Get("calls").Call("includes", want).Bool() {
 		t.Fatal("app publisher missed shared run preparation")
 	}
 	if _, err := publisherAwait(t.Context(), owner.Call("close"), nil); err != nil {
 		t.Fatal("close failed to release joined owner", err)
+	}
+	runtimeMu.Lock()
+	after := len(runtimeResources)
+	runtimeMu.Unlock()
+	if after != before {
+		t.Fatal("publication survived its joined owner", before, after)
 	}
 	reloaded, err := open()
 	if err != nil || keys.Length() != 3 || keys.Index(2).String() == keys.Index(1).String() || state.Get("storageCalls").Int() != 0 {

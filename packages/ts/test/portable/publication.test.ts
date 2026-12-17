@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createClient } from "../helpers/portable-client.js";
 import { connect, deployment as browserDeployment, publish, publisher } from "../../src/browser.js";
 import { response } from "../../src/index.js";
-import type { WasmPublisherHost } from "../../src/internal/connector/wasm_abi.js";
+import type { WasmBridge, WasmPublisherHost } from "../../src/internal/connector/wasm_abi.js";
 import type { PublisherStorage } from "../../src/internal/portable/storage.js";
 import {
   DurableObjectPublisher,
@@ -86,7 +86,7 @@ function fixture() {
   const openPublisher = vi.fn(
     async (
       _options: string,
-      host: { authorize: (registration: string, signal: AbortSignal) => Promise<string> },
+      host: Parameters<NonNullable<WasmBridge["openPublisher"]>>[1],
     ): Promise<unknown> => {
       await host.authorize("signed registration", new AbortController().signal);
       return {
@@ -124,7 +124,15 @@ const privateRun = {
   runNumber: "1",
 };
 
-function deployment() {
+const authorization = {
+  project: "acme/shop",
+  environment: "production",
+  reference: `setup_${"A".repeat(22)}`,
+  controlUrl: "https://control.example.test",
+  authorize: async () => "private-evidence",
+};
+
+function connector() {
   return createClient({
     project: "acme/shop",
     token: "private-credential",
@@ -158,7 +166,7 @@ afterEach(() => {
 
 test("the same joined Go failure is not reported again as independent cleanup damage", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const published = await remote.publish("app", async () => new Response("ok"));
   const source = Object.assign(new Error("secret joined Go failure"), {
     code: "sdk.connection_unavailable",
@@ -182,7 +190,7 @@ test("the same joined Go failure is not reported again as independent cleanup da
 });
 test("individual path headers reach portable handlers and standard Request clones", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const published = await remote.publish("app", async (request) => {
     expect(request.clone().headers.get("Tnl-To-Publisher-Relay-Region")).toBe(
       request.headers.get("Tnl-To-Publisher-Relay-Region"),
@@ -207,7 +215,7 @@ test("individual path headers reach portable handlers and standard Request clone
 
 test("exports only the bridge's current certificate and fences closure", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const published = await remote.publish("app", () => new Response());
   const snapshot = f.publications[0]?.raw.exportCertificate;
   if (snapshot === undefined) throw new Error("missing publication fixture");
@@ -243,7 +251,7 @@ test("named private publications wait for readiness and omit the public URL", as
     entered.resolve();
     return { public: false, run: privateRun, ready: ready.promise, closed: closed.promise, close };
   });
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const reached = vi.fn();
   const pending = remote.publish("app", () => new Response());
   void pending.then(reached);
@@ -259,7 +267,7 @@ test("named private publications wait for readiness and omit the public URL", as
   expect(close).toHaveBeenCalledOnce();
 });
 
-test("browser loads publisher WASM only when publish is called", async () => {
+test("browser connector keys cannot start publisher WASM or use the local sign-in", async () => {
   fixture();
   const remote = browserDeployment("production", {
     project: "acme/shop",
@@ -271,17 +279,29 @@ test("browser loads publisher WASM only when publish is called", async () => {
   expect(mocks.load).toHaveBeenCalledExactlyOnceWith(
     new URL("../../src/wasm/connector.wasm", import.meta.url),
   );
-  await publish(remote, "app", () => new Response());
+  // @ts-expect-error remote handles are connector-only.
+  await expect(publish(remote, "app", () => new Response())).rejects.toMatchObject({
+    code: "sdk.configuration_invalid",
+  });
+  // @ts-expect-error portable clients cannot request a temporary URL.
+  await expect(publish(remote, () => new Response())).rejects.toMatchObject({
+    code: "sdk.configuration_invalid",
+  });
+  expect(mocks.load).toHaveBeenCalledOnce();
+  expect(mocks.browserStorage).not.toHaveBeenCalled();
+  const owner = await publisher(authorization);
+  await publish(owner, "app", () => new Response());
   expect(mocks.load).toHaveBeenNthCalledWith(
     2,
     new URL("../../src/wasm/publisher.wasm", import.meta.url),
   );
+  await owner.close();
   await remote.close();
 });
 
 test("supplied certificate sources stay outside public selection JSON and can replace material", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   let current = { certificatePEM: "public-chain-one", privateKeyPEM: "PRIVATE KEY ONE" };
   const published = await remote.publish("app", () => new Response("app"), {
     certificate: (signal) => {
@@ -306,7 +326,7 @@ test("supplied certificate sources stay outside public selection JSON and can re
 
 test("named publication uses the publisher ABI and browser storage by default", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const handler = vi.fn((request: Request) =>
     response(request.headers.get("cookie"), {
       headers: [
@@ -326,14 +346,12 @@ test("named publication uses the publisher ABI and browser storage by default", 
   const started = f.publications[0];
   if (started === undefined) throw new Error("missing publication");
   expect(JSON.parse(started.encoded)).toEqual({
-    project: "acme/shop",
-    deployment: "production",
-    credential: "private-credential",
     service: "app",
   });
   expect(mocks.browserStorage).toHaveBeenCalledOnce();
   expect(f.bridge.createDeployment).not.toHaveBeenCalled();
-  expect(started.host.controlFetch).not.toBe(started.host.fetch);
+  expect(started.host).not.toHaveProperty("controlFetch");
+  expect(started.host).not.toHaveProperty("storage");
   const request = new Request("https://app.example.test/");
   Object.defineProperty(request, "headers", { value: new Headers({ cookie: "private-cookie" }) });
   const result = await started.host.fetch(request);
@@ -341,7 +359,7 @@ test("named publication uses the publisher ABI and browser storage by default", 
   expect(request.clone().headers.get("cookie")).toBe("private-cookie");
   expect(await result.text()).toBe("private-cookie");
   expect(result.headers.getSetCookie()).toEqual(["one=1", "two=2"]);
-  expect(JSON.stringify(published)).not.toContain("private-credential");
+  expect(JSON.stringify(published)).not.toContain("private-evidence");
   await published.close();
   await published.wait();
   await expect(started.host.fetch(new Request("https://app.example.test/"))).rejects.toMatchObject({
@@ -356,7 +374,7 @@ test("named publication uses the publisher ABI and browser storage by default", 
 
 test("portable run aliases retain immutable exact metadata without number rounding", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const reference = {
     serviceID: `svc_${"S".repeat(22)}`,
     serviceRunID: `srun_${"R".repeat(22)}`,
@@ -379,72 +397,49 @@ test("portable run aliases retain immutable exact metadata without number roundi
   await remote.close();
 });
 
-test.each([undefined, true, false])(
-  "temporary publication forwards visitor policy %s and limits without another authority model",
-  async (requirePostQuantum) => {
-    const f = fixture();
-    const remote = deployment();
-    const published = await remote.publish(() => new Response("temporary"), {
-      ...(requirePostQuantum === undefined ? {} : { requirePostQuantum }),
-      access: { mode: "anonymous", ip: ["192.0.2.0/24"] },
-      limits: { requests: 50, concurrency: 3, rate: { requests: 7, per: "1m" } },
-    });
-    expect(JSON.parse(f.publications[0]?.encoded ?? "")).toEqual({
-      project: "acme/shop",
-      deployment: "production",
-      credential: "private-credential",
-      temporary: {
-        ...(requirePostQuantum === undefined ? {} : { require_post_quantum: requirePostQuantum }),
-        access_mode: "anonymous",
-        ip: ["192.0.2.0/24"],
-        limits: { total: 50, concurrency: 3, rate: { count: 7, per: "1m" } },
-      },
-    });
-    await published[Symbol.asyncDispose]();
-    await remote.close();
-  },
-);
-
-test("private temporary publication forwards exposure and omits a URL", async () => {
+test("paired publishers require a name and cannot override the assignment", async () => {
   const f = fixture();
-  const closed = deferred();
-  f.bridge.publish.mockResolvedValueOnce({
-    public: false,
-    run: privateRun,
-    ready: Promise.resolve(),
-    closed: closed.promise,
-    close: async () => closed.resolve(),
+  const remote = await publisher(authorization);
+  const handler = () => new Response();
+  // @ts-expect-error no temporary allocation on a paired publisher.
+  await expect(remote.publish(handler)).rejects.toMatchObject({
+    code: "sdk.configuration_invalid",
   });
-  const remote = deployment();
-  const publication = await remote.publish(() => new Response(), { public: false });
-  expect(f.bridge.publish).toHaveBeenCalledWith(
-    JSON.stringify({
-      project: "acme/shop",
-      deployment: "production",
-      credential: "private-credential",
-      temporary: { public: false },
-    }),
-    expect.anything(),
-  );
-  expect(publication).not.toHaveProperty("url");
-  expect(publication).not.toHaveProperty("publisherURL");
+  for (const override of [
+    { public: false },
+    { requirePostQuantum: false },
+    { requirePostQuantum: true },
+    { access: { mode: "anonymous", ip: ["192.0.2.0/24"] } },
+    { limits: { requests: 50, concurrency: 3, rate: { requests: 7, per: "1m" } } },
+    { credential: "retired" },
+  ]) {
+    await expect(
+      remote.publish("app", handler, { telemetry: false, ...override }),
+    ).rejects.toMatchObject({
+      code: "sdk.configuration_invalid",
+    });
+  }
+  expect(f.bridge.publish).not.toHaveBeenCalled();
   await remote.close();
 });
 
-test("publishing and connecting load separate modules without requesting publish-only connect grants", async () => {
+test("publishing and connecting load separate modules with separate resources and authority", async () => {
   const f = fixture();
   const remote = createClient({
     project: "acme/shop",
     token: "private-credential",
     services: { app: { protocol: "http" }, db: { protocol: "postgres" } },
     connectorResources: { streams: 512, receiveBytes: 128 << 20 },
-    publisherResources: { streams: 8192, httpPending: 2048 },
   }).deployment("production");
-  await Promise.all([remote.publish("app", () => new Response("app")), remote.connect("db")]);
+  const owner = await publisher({
+    ...authorization,
+    resources: { streams: 8192, httpPending: 2048 },
+  });
+  await Promise.all([owner.publish("app", () => new Response("app")), remote.connect("db")]);
   expect(mocks.load.mock.calls).toEqual(
     expect.arrayContaining([
       [new URL("https://fixture.test/connector.wasm")],
-      [new URL("https://fixture.test/publisher.wasm")],
+      [new URL("../../src/wasm/publisher.wasm", import.meta.url)],
     ]),
   );
   expect(mocks.load).toHaveBeenCalledTimes(2);
@@ -463,6 +458,8 @@ test("publishing and connecting load separate modules without requesting publish
     expect.stringContaining('"resources":{"streams":8192,"http_pending":2048}'),
     expect.anything(),
   );
+  await owner.close();
+  expect(f.connection.close).not.toHaveBeenCalled();
   await remote.close();
   expect(f.connection.close).toHaveBeenCalledOnce();
   expect(f.connector.close).toHaveBeenCalledOnce();
@@ -473,7 +470,7 @@ test("publishing and connecting load separate modules without requesting publish
 
 test("connect-only clients never initialize publisher storage", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = connector();
   await remote.connect("db");
   expect(mocks.browserStorage).not.toHaveBeenCalled();
   await remote.close();
@@ -483,29 +480,24 @@ test("connect-only clients never initialize publisher storage", async () => {
 test("supplied publisher storage remains application-owned", async () => {
   const f = fixture();
   const custom = storage();
-  const remote = createClient({
-    project: "acme/shop",
-    token: "private",
-    publisherStorage: custom,
-  }).deployment("production");
-  await remote.publish(() => new Response());
+  const remote = await publisher({ ...authorization, publisherStorage: custom });
+  await remote.publish("app", () => new Response());
   expect(mocks.browserStorage).not.toHaveBeenCalled();
   await remote.close();
   expect(custom.close).not.toHaveBeenCalled();
   expect(f.bridge.close).toHaveBeenCalledOnce();
 });
 
-test("unsupported native listener options and non-HTTP declarations reject before WASM startup", async () => {
-  fixture();
-  const remote = deployment();
+test("unsupported native listener options and invalid names reject before starting a run", async () => {
+  const f = fixture();
+  const remote = await publisher(authorization);
   await expect(
     remote.publish("app", () => new Response(), { targetHostname: "localhost" }),
   ).rejects.toMatchObject({ code: "sdk.capability_unsupported" });
   await expect(
     remote.publish("app", () => new Response(), { telemetry: true }),
   ).rejects.toMatchObject({ code: "sdk.capability_unsupported" });
-  // @ts-expect-error only declared HTTP services can be published by a handler.
-  await expect(remote.publish("db", () => new Response())).rejects.toMatchObject({
+  await expect(remote.publish("invalid/service", () => new Response())).rejects.toMatchObject({
     code: "sdk.configuration_invalid",
   });
   await expect(
@@ -514,7 +506,7 @@ test("unsupported native listener options and non-HTTP declarations reject befor
       access: "anonymous",
     }),
   ).rejects.toMatchObject({ code: "sdk.configuration_invalid" });
-  expect(mocks.load).not.toHaveBeenCalled();
+  expect(f.bridge.publish).not.toHaveBeenCalled();
   await remote.close();
 });
 
@@ -537,9 +529,9 @@ test("close during pre-readiness startup aborts and joins the exact Go publicati
       close,
     };
   });
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const pending = remote.publish("app", () => new Response());
-  const rejected = expect(pending).rejects.toMatchObject({ code: "sdk.client_closed" });
+  const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
   await entered.promise;
   const cleanup = remote.close();
   await Promise.all([rejected, cleanup]);
@@ -555,9 +547,9 @@ test("late startup acknowledgments remain owned when close races acquisition", a
     entered.resolve();
     return acquired.promise;
   });
-  const remote = deployment();
-  const pending = remote.publish(() => new Response());
-  const rejected = expect(pending).rejects.toMatchObject({ code: "sdk.client_closed" });
+  const remote = await publisher(authorization);
+  const pending = remote.publish("app", () => new Response());
+  const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
   await entered.promise;
   let joined = false;
   const cleanup = remote.close().then(() => {
@@ -581,7 +573,7 @@ test("late startup acknowledgments remain owned when close races acquisition", a
   expect(f.bridge.close).toHaveBeenCalledOnce();
 });
 
-test("publication and deployment close wait for Go's joined closed promise", async () => {
+test("publication and publisher close wait for Go's joined closed promise", async () => {
   const f = fixture();
   const closed = deferred();
   const close = vi.fn(async () => {});
@@ -597,8 +589,8 @@ test("publication and deployment close wait for Go's joined closed promise", asy
     closed: closed.promise,
     close,
   });
-  const remote = deployment();
-  const publication = await remote.publish(() => new Response());
+  const remote = await publisher(authorization);
+  const publication = await remote.publish("app", () => new Response());
   let joined = false;
   const stopping = publication.close().then(() => {
     joined = true;
@@ -615,7 +607,7 @@ test("publication and deployment close wait for Go's joined closed promise", asy
 
 test("draining keeps admitted callbacks and certificate work under their run-owned signals", async () => {
   const f = fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   const certificate = { certificatePEM: "chain", privateKeyPEM: "private" };
   const handler = vi.fn(() => new Response("admitted"));
   const published = await remote.publish("app", handler, { certificate: () => certificate });
@@ -654,13 +646,13 @@ test("draining keeps admitted callbacks and certificate work under their run-own
   expect(handler).toHaveBeenCalledOnce();
 });
 
-test("closing one publishing deployment never stops a sibling Go runtime", async () => {
+test("closing one publisher never stops a sibling Go runtime", async () => {
   const a = fixture();
-  const first = deployment();
-  await first.publish(() => new Response("first"));
+  const first = await publisher(authorization);
+  await first.publish("app", () => new Response("first"));
   const b = fixture();
-  const sibling = deployment();
-  await sibling.publish(() => new Response("sibling"));
+  const sibling = await publisher(authorization);
+  await sibling.publish("app", () => new Response("sibling"));
   await first.close();
   expect(a.bridge.close).toHaveBeenCalledOnce();
   expect(b.bridge.close).not.toHaveBeenCalled();
@@ -690,8 +682,8 @@ test("startup errors and independent cleanup failures are both preserved and red
       close,
     };
   });
-  const remote = deployment();
-  const pending = remote.publish(() => new Response());
+  const remote = await publisher(authorization);
+  const pending = remote.publish("app", () => new Response());
   const failed = expect(pending).rejects.toMatchObject({
     errors: [
       expect.objectContaining({ code: "sdk.publication_failed" }),
@@ -708,7 +700,9 @@ test("startup errors and independent cleanup failures are both preserved and red
     expect(inspect(error)).not.toContain("cleanup-secret");
     expect(inspect(error)).not.toContain("startup-secret");
   }
-  await expect(remote.close()).rejects.toMatchObject({ code: "sdk.publication_cleanup_failed" });
+  await expect(remote.close()).rejects.toMatchObject({
+    errors: [expect.objectContaining({ code: "sdk.publication_cleanup_failed" })],
+  });
   // closed settled, so go's run and host cleanup were joined despite the failure.
   expect(f.bridge.close).toHaveBeenCalledOnce();
 });
@@ -732,8 +726,8 @@ test("cancellation never hides an independent startup cleanup failure", async ()
       },
     };
   });
-  const remote = deployment();
-  const pending = remote.publish(() => new Response());
+  const remote = await publisher(authorization);
+  const pending = remote.publish("app", () => new Response());
   const rejected = expect(pending).rejects.toMatchObject({
     errors: [
       expect.objectContaining({ name: "AbortError" }),
@@ -755,9 +749,9 @@ test("cancellation never hides an independent startup cleanup failure", async ()
 
 test("closed publications do not consume retained-publication capacity forever", async () => {
   fixture();
-  const remote = deployment();
+  const remote = await publisher(authorization);
   for (let index = 0; index < 70; index++)
-    await (await remote.publish(() => new Response())).close();
+    await (await remote.publish("app", () => new Response()))[Symbol.asyncDispose]();
   await remote.close();
 });
 
@@ -781,7 +775,7 @@ test("a durable restart reauthorizes and reopens SQLite certificate storage thro
     await first.ready;
     const published = await first.start();
     expect(f.bridge.publish).toHaveBeenCalledOnce();
-    const host = f.publications[0]?.host;
+    const host = f.bridge.openPublisher.mock.calls[0]?.[1];
     if (host === undefined) throw new Error("missing durable host");
     const scope = JSON.stringify({ assignment_certificates: 1 });
     const release = await host.storage.lock(scope, "certificate", new AbortController().signal);
@@ -800,7 +794,7 @@ test("a durable restart reauthorizes and reopens SQLite certificate storage thro
     await second.ready;
     const restarted = await second.start();
     expect(authorize).toHaveBeenCalledTimes(2);
-    const restored = secondRuntime.publications[0]?.host;
+    const restored = secondRuntime.bridge.openPublisher.mock.calls[0]?.[1];
     if (restored === undefined) throw new Error("missing restarted host");
     expect(
       await restored.storage.read(scope, "certificate", 16, new AbortController().signal),

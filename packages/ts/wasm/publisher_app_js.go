@@ -91,7 +91,7 @@ func (p *publisherSession) handle(closed js.Value) (js.Value, error) {
 		if len(args) != 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeObject || args[1].IsNull() {
 			return nil, errArguments
 		}
-		return startPublisherUsing(args[0].String(), args[1], p)
+		return p.publish(args[0].String(), args[1])
 	})
 	bind(handle, "close", &p.methods, func(args []js.Value) (any, error) {
 		if len(args) != 0 {
@@ -152,7 +152,7 @@ func openAppPublisher(encoded string, host js.Value) (_ js.Value, result error) 
 	if fetch.Type() != js.TypeFunction || authorize.Type() != js.TypeFunction {
 		return js.Undefined(), errArguments
 	}
-	store, err := newPublisherHostStore(bridgeGet(host, "storage"), options.ControlURL)
+	files, err := newPublisherHostFiles(bridgeGet(host, "storage"))
 	if err != nil {
 		return js.Undefined(), err
 	}
@@ -165,9 +165,6 @@ func openAppPublisher(encoded string, host js.Value) (_ js.Value, result error) 
 	if err != nil {
 		return js.Undefined(), err
 	}
-	// NewShared hashes origin, team, assignment and plan into each record
-	// name. keep these records separate from older per-publisher storage.
-	files := &publisherHostFiles{host: store.host, scope: `{"assignment_certificates":1}`}
 	process := deployment.IntegrationProcess{
 		Control: control, Authority: authority, Reference: options.Reference, Evidence: appEvidence(authorize),
 		Certificates: certificatestore.FileRecords{Files: files},

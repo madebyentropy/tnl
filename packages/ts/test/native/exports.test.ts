@@ -222,7 +222,8 @@ test("packed consumers only bundle their selected runtime and WASM capability", 
       ["browser", "tnl", []],
       ["cloudflare", "tnl", []],
       ["browser", "connect", ["connector.wasm"]],
-      ["browser", "publish", ["publisher.wasm"]],
+      ["browser", "publish", []],
+      ["browser", "publisher", ["publisher.wasm"]],
       ["cloudflare", "connect", ["connector.wasm"]],
       ["cloudflare", "TnlPublisher", ["publisher.wasm"]],
     ] as const) {
@@ -271,8 +272,9 @@ test("the Vite integration emits only the browser WASM used by live chunks", asy
     for (const [names, modules] of [
       ["tnl", []],
       ["connect", ["connector"]],
-      ["publish", ["publisher"]],
-      ["connect, publish", ["connector", "publisher"]],
+      ["publish", []],
+      ["publisher", ["publisher"]],
+      ["connect, publisher, publish", ["connector", "publisher"]],
     ] as const) {
       await writeFile(
         join(root, "entry.js"),

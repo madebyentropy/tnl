@@ -17,8 +17,7 @@ function isBridge(value: unknown): value is WasmBridge {
     typeof value === "object" &&
     value !== null &&
     (("createDeployment" in value && typeof value.createDeployment === "function") ||
-      ("openPublisher" in value && typeof value.openPublisher === "function") ||
-      ("publish" in value && typeof value.publish === "function")) &&
+      ("openPublisher" in value && typeof value.openPublisher === "function")) &&
     "close" in value &&
     typeof value.close === "function"
   );

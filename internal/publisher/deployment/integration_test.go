@@ -31,6 +31,7 @@ type runtimeFixture struct {
 	key      publisherproof.PublicKey
 	app      bool
 	lease    controlv1.IntegrationPublisherLease
+	saved    func(*controlv1.Service)
 	envs     map[string]controlv1.AssignedEnvironment
 	renewErr error
 	stall    string
@@ -113,7 +114,11 @@ func (f *runtimeFixture) GetPublisherService(_ context.Context, id, token string
 	defer f.mu.Unlock()
 	for _, a := range f.envs[token].Services {
 		if a.ServiceId == id {
-			return controlv1.Service{Id: id, TeamId: f.lease.TeamId, Protocol: *a.Configuration.Protocol, Enabled: true, TrustRevision: a.TrustRevision}, nil
+			saved := controlv1.Service{Id: id, TeamId: f.lease.TeamId, Protocol: *a.Configuration.Protocol, Enabled: true, TrustRevision: a.TrustRevision}
+			if f.saved != nil {
+				f.saved(&saved)
+			}
+			return saved, nil
 		}
 	}
 	return controlv1.Service{}, identity.ErrScope

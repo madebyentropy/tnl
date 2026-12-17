@@ -60,19 +60,39 @@ func TestAssignmentBrowserDiscoveryDoesNotGateOtherServices(t *testing.T) {
 	}
 }
 
+type failedAssignmentLookup struct {
+	*runtimeFixture
+	t         *testing.T
+	lookupErr error
+}
+
+func (c *failedAssignmentLookup) GetPublisherService(ctx context.Context, id, token string) (controlv1.Service, error) {
+	grant := c.lease.Assignments[0].GrantId
+	if ctx != c.t.Context() || token != grant || id != c.envs[grant].Services[0].ServiceId {
+		c.t.Fatal("service preparation changed its context or exact selection")
+	}
+	return controlv1.Service{}, c.lookupErr
+}
+
 func TestServiceAssignmentPropagatesSavedServiceFailure(t *testing.T) {
-	options, control := handlerFixture(t)
+	_, fixture := runtimeForTest(t, 1)
+	control := &failedAssignmentLookup{runtimeFixture: fixture, t: t}
+	private := publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize))
+	var err error
+	fixture.key, err = private.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease := fixture.lease
 	failure := errors.New("saved service unavailable")
 	p := AssignmentPublisher{
 		Member: controlv1.DeploymentPublisherIdentity{DeploymentId: "deployment-one", DeploymentName: "production",
-			PublisherIdentityId: options.Approval.ClientId, KeyId: options.Approval.KeyId, TeamId: options.Approval.TeamId},
-		Private: options.Private, Authority: options.Authority,
+			PublisherIdentityId: lease.PublisherIdentityId, KeyId: lease.KeyId, TeamId: lease.TeamId},
+		Private: private, Authority: fixture,
 		Control: publisheridentity.NativeControl{Services: control},
 	}
-	a := controlv1.DeploymentPublisherServiceAssignment{
-		ServiceId: control.service.Id, GrantId: options.Approval.GrantId, TrustRevision: 1,
-		Configuration: controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP), Target: "http://127.0.0.1:3000", Public: new(true)},
-	}
+	a := fixture.envs[lease.Assignments[0].GrantId].Services[0]
+	a.Configuration = controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP), Target: "http://127.0.0.1:3000", Public: new(true)}
 	control.lookupErr = publisheridentity.ErrScope
 	p.ServerDiscovery = serverDiscoveryFunc(func(context.Context) (controlv1.ControlDiscovery, error) {
 		return controlv1.ControlDiscovery{BrowserLoginAvailable: new(true)}, nil

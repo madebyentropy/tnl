@@ -4,26 +4,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"strings"
 	"sync"
 	"syscall/js"
 
-	"github.com/madebyentropy/tnl/internal/client/state/certificatestore"
 	"github.com/madebyentropy/tnl/internal/failure"
-	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 const publisherStorageMaxBytes = 16 << 20
 
-type publisherHostStore struct {
-	host       js.Value
-	controlURL string
-}
-
-func newPublisherHostStore(host js.Value, controlURL string) (*publisherHostStore, error) {
+func newPublisherHostFiles(host js.Value) (*publisherHostFiles, error) {
 	if host.Type() != js.TypeObject || host.IsNull() {
 		return nil, publisherStorageError(errPublisherHost)
 	}
@@ -40,21 +32,8 @@ func newPublisherHostStore(host js.Value, controlURL string) (*publisherHostStor
 	if err != nil || validated.IsUndefined() {
 		return nil, publisherStorageError(errPublisherHost)
 	}
-	return &publisherHostStore{host: validated, controlURL: controlURL}, nil
-}
-
-// CertificatesForPublisher opens the shared cache on host storage, scoped to
-// the control URL, team, publisher identity, and approved certificate plan.
-// the cache persists the private key and issued chain; control receives the
-// signing request, not the key.
-func (s *publisherHostStore) CertificatesForPublisher(team, publisher string, plan controlv1.CertificatePlan) (*certificatestore.CertificateCache, error) {
-	scope := certificatestore.Scope{ControlURL: s.controlURL, TeamID: team, PublisherIdentityID: publisher}
-	encoded, err := json.Marshal(scope)
-	if err != nil {
-		return nil, publisherStorageError(err)
-	}
-	files := &publisherHostFiles{host: s.host, scope: string(encoded)}
-	return certificatestore.New(files, scope, plan)
+	// NewShared hashes origin, team, assignment and plan into each record name.
+	return &publisherHostFiles{host: validated, scope: `{"assignment_certificates":1}`}, nil
 }
 
 type publisherHostFiles struct {

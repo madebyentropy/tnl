@@ -405,7 +405,7 @@ func (h *connectorNATLab) preflight(ctx context.Context) error {
 	if err := h.clearProbeState(ctx); err != nil {
 		return err
 	}
-	if h.testCase.Exercise == "handoff" || h.testCase.mobile() {
+	if h.testCase.Exercise == "handoff" || h.testCase.Exercise == "concurrent" || h.testCase.mobile() {
 		return h.prepareHandoff(ctx)
 	}
 	return nil
@@ -573,7 +573,7 @@ func (h *connectorNATLab) awaitFile(ctx context.Context, name string, checkProce
 				if p.err != nil {
 					return fmt.Errorf("%s stopped before %s: %w (see %s)", component, name, p.err, h.results)
 				}
-				if component == "infra" || component == "publisher" || component == "connector" {
+				if component == "infra" || component == "publisher" || component == "connector" || component == "ingress-a" {
 					return fmt.Errorf("%s stopped unexpectedly before %s (see %s)", component, name, h.results)
 				}
 			default:
@@ -618,7 +618,7 @@ func (h *connectorNATLab) drive(ctx context.Context) error {
 				if name == "connector" {
 					return nil
 				}
-				if name == "infra" || name == "publisher" {
+				if name == "infra" || name == "publisher" || name == "ingress-a" {
 					return fmt.Errorf("%s stopped before the application completed (see %s)", name, h.results)
 				}
 			default:
@@ -641,10 +641,13 @@ func (h *connectorNATLab) close() error {
 		// assertion must not turn an intentionally fenced relay into spurious
 		// cleanup failures, nor remove the topology before its owners join.
 		failures = append(failures, h.action(ctx, "relay-restore"))
+		if h.testCase.Exercise == "regional" {
+			failures = append(failures, h.action(ctx, "regional-clear"))
+		}
 	}
 	// application clients and connector have already joined on success. stop
 	// markers also make partial startup and cancellation follow the same order.
-	for _, name := range []string{"connector", "publisher", "infra", "probe"} {
+	for _, name := range []string{"connector", "ingress-a", "publisher", "infra", "probe"} {
 		if p := h.processes[name]; p != nil {
 			if err := h.write(name+".stop", true); err != nil {
 				failures = append(failures, err)
@@ -668,7 +671,7 @@ func (h *connectorNATLab) close() error {
 		}
 		failures = append(failures, os.WriteFile(filepath.Join(h.results, service+"-network.log"), []byte(output), 0o600))
 	}
-	for _, name := range []string{"scenario.json", "timeline.json", "connector.connectivity", "publisher.connectivity", "publisher.transports", "ingress.admission", "ingress.source", "topology-preflight-connector.json", "topology-preflight-publisher.json"} {
+	for _, name := range []string{"scenario.json", "timeline.json", "connector.connectivity", "publisher.connectivity", "publisher.transports", "ingress.admission", "ingress.source", "ingress-a.connectivity", "regional.json", "topology-preflight-connector.json", "topology-preflight-publisher.json"} {
 		data, err := os.ReadFile(filepath.Join(h.private, name))
 		if os.IsNotExist(err) {
 			continue
@@ -702,7 +705,7 @@ func (h *connectorNATLab) close() error {
 
 func connectorNATDiagnosticScript() string {
 	var script strings.Builder
-	for _, command := range []string{"ip -br address", "ip route", "ip -6 route", "ip -6 neigh", "nft list ruleset", "conntrack -L -p udp", "tc -s qdisc show"} {
+	for _, command := range []string{"ip -br address", "ip route", "ip rule", "ip -6 route", "ip -6 neigh", "nft list ruleset", "conntrack -L -p udp", "tc -s qdisc show"} {
 		fmt.Fprintf(&script, "printf '%%s\\n' '$ %s'\n%s || printf 'exit=%%s\\n' \"$?\"\n", command, command)
 	}
 	return script.String()

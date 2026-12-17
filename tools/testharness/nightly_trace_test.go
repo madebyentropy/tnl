@@ -24,6 +24,28 @@ func TestNetworkSuiteSelection(t *testing.T) {
 	}
 }
 
+func TestConcurrentRebindRequiresExplicitSelection(t *testing.T) {
+	for _, suite := range []string{"", "concurrent"} {
+		plan, err := planNATCases("", "nightly", harnessArguments{NetworkSuite: suite})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, c := range plan {
+			if c.Name == "nightly-concurrent-rebind" {
+				t.Fatal("scheduled a known failing reproducer")
+			}
+			found = found || c.Name == "nightly-concurrent"
+		}
+		if !found {
+			t.Fatal("lost concurrent handoff")
+		}
+	}
+	if cases, err := planNATCases("", "nightly-concurrent-rebind", harnessArguments{}); err != nil || len(cases) != 1 || cases[0].Exercise != "concurrent" {
+		t.Fatal("lost the source change reproducer", err)
+	}
+}
+
 func TestNightlyNetworkSeedsAndReplay(t *testing.T) {
 	root := t.TempDir()
 	args := harnessArguments{NetworkSeed: "9007199254740993"}

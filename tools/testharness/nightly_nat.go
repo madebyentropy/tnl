@@ -24,6 +24,8 @@ func nightlyNATCases() []connectorNATCase {
 		{Name: "nightly-mobility", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "mobility", Fault: "postgres"},
 		{Name: "nightly-degradation", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "degradation", PathSelection: "prefer-direct"},
 		{Name: "nightly-composed", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "composed", PathSelection: "prefer-direct"},
+		{Name: "nightly-concurrent", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "concurrent", PathSelection: "prefer-direct"},
+		{Name: "nightly-regional", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Ingress: true, Exercise: "regional", PathSelection: "prefer-direct"},
 	}
 }
 
@@ -52,6 +54,9 @@ ip route replace default via %s.1.2
 // connector's local interface. control and direct traffic cannot satisfy this.
 func (h *connectorNATLab) switchUplink(ctx context.Context, away bool) error {
 	p := h.prefix
+	if h.testCase.Name == "nightly-concurrent" {
+		return h.switchAccess(ctx, away)
+	}
 	old, next, gateway, source := ".3.10", ".1.10", ".1.2", ".0.2"
 	if away {
 		old, next, gateway, source = next, old, ".3.4", ".0.4"
@@ -68,6 +73,21 @@ func (h *connectorNATLab) switchUplink(ctx context.Context, away bool) error {
 `, p+source, p)); err != nil {
 		return err
 	}
+	if h.testCase.Exercise == "concurrent" {
+		// make before break: preserve the TCP control connection during
+		// the move. both QUIC and WSS take the new uplink together.
+		if away {
+			return h.script(ctx, "connector", fmt.Sprintf(`next=%s
+ip link set dev "$next" up
+ip route add table 101 default via %s dev "$next" src %s
+ip rule add pref 101 ipproto udp lookup 101
+ip rule add pref 102 ipproto tcp dport 8443 lookup 101
+`, connectorNATInterface(p+next), p+gateway, p+next))
+		}
+		return h.script(ctx, "connector", `ip rule del pref 101
+ip rule del pref 102
+ip route flush table 101`)
+	}
 	return h.script(ctx, "connector", fmt.Sprintf(`old=%s
 next=%s
 ip link set dev "$old" down
@@ -77,7 +97,11 @@ ip route replace default via %s dev "$next" src %s
 }
 
 func (h *connectorNATLab) checkHandoff(ctx context.Context, action string) error {
-	stats, err := h.exec(ctx, "infra", "nft", "-j", "list", "table", "inet", "fence")
+	node := "infra"
+	if h.testCase.Name == "nightly-concurrent" {
+		node = "router-a"
+	}
+	stats, err := h.exec(ctx, node, "nft", "-j", "list", "table", "inet", "fence")
 	if err != nil {
 		return err
 	}
@@ -85,7 +109,7 @@ func (h *connectorNATLab) checkHandoff(ctx context.Context, action string) error
 		return err
 	}
 	for _, name := range []string{"relay_a", "relay_b"} {
-		packets, err := h.routerPackets(ctx, "infra", name)
+		packets, err := h.routerPackets(ctx, node, name)
 		if err != nil {
 			return err
 		}
@@ -93,13 +117,49 @@ func (h *connectorNATLab) checkHandoff(ctx context.Context, action string) error
 			return fmt.Errorf("new uplink did not reach %s", name)
 		}
 	}
-	return h.nft(ctx, "infra", "delete table inet fence\n")
+	if node == "router-a" {
+		return h.nft(ctx, node, "flush chain inet fence topology\ndelete counter inet fence relay_a\ndelete counter inet fence relay_b\n")
+	}
+	return h.nft(ctx, node, "delete table inet fence\n")
+}
+
+// move both directions to a second access network on the same NAT router.
+// the source address is stable, so this tests an interface handoff separately
+// from replacing the authorization of three live streams at once.
+func (h *connectorNATLab) switchAccess(ctx context.Context, away bool) error {
+	p := h.prefix
+	gateway, access := p+".1.2", p+".1.10"
+	reverse := "ip route del " + p + ".1.10/32"
+	if away {
+		gateway, access = p+".3.2", p+".3.10"
+		reverse = "ip route replace " + p + ".1.10/32 via " + access
+		if err := h.script(ctx, "connector", "ip link set dev "+connectorNATInterface(access)+" up"); err != nil {
+			return err
+		}
+	}
+	if err := h.script(ctx, "router-a", fmt.Sprintf(`dev=%s
+%s
+nft -f - <<RULES
+add counter inet fence relay_a
+add counter inet fence relay_b
+add rule inet fence topology iifname "$dev" ip daddr %s.0.10 meta l4proto { tcp, udp } th dport 8443 counter name relay_a
+add rule inet fence topology iifname "$dev" ip daddr %s.0.11 meta l4proto { tcp, udp } th dport 8443 counter name relay_b
+RULES
+`, connectorNATInterface(gateway), reverse, p, p)); err != nil {
+		return err
+	}
+	return h.script(ctx, "connector", fmt.Sprintf("ip route replace default via %s dev %s src %s.1.10", gateway, connectorNATInterface(access), p))
 }
 
 func (h *connectorNATLab) nightlyAction(ctx context.Context, action string) error {
 	switch h.testCase.Exercise {
-	case "handoff":
+	case "regional":
+		return h.regionalAction(ctx, action)
+	case "handoff", "concurrent":
 		switch action {
+		case "limit-upload", "check-limit-upload":
+			step := networkStep{networkCondition: nightlyConditions[4], Seeds: [2]uint32{729185, 729187}}
+			return h.shapePeer(ctx, "limit-upload", step, action == "check-limit-upload")
 		case "uplink-away", "uplink-home":
 			return h.switchUplink(ctx, action == "uplink-away")
 		case "uplink-away-check", "uplink-home-check":
@@ -194,7 +254,7 @@ tc -j -s qdisc show dev "$dev"`)
 		// composed traces shape the uplink, including relay UDP. this keeps
 		// the impairment in force during fallback and source address changes.
 		match := fmt.Sprintf(" match ip dst %s.0.%d/32", h.prefix, 3-side)
-		if h.testCase.Trace.Version == 2 {
+		if h.testCase.Trace != nil && h.testCase.Trace.Version == 2 {
 			match = ""
 		}
 		script := "dev=" + dev + "\n" + netemQueue(shape) + `tc filter replace dev "$dev" protocol ip parent 1: prio 1 u32 match ip protocol 17 0xff` + match + " flowid 1:3\n"

@@ -51,17 +51,18 @@ func (n *connectorNATNetwork) exercise(t *testing.T, ctx context.Context, scenar
 	}
 }
 
-// only the active MTU or excluded-relay rule increments fault_drop.
+func (n *connectorNATNetwork) faultDrops(t *testing.T, ctx context.Context) uint64 {
+	t.Helper()
+	n.apply(t, ctx, "evidence")
+	return natRouterCounters(t, ctx, "router-a")["fault_drop"] + natRouterCounters(t, ctx, "router-b")["fault_drop"]
+}
+
 func (n *connectorNATNetwork) requireDrops(t *testing.T, ctx context.Context, action string, duration time.Duration, exchange func()) {
 	t.Helper()
-	drops := func() uint64 {
-		n.apply(t, ctx, "evidence")
-		return natRouterCounters(t, ctx, "router-a")["fault_drop"] + natRouterCounters(t, ctx, "router-b")["fault_drop"]
-	}
-	before := drops()
+	before := n.faultDrops(t, ctx)
 	n.apply(t, ctx, action)
 	n.progress(t, ctx, action, duration, exchange)
-	if drops() <= before {
+	if n.faultDrops(t, ctx) <= before {
 		t.Fatal("no packets encountered the drop rule", action)
 	}
 }
@@ -77,6 +78,7 @@ type networkInterval struct {
 	FirstReply   time.Duration
 	Complete     bool
 	Paths        [2]peer.ConnectivityState
+	Workloads    map[string]workloadProgress `json:",omitempty"`
 }
 
 func (n *connectorNATNetwork) progress(t *testing.T, ctx context.Context, action string, duration time.Duration, exchange func()) {

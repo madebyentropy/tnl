@@ -49,6 +49,21 @@ Median request to task creation was 5.375 s, creation to image pull 11.954 s,
 image pull 1.624 s and running to first query 2.152 s. Most of the wait
 preceded image pull. Extra CPU did not consistently shorten startup.
 
+### Visitor-triggered start and idle scale-in
+
+In `us-west-2` run `f958acd18047` (0.25 vCPU, 512 MiB), the first
+authenticated PostgreSQL query took 72.558 s and HTTPS took 73.378 s.
+Two `Wake` samples produced one increase from zero to one. The first sample
+preceded the scaling action by 42.702 s. This is one observation, not a
+latency bound.
+
+The last nonzero `PeakVisitors` sample was in the 20:58 UTC minute. The next
+18 minutes reported zero visitors, with the task still using about 9–10% CPU
+and 6% memory. Application Auto Scaling set desired capacity to zero at
+21:16:55 UTC, about 19½ minutes after the last test connections closed.
+ECS reported zero running tasks during `STOPPING`. The fixture checked for
+withdrawal too early, so this run did not measure the second start.
+
 ## Capacity
 
 The last task in a direct run uses a lab-only health probe to sample process

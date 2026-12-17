@@ -384,6 +384,13 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 	if err := f.inspect.QueryRowContext(ctx, `SELECT id FROM control.publisher_activations`).Scan(&wake); err != nil {
 		t.Fatal("missing initial activation", err)
 	}
+	var lastTask string
+	if err := f.inspect.QueryRowContext(ctx, `SELECT p.compute_id FROM control.service_runs r
+		JOIN control.integration_publishers p USING(publisher_identity_id)
+		WHERE r.service_id=$1 AND r.state='ready' AND r.healthy AND r.closed_at IS NULL
+		AND p.lease_expires_at>clock_timestamp()`, svc.Id).Scan(&lastTask); err != nil {
+		t.Fatal("read last serving task", err)
+	}
 	labWait(t, 24*time.Minute, "idle scale to zero", func(ctx context.Context) (bool, error) {
 		out, err := client.DescribeServices(ctx, &ecs.DescribeServicesInput{Cluster: &name, Services: []string{name}})
 		if err != nil || len(out.Services) != 1 {
@@ -392,11 +399,18 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 		s := out.Services[0]
 		return s.DesiredCount == 0 && s.PendingCount == 0 && s.RunningCount == 0, nil
 	})
+	// ECS stops counting a task as running when it enters STOPPING. the
+	// publisher handles SIGTERM then, and the connector learns on renewal.
+	t.Log("ECS reported zero running tasks after", time.Since(idle))
 	select {
-	case <-warning:
-	default:
+	case until := <-warning:
+		t.Log("idle connector observed withdrawal with", time.Until(until), "remaining")
+	case <-time.After(90 * time.Second):
 		t.Fatal("idle connector did not observe scale-in withdrawal")
+	case <-ctx.Done():
+		t.Fatal(context.Cause(ctx))
 	}
+	waitLabTaskStopped(t, cfg, name, lastTask)
 	t.Log("idle scale to zero in", time.Since(idle))
 	startLabRollout(t, client, name)
 	waitLabService(t, cfg, name, 0)

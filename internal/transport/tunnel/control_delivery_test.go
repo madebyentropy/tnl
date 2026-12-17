@@ -231,3 +231,36 @@ func TestControlDeliveryACKClockRetainsBudgetAndAuthority(t *testing.T) {
 		})
 	}
 }
+
+func TestControlDeliveryRecoveryOnlyCoversInterruptedACKs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate ControlDelivery
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		decision := make(chan error, 1)
+		first := deliveryACK(t, &gate, ctx, decision)
+		time.Sleep(3 * time.Second)
+		handoff := func() {
+			t.Helper()
+			if err := gate.Suspend(time.Now().Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if err := gate.Resume(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// an entire handoff can finish before a waiter runs again.
+		handoff()
+		started := time.Now()
+		next := deliveryACK(t, &gate, ctx, make(chan error))
+		time.Sleep(10 * time.Second)
+		handoff()
+		decision <- nil
+		if result := <-first; result.err != nil {
+			t.Fatal("lost the interrupted permission exchange", result)
+		}
+		if result := <-next; result.shared || !errors.Is(result.err, context.DeadlineExceeded) || time.Since(started) != 10*time.Second {
+			t.Fatal("a later exchange borrowed the first recovery window", result)
+		}
+	})
+}

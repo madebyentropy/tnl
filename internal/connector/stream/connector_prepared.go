@@ -65,7 +65,10 @@ type permissionUsable struct {
 	acknowledged tunnelv1.ConnectorPermissionUpdate
 }
 type permissionQueued struct{ wait chan struct{} }
-type permissionRenewing struct{ wait chan struct{} }
+type permissionRenewing struct {
+	wait       chan struct{}
+	superseded bool
+}
 type permissionDenied struct{}
 
 func (permissionUsable) preparedPermissionPhase()   {}
@@ -406,7 +409,12 @@ func (p *PreparedConnector) suspendPermission() error {
 	if p.closedLocked() || p.ctx.Err() != nil || p.permissionDeniedLocked() || !p.permissionUntil.IsZero() && !p.permissionUntil.After(time.Now()) {
 		return ErrServiceConnection
 	}
-	if p.permissionWaitLocked() == nil {
+	if renewing, ok := p.permission.(permissionRenewing); ok {
+		// the publisher may already have accepted this proof on the old
+		// binding. its delayed ACK cannot authorize the next binding.
+		renewing.superseded = true
+		p.permission = renewing
+	} else if p.permissionWaitLocked() == nil {
 		p.permission = permissionQueued{wait: make(chan struct{})}
 	}
 	p.startPermissionWorkerLocked()
@@ -527,6 +535,9 @@ func (p *PreparedConnector) renewPermission(ctx context.Context, renewal prepare
 	p.mu.Lock()
 	if err == nil && !p.permissionUntil.IsZero() && !p.permissionUntil.After(time.Now()) {
 		err = context.DeadlineExceeded
+	}
+	if renewing, ok := p.permission.(permissionRenewing); ok && renewing.superseded && err == nil {
+		err = tunnel.ErrConnectorPermissionStale
 	}
 	if err == nil {
 		if !renewal.until.After(time.Now()) {

@@ -3,8 +3,6 @@ package service
 import (
 	"context"
 	"io"
-	"net"
-	"sync"
 	"testing"
 	"time"
 
@@ -12,23 +10,18 @@ import (
 )
 
 func TestConnectorTerminalAbortActiveTLSWithoutPriorStreamClose(t *testing.T) {
+	testConnectorTerminalAbortTLS(t, true)
+}
+
+func TestConnectorTerminalAbortImmediatelyAfterHandshake(t *testing.T) {
+	testConnectorTerminalAbortTLS(t, false)
+}
+
+func testConnectorTerminalAbortTLS(t *testing.T, echo bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	target, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workers sync.WaitGroup
-	t.Cleanup(func() { _ = target.Close(); workers.Wait() })
-	workers.Go(func() {
-		conn, err := target.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = io.Copy(conn, conn)
-	})
-	_, p, verification, opening, _ := connectorPeerFixture(t, target.Addr().String())
+	_, p, verification, opening, _ := connectorPeerFixture(t, permissionEchoTarget(t))
 	control := newModeledConnectorTerminal(t, p)
 	client, server := connectorInnerPair(t, ctx, verification)
 	raw, err := client.OpenStream(ctx)
@@ -56,12 +49,16 @@ func TestConnectorTerminalAbortActiveTLSWithoutPriorStreamClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	secured := connectorVisitorTLS(raw, verification, entry.VisitorConnectionID)
-	if _, err := io.WriteString(secured, "active"); err != nil {
+	if echo {
+		if _, err := io.WriteString(secured, "active"); err != nil {
+			t.Fatal(err)
+		}
+		reply := make([]byte, len("active"))
+		if _, err := io.ReadFull(secured, reply); err != nil || string(reply) != "active" {
+			t.Fatal("real publisher visitor TLS and target were not active", err)
+		}
+	} else if err := secured.HandshakeContext(ctx); err != nil {
 		t.Fatal(err)
-	}
-	echo := make([]byte, len("active"))
-	if _, err := io.ReadFull(secured, echo); err != nil || string(echo) != "active" {
-		t.Fatal("real publisher visitor TLS and target were not active", err)
 	}
 	// no connector reset, close-notify, or physical close precedes Abort.
 	key := tunnelv1.ConnectorVisitorTerminalKey{VisitorConnectionID: entry.VisitorConnectionID, DeliveryGeneration: entry.DeliveryGeneration}

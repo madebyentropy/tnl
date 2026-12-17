@@ -7,58 +7,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/failure"
 )
 
-// reproduce #109's deployment writer protocol with its unchanged helpers.
-// this checks lock compatibility, not an actual previous serving binary.
-func stagePreviousDeploymentRevocation(ctx context.Context, f deploymentRevocationRunFixture) (_ pgx.Tx, retErr error) {
-	d := f.database
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if retErr != nil {
-			rollback(ctx, tx, "previous deployment revocation", &retErr)()
-		}
-	}()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, f.scope, f.now, deploymentMutation)
-	if err != nil {
-		return nil, err
-	}
-	q := controlstatedb.New(tx)
-	deployment, err := q.LockDeployment(ctx, controlstatedb.LockDeploymentParams{
-		TeamID: f.scope.TeamID, ProjectKey: f.scope.ProjectKey, Selector: f.replica.member.DeploymentID})
-	if err != nil {
-		return nil, err
-	}
-	if !access.deploymentAllowed(deployment.ID) {
-		return nil, ErrDeploymentNotFound
-	}
-	publisher := f.replica.member.PublisherIdentityID
-	if err := access.publisherAllowed(ctx, q, publisher); err != nil {
-		return nil, err
-	}
-	if _, err := q.GetDeploymentPublisherStatus(ctx,
-		controlstatedb.GetDeploymentPublisherStatusParams{DeploymentID: deployment.ID, PublisherID: publisher}); err != nil {
-		return nil, err
-	}
-	if err := access.setAuditActor(ctx, tx); err != nil {
-		return nil, err
-	}
-	if err := lockPublisherPublications(ctx, tx, f.scope.TeamID, publisher, ""); err != nil {
-		return nil, err
-	}
-	if err := d.lockDeploymentMutation(ctx, tx, access); err != nil {
-		return nil, err
-	}
-	person, _ := access.auditActor()
-	if err := revokePublisherIdentity(ctx, tx, q, f.scope.TeamID, publisher, person, f.now); err != nil {
-		return nil, err
-	}
-	return tx, nil
+// previous controls can revoke the identity, but have no deployment
+// membership for a disposable process.
+func stagePreviousDeploymentRevocation(ctx context.Context, f deploymentRevocationRunFixture) (pgx.Tx, error) {
+	return stagePreviousPublisherRevocation(ctx, f.database, servicePublicationFixture{
+		service: ServiceRecord{TeamID: f.scope.TeamID}, publisher: f.replica.PublisherIdentity, now: f.now,
+	}, "identity", f.owner)
 }
 
 func TestIntegrationDeploymentPublisherRevocationExcludesPreviousWriter(t *testing.T) {
@@ -75,8 +32,7 @@ func TestIntegrationDeploymentPublisherRevocationExcludesPreviousWriter(t *testi
 				done := make(chan error, 1)
 				startCurrent := func() {
 					workers.Go(func() {
-						done <- caller.RevokeDeploymentPublisher(ctx, f.scope, f.replica.member.DeploymentID,
-							f.replica.member.PublisherIdentityID, f.now)
+						done <- f.revoke(ctx, caller)
 					})
 				}
 				if order == "current-first" {
@@ -136,9 +92,8 @@ func TestIntegrationDeploymentPublisherRevocationExcludesPreviousWriter(t *testi
 					f.run.RunNumber, f.run.Token, f.now); !failure.Only(err, ErrServiceAccess) {
 					t.Fatal("overlapping writers retained affected service-run authority", err)
 				}
-				if _, err := caller.GetDeploymentPublisherAssignments(ctx, f.replica.lease.AccessToken,
-					f.now); !failure.Only(err, ErrDeploymentPublisher) {
-					t.Fatal("overlapping writers retained the deployment lease", err)
+				if _, err := caller.AssignedEnvironment(ctx, f.replica.Token, f.now); !failure.Only(err, ErrPublisherIdentity) {
+					t.Fatal("overlapping writers retained assignment access", err)
 				}
 				workers.Wait()
 			})

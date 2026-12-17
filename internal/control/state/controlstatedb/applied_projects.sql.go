@@ -11,29 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const acknowledgeDeploymentPublisherConfiguration = `-- name: AcknowledgeDeploymentPublisherConfiguration :exec
-UPDATE control.deployment_publisher_members
-SET observed_revision=$1, healthy=$2, acknowledged_at=$3
-WHERE publisher_identity_id=$4
-`
-
-type AcknowledgeDeploymentPublisherConfigurationParams struct {
-	Revision            int64
-	Healthy             bool
-	AcknowledgedAt      pgtype.Timestamptz
-	PublisherIdentityID string
-}
-
-func (q *Queries) AcknowledgeDeploymentPublisherConfiguration(ctx context.Context, arg AcknowledgeDeploymentPublisherConfigurationParams) error {
-	_, err := q.db.Exec(ctx, acknowledgeDeploymentPublisherConfiguration,
-		arg.Revision,
-		arg.Healthy,
-		arg.AcknowledgedAt,
-		arg.PublisherIdentityID,
-	)
-	return err
-}
-
 const getDeploymentServiceConfiguration = `-- name: GetDeploymentServiceConfiguration :one
 SELECT deployment.ownership, deployment.id, deployment.team_id, deployment.project_key, deployment.name, deployment.description, deployment.domain_id, deployment.namespace, deployment.revision, deployment.configuration_hash, deployment.configuration_ciphertext, deployment.storage_key_id, deployment.create_principal_id, deployment.create_idempotency_key, deployment.create_request_digest, deployment.deleted_at,binding.service FROM control.applied_project_services binding
 JOIN control.deployments deployment ON deployment.id=binding.deployment_id AND deployment.deleted_at IS NULL

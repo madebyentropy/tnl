@@ -85,7 +85,9 @@ BEGIN
         AND (domain.kind='managed' OR domain.team_id=service.team_id)));
     IF NOT FOUND THEN RETURN; END IF;
 
-    IF binding.environment_id IS NOT NULL OR binding.integration_publisher IS NOT NULL THEN
+    -- a staged environment with no assignment has no publisher. an exact
+    -- service grant from an earlier deployment cannot fill that gap.
+    IF binding.deployment_id IS NOT NULL OR binding.integration_publisher IS NOT NULL THEN
         RETURN QUERY SELECT LEAST(binding.deadline,scope.valid_until)
         FROM control.integration_publisher_environment(selected_publisher_id,selected_grant_id,at_time) scope
         WHERE scope.environment_id=binding.environment_id AND binding.ownership='team'
@@ -100,11 +102,6 @@ BEGIN
         RETURN QUERY SELECT binding.deadline
         WHERE binding.granted_service_id=selected_service_id
             AND binding.protocol=ANY(binding.granted_protocols)
-            -- an independent service grant cannot publish a staged target.
-            AND (binding.deployment_id IS NULL OR EXISTS(
-                SELECT 1 FROM control.deployment_publisher_service_grants previous
-                WHERE previous.deployment_id=binding.deployment_id AND previous.publisher_identity_id=selected_publisher_id
-                  AND previous.grant_id=selected_grant_id))
             AND NOT EXISTS(SELECT 1 FROM control.publisher_namespace_allocations allocation WHERE allocation.service_id=selected_service_id);
     ELSIF binding.grant_kind='namespace' THEN
         RETURN QUERY SELECT binding.deadline

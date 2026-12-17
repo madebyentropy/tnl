@@ -271,27 +271,27 @@ func TestIntegrationDeploymentManagementPublisherIsolation(t *testing.T) {
 		t.Fatal("another machine recovered the first machine's setup secret", err)
 	}
 	runtime.AccessToken = access.Token
-	dbPublisher := enrollAppliedDeployment(t, d, r, enrollment, now)
+	dbPublisher, _ := historicalDeploymentMember(t, d, enrollment, now)
 	setup.IdempotencyKey, setup.Services = "broader", []string{"db", "web"}
 	wideEnrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), setup)
 	if err != nil {
 		t.Fatal(err)
 	}
-	widePublisher := enrollAppliedDeployment(t, d, r, wideEnrollment, now)
+	widePublisher, _ := historicalDeploymentMember(t, d, wideEnrollment, now)
 	listed, err := d.ListDeploymentPublishers(t.Context(), runtime.DeploymentScope, "production", "", 1)
-	if err != nil || len(listed) != 1 || listed[0].PublisherIdentityID != dbPublisher.member.PublisherIdentityID {
+	if err != nil || len(listed) != 1 || listed[0].PublisherIdentityID != dbPublisher.PublisherIdentityID {
 		t.Fatal("publisher page included broader approval", listed, err)
 	}
-	if _, err = d.GetDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", widePublisher.member.PublisherIdentityID); !errors.Is(err, ErrDeploymentPublisherNotFound) {
+	if _, err = d.GetDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", widePublisher.PublisherIdentityID); !errors.Is(err, ErrDeploymentPublisherNotFound) {
 		t.Fatal("read exposed broader publisher", err)
 	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", widePublisher.member.PublisherIdentityID, now); !errors.Is(err, ErrDeploymentPublisherNotFound) {
+	if err = d.RevokeDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", widePublisher.PublisherIdentityID, now); !errors.Is(err, ErrDeploymentPublisherNotFound) {
 		t.Fatal("revoked broader publisher", err)
 	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", dbPublisher.member.PublisherIdentityID, now); err != nil {
+	if err = d.RevokeDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", dbPublisher.PublisherIdentityID, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(t.Context(), widePublisher.lease.AccessToken, now); err != nil {
+	if wide, err := d.GetDeploymentPublisher(t.Context(), setup.DeploymentScope, "production", widePublisher.PublisherIdentityID); err != nil || wide.RevokedAt != nil {
 		t.Fatal("narrow revocation disturbed sibling", err)
 	}
 	// revoking the backend leaves separately enrolled publisher identities alone.
@@ -301,7 +301,7 @@ func TestIntegrationDeploymentManagementPublisherIsolation(t *testing.T) {
 	if _, err = d.GetDeployment(t.Context(), runtime.DeploymentScope, "production"); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("revoked backend retained management access", err)
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(t.Context(), widePublisher.lease.AccessToken, now); err != nil {
+	if wide, err := d.GetDeploymentPublisher(t.Context(), setup.DeploymentScope, "production", widePublisher.PublisherIdentityID); err != nil || wide.RevokedAt != nil {
 		t.Fatal("backend revocation retired an installed publisher", err)
 	}
 	if _, err = d.RegisterDeploymentCredential(t.Context(), request); err != nil {
@@ -405,7 +405,7 @@ func TestIntegrationDeploymentManagementRevocationDuringLockWait(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+			replica, _ := historicalDeploymentMember(t, d, enrollment, now)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			workers := newIntegrationWorkers(t, cancel)
 			defer workers.stop()
@@ -442,9 +442,9 @@ func TestIntegrationDeploymentManagementRevocationDuringLockWait(t *testing.T) {
 				case "publisher-list":
 					_, err = d.ListDeploymentPublishers(ctx, scope, deployment.ID, "", 100)
 				case "publisher-get":
-					_, err = d.GetDeploymentPublisher(ctx, scope, deployment.ID, replica.member.PublisherIdentityID)
+					_, err = d.GetDeploymentPublisher(ctx, scope, deployment.ID, replica.PublisherIdentityID)
 				case "publisher-revoke":
-					err = d.RevokeDeploymentPublisher(ctx, scope, deployment.ID, replica.member.PublisherIdentityID, now)
+					err = d.RevokeDeploymentPublisher(ctx, scope, deployment.ID, replica.PublisherIdentityID, now)
 				}
 				done <- err
 			})
@@ -466,7 +466,7 @@ func TestIntegrationDeploymentManagementRevocationDuringLockWait(t *testing.T) {
 			if err = d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_enrollments WHERE deployment_id=$1`, deployment.ID).Scan(&count); err != nil || count != 1 {
 				t.Fatal("denied setup committed authority", count, err)
 			}
-			if _, err = d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now); err != nil {
+			if sibling, err := d.GetDeploymentPublisher(ctx, request.DeploymentScope, deployment.ID, replica.PublisherIdentityID); err != nil || sibling.RevokedAt != nil {
 				t.Fatal("denied revocation changed installed publisher", err)
 			}
 		})

@@ -2,42 +2,42 @@ package state
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-// one enrollment on two control processes retains its exact budget. log
-// redemption and mass revocation separately; cleanup is not startup latency.
+// both control processes enforce one project limit. measure registration
+// and mass revocation separately; cleanup is not startup latency.
 func TestLoadSharedDeploymentEnrollment(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierDatabaseLoad)
 	if *loadPublicURLs < 2 || int64(*loadPublicURLs) > 2147483647 || *loadDelay < 0 || *loadDelay > 50*time.Millisecond {
-		t.Fatal("invalid enrollment workload size or delay")
+		t.Fatal("invalid registration workload size or delay")
 	}
-	d, now, _, _ := newPublishRunPrerequisites(t)
-	_, request := deploymentPublisherRequest(t, d, now)
-	request.MaxMembers = *loadPublicURLs
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), request)
+	env := newDeploymentPublicationFixture(t)
+	d, now, r := env.d, env.now, env.project
+	team, err := d.GetTeam(t.Context(), r.ActorID, r.TeamID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &controlLoadFixture{database: d, now: now, routes: *loadPublicURLs, delay: *loadDelay}
 	f.openControls(t)
-	keys := make([]publisherproof.PublicKey, f.routes+1)
-	for index := range keys {
-		public, _, err := publisherproof.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		keys[index] = public
+	for _, control := range f.controls {
+		control.ConfigureProjectPublisherLimits(map[string]int{r.TeamID + "/" + r.ProjectKey: f.routes})
 	}
-	members := make([]DeploymentPublisherIdentity, f.routes)
+	proofs := make([]VerifiedPublisher, f.routes+1)
+	for index := range proofs {
+		proofs[index], _ = testPublisherProof(t, env.host.installation, env.host.integration.ID, fmt.Sprintf("app-%d", index), now)
+		proofs[index].App = &controlv1.IntegrationAppSelection{Team: team.DisplayName, Project: r.ProjectKey, Environment: r.Deployment}
+	}
+	members := make([]IntegrationPublisher, f.routes)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	f.startMetrics(t)
@@ -55,7 +55,7 @@ func TestLoadSharedDeploymentEnrollment(t *testing.T) {
 					return
 				}
 				call, stop := context.WithTimeout(ctx, 20*time.Second)
-				member, err := f.controls[worker%2].RedeemDeploymentPublisherEnrollment(call, enrollment.Key, keys[index], now)
+				member, err := f.controls[worker%2].RegisterIntegrationPublisher(call, proofs[index], now)
 				stop()
 				if err != nil {
 					failures <- err
@@ -71,33 +71,36 @@ func TestLoadSharedDeploymentEnrollment(t *testing.T) {
 	for err := range failures {
 		t.Error(err)
 	}
-	t.Logf("phase=enroll publishers=%d workers=32 elapsed=%s", len(members), time.Since(started))
+	t.Logf("phase=register publishers=%d workers=32 elapsed=%s", len(members), time.Since(started))
 	f.logStats(t)
 	for _, member := range members {
-		if member.PublisherIdentityID == "" || member.DeploymentID != enrollment.DeploymentID {
-			t.Fatal("enrollment omitted an exact member")
+		if member.ID == "" || len(member.Assignments) != 1 || member.Assignments[0].EnvironmentID != env.production.ID {
+			t.Fatal("registration omitted its selected environment")
 		}
 	}
-	// retry an enrolled key at a full budget, then reject a fresh key. a lost
-	// reply must not consume another slot or bypass max_members.
-	replayed, err := f.controls[1].RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, keys[0], now)
-	if err != nil || replayed != members[0] {
-		t.Fatal("full-budget replay changed the enrolled member", err)
+	// a lost reply can be retried at capacity without consuming another place.
+	replayed, err := f.controls[1].RegisterIntegrationPublisher(ctx, proofs[0], now)
+	first := members[0]
+	if err != nil || replayed.ID != first.ID || replayed.KeyID != first.KeyID || replayed.DisplayID != first.DisplayID ||
+		!replayed.ExpiresAt.Equal(first.ExpiresAt) || !slices.Equal(replayed.Assignments, first.Assignments) {
+		t.Fatal("full-budget replay changed the publisher", err)
 	}
-	if _, err := f.controls[0].RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, keys[len(members)], now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("enrollment exceeded max_members", err)
+	if _, err := f.controls[0].RegisterIntegrationPublisher(ctx, proofs[len(members)], now); !errors.Is(err, ErrProjectPublisherLimit) {
+		t.Fatal("registration exceeded the project limit", err)
 	}
 	var count int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_members WHERE enrollment_id=$1`,
-		enrollment.ID).Scan(&count); err != nil || count != len(members) {
-		t.Fatal("durable enrollment budget changed", count, err)
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.integration_publishers WHERE integration_id=$1`,
+		env.host.integration.ID).Scan(&count); err != nil || count != len(members) {
+		t.Fatal("durable publisher count changed", count, err)
 	}
 	for index, member := range members {
 		var matches bool
-		if err := d.pool.QueryRow(ctx, `SELECT enrollment_id=$2 AND deployment_id=$3 AND public_key=$4
-			FROM control.deployment_publisher_members WHERE publisher_identity_id=$1`,
-			member.PublisherIdentityID, enrollment.ID, enrollment.DeploymentID, []byte(keys[index])).Scan(&matches); err != nil || !matches {
-			t.Fatal("enrollment changed an exact key or binding", index, err)
+		if err := d.pool.QueryRow(ctx, `SELECT p.integration_id=$2 AND p.app_assignment_id=$3 AND k.public_key=$4 AND s.grant_id=$5
+			FROM control.integration_publishers p JOIN control.publisher_identity_keys k ON k.id=p.key_id
+			JOIN control.integration_publisher_scopes s ON s.publisher_identity_id=p.publisher_identity_id AND s.assignment_id=p.app_assignment_id
+			WHERE p.publisher_identity_id=$1`,
+			member.ID, env.host.integration.ID, member.Assignments[0].ID, []byte(proofs[index].PublicKey), member.Assignments[0].GrantID).Scan(&matches); err != nil || !matches {
+			t.Fatal("registration changed an exact key or binding", index, err)
 		}
 	}
 	f.startMetrics(t)
@@ -112,8 +115,7 @@ func TestLoadSharedDeploymentEnrollment(t *testing.T) {
 					return
 				}
 				call, stop := context.WithTimeout(ctx, 20*time.Second)
-				err := f.controls[worker%2].RevokeDeploymentPublisher(call, request.DeploymentScope,
-					enrollment.DeploymentID, members[index].PublisherIdentityID, now)
+				err := f.controls[worker%2].RevokePublisherIdentity(call, r.TeamID, members[index].ID, r.ActorID, now)
 				stop()
 				if err != nil {
 					failures <- err
@@ -129,9 +131,12 @@ func TestLoadSharedDeploymentEnrollment(t *testing.T) {
 	}
 	t.Logf("phase=revoke publishers=%d workers=16 elapsed=%s", len(members), time.Since(started))
 	f.logStats(t)
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_members member
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.integration_publishers member
 		JOIN control.publisher_identities publisher ON publisher.id=member.publisher_identity_id
-		WHERE member.enrollment_id=$1 AND publisher.revoked_at IS NOT NULL`, enrollment.ID).Scan(&count); err != nil || count != len(members) {
-		t.Fatal("revocation did not fence every enrolled member", count, err)
+		WHERE member.integration_id=$1 AND publisher.revoked_at IS NOT NULL`, env.host.integration.ID).Scan(&count); err != nil || count != len(members) {
+		t.Fatal("revocation did not fence every registered process", count, err)
+	}
+	if _, err := f.controls[0].RegisterIntegrationPublisher(ctx, proofs[len(members)], now); err != nil {
+		t.Fatal("revocation did not free project capacity", err)
 	}
 }

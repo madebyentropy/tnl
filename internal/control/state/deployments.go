@@ -156,6 +156,7 @@ func commitDeployment(ctx context.Context, tx pgx.Tx, scope DeploymentScope, clo
 }
 
 func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentRequest) (result Deployment, retErr error) {
+	clock := newAuthorizationClock(r.Now)
 	if !naming.ValidServiceName(r.Name) || r.Name == "local" || !validIdempotencyKey(r.IdempotencyKey) || len(r.Targets) == 0 {
 		return result, ErrProjectConfigurationInvalid
 	}
@@ -172,7 +173,7 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 		return result, err
 	}
 	defer rollback(ctx, tx, "create deployment", &retErr)()
-	access, project, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, r.Now, deploymentMutation)
+	access, project, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, clock, deploymentMutation)
 	if err != nil {
 		return result, err
 	}
@@ -298,6 +299,7 @@ func deploymentTargets(ctx context.Context, q *controlstatedb.Queries, scope Dep
 // updates replace only addresses and target trust for selected saved bindings.
 // omitted services, hostname ownership, access, and HTTP policy stay unchanged.
 func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentRequest) (result Deployment, retErr error) {
+	clock := newAuthorizationClock(r.Now)
 	if r.ExpectedRevision < 1 || r.ExpectedRevision == 1<<63-1 || len(r.Targets) == 0 {
 		return result, ErrProjectConfigurationInvalid
 	}
@@ -306,7 +308,7 @@ func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentReque
 		return result, err
 	}
 	defer rollback(ctx, tx, "update deployment", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, r.Now, deploymentMutation)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, clock, deploymentMutation)
 	if err != nil {
 		return result, err
 	}
@@ -408,7 +410,7 @@ func (d *Database) GetDeployment(ctx context.Context, scope DeploymentScope, sel
 		return result, err
 	}
 	defer rollback(ctx, tx, "get deployment", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, time.Now(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, newAuthorizationClock(time.Now()), deploymentRead)
 	if err != nil {
 		return result, err
 	}
@@ -435,7 +437,7 @@ func (d *Database) ListDeployments(ctx context.Context, scope DeploymentScope, a
 		return nil, err
 	}
 	defer rollback(ctx, tx, "list deployments", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, time.Now(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, newAuthorizationClock(time.Now()), deploymentRead)
 	if err != nil {
 		return nil, err
 	}
@@ -461,6 +463,7 @@ func (d *Database) ListDeployments(ctx context.Context, scope DeploymentScope, a
 }
 
 func (d *Database) DeleteDeployment(ctx context.Context, scope DeploymentScope, selector string, expected int64, now time.Time) (retErr error) {
+	clock := newAuthorizationClock(now)
 	if expected < 1 {
 		return ErrProjectConfigurationInvalid
 	}
@@ -469,7 +472,7 @@ func (d *Database) DeleteDeployment(ctx context.Context, scope DeploymentScope, 
 		return err
 	}
 	defer rollback(ctx, tx, "delete deployment", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, now, deploymentMutation)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, clock, deploymentMutation)
 	if err != nil {
 		return err
 	}

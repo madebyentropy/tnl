@@ -16,7 +16,7 @@ func TestIntegrationDeploymentPublisherRevocationRechecksPublicationInventory(t 
 			f := newDeploymentRevocationRunFixture(t, machine, "db", "web")
 			d := f.database
 			var assignment DeploymentPublisherServiceAssignment
-			for _, selected := range f.replica.assignments.Services {
+			for _, selected := range f.replica.Services {
 				if selected.Service == "web" {
 					assignment = selected
 				}
@@ -24,7 +24,7 @@ func TestIntegrationDeploymentPublisherRevocationRechecksPublicationInventory(t 
 			if assignment.ServiceID == "" {
 				t.Fatal("fixture did not capture its second service")
 			}
-			access := deploymentAssignmentAccess(t, d, f.replica, assignment, f.now)
+			access := f.replica.PublisherAccess
 			caller, trace := openAuditAuthorityReader(t, servicePublicationFixture{database: d})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -52,16 +52,17 @@ func TestIntegrationDeploymentPublisherRevocationRechecksPublicationInventory(t 
 			gatePID := int32(gate.Conn().PgConn().PID())
 			preparePID := waitForPostgresBlock(t, ctx, d, gatePID, prepared)
 			workers.Go(func() {
-				revoked <- caller.RevokeDeploymentPublisher(ctx, f.scope, f.replica.member.DeploymentID,
-					f.replica.member.PublisherIdentityID, f.now)
+				revoked <- f.revoke(ctx, caller)
 			})
 			revokePID := waitForSiblingRevocationBlock(t, ctx, d, gatePID, preparePID, revoked)
 			var query string
 			if err := d.pool.QueryRow(ctx, `SELECT query FROM pg_stat_activity WHERE pid=$1`, revokePID).Scan(&query); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasPrefix(query, "-- name: LockPublisherIdentity ") || trace.begins.Load() != 1 {
-				t.Fatal("deployment revocation did not wait at preparation's publisher FK fence", query, trace.begins.Load())
+			// deletion locks the environment's service parents directly. an
+			// identity revocation observes new parents at the publisher fence.
+			if !machine && !strings.HasPrefix(query, "-- name: LockPublisherIdentity ") || trace.begins.Load() != 1 {
+				t.Fatal("unexpected revocation wait", query, trace.begins.Load())
 			}
 			if err := gate.Commit(ctx); err != nil {
 				t.Fatal(err)
@@ -73,7 +74,7 @@ func TestIntegrationDeploymentPublisherRevocationRechecksPublicationInventory(t 
 				t.Fatal("deployment revocation did not settle the fresh inventory", err)
 			}
 			attempts := trace.begins.Load()
-			if attempts != 2 {
+			if machine && attempts != 1 || !machine && attempts != 2 {
 				t.Fatal("deployment revocation missed or unnecessarily repeated its changed inventory", attempts)
 			}
 			for _, run := range []string{f.run.RunID, preparation.RunID} {
@@ -88,7 +89,7 @@ func TestIntegrationDeploymentPublisherRevocationRechecksPublicationInventory(t 
 				t.Fatal("revoked deployment publisher started its concurrent preparation", err)
 			}
 			workers.Wait()
-			t.Logf("machine=%t publisher_fk_wait=true transaction_attempts=%d", machine, attempts)
+			t.Logf("machine=%t transaction_attempts=%d", machine, attempts)
 		})
 	}
 }

@@ -233,8 +233,9 @@ type deploymentAccess struct {
 	expiresAt                     time.Time
 }
 
-func (d *Database) lockDeploymentAccess(ctx context.Context, tx pgx.Tx, scope DeploymentScope, now time.Time, mode deploymentLockMode) (access deploymentAccess, project controlstatedb.ControlAppliedProject, err error) {
-	access = deploymentAccess{scope: scope, clock: newAuthorizationClock(now), actorID: scope.ActorID, principalID: scope.ActorID, mode: mode}
+// mutations start their clock before waiting for a database connection.
+func (d *Database) lockDeploymentAccess(ctx context.Context, tx pgx.Tx, scope DeploymentScope, clock authorizationClock, mode deploymentLockMode) (access deploymentAccess, project controlstatedb.ControlAppliedProject, err error) {
+	access = deploymentAccess{scope: scope, clock: clock, actorID: scope.ActorID, principalID: scope.ActorID, mode: mode}
 	if scope.AccessToken == "" {
 		project, err = lockDeploymentManager(ctx, tx, scope, mode)
 		return access, project, err

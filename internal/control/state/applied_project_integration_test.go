@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -20,7 +19,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func appliedProjectRequest(t *testing.T, d *Database, now time.Time) ApplyProjectConfigurationRequest {
@@ -174,58 +172,6 @@ func TestIntegrationAppliedProjectConcurrencyRollbackAndSource(t *testing.T) {
 			t.Fatalf("local public declaration allocated a shared service: %#v", s)
 		}
 	}
-}
-
-type enrolledDeploymentReplica struct {
-	member      DeploymentPublisherIdentity
-	private     publisherproof.PrivateKey
-	lease       DeploymentPublisherLease
-	assignments DeploymentPublisherAssignments
-}
-
-func enrollAppliedDeployment(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, e DeploymentPublisherEnrollment, now time.Time) enrolledDeploymentReplica {
-	t.Helper()
-	public, key, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), e.Key, public, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	retry, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), e.Key, public, now)
-	if err != nil || retry != m {
-		t.Fatal("same key redemption changed member", err)
-	}
-	assertion, err := publisherproof.Sign(m.PublisherIdentityID, m.KeyID, m.DeploymentID, "https://control.example/v1/deployment-runtime/lease", key, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease, err := d.AcquireDeploymentPublisherLease(t.Context(), m.PublisherIdentityID, m.DeploymentID, assertion, "https://control.example/v1/deployment-runtime/lease", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = d.AcquireDeploymentPublisherLease(t.Context(), m.PublisherIdentityID, m.DeploymentID, assertion, "https://control.example/v1/deployment-runtime/lease", now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatalf("deployment assertion replay: %v", err)
-	}
-	assignments, err := d.GetDeploymentPublisherAssignments(t.Context(), lease.AccessToken, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return enrolledDeploymentReplica{m, key, lease, assignments}
-}
-
-func deploymentAssignmentAccess(t *testing.T, d *Database, replica enrolledDeploymentReplica, a DeploymentPublisherServiceAssignment, now time.Time) PublisherAccess {
-	t.Helper()
-	assertion, err := publisherproof.Sign(replica.member.PublisherIdentityID, replica.member.KeyID, a.GrantID, publisherTestAudience, replica.private, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	access, err := d.ExchangePublisherAssertion(t.Context(), replica.member.PublisherIdentityID, a.GrantID, publisherTestAudience, assertion, "", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return access
 }
 
 func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *testing.T) {

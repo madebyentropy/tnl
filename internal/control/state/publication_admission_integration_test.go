@@ -182,12 +182,12 @@ func TestIntegrationPublicationAdmissionPreservesManagementCredentialDeadline(t 
 	for _, operation := range []string{"enrollment", "revocation"} {
 		t.Run(operation, func(t *testing.T) {
 			d, now, _, _ := newPublishRunPrerequisites(t)
-			project, setup := deploymentPublisherRequest(t, d, now)
+			_, setup := deploymentPublisherRequest(t, d, now)
 			enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), setup)
 			if err != nil {
 				t.Fatal(err)
 			}
-			publisher := enrollAppliedDeployment(t, d, project, enrollment, now)
+			publisher, _ := historicalDeploymentMember(t, d, enrollment, now)
 			registration, private := managementRegistration(t, setup.DeploymentScope, now)
 			credential, err := d.RegisterDeploymentCredential(t.Context(), registration)
 			if err != nil {
@@ -201,7 +201,7 @@ func TestIntegrationPublicationAdmissionPreservesManagementCredentialDeadline(t 
 			defer cancel()
 			scope, key := "deployment-setup", setup.TeamID+"\x00"+setup.ProjectKey+"\x00"+setup.Selector
 			if operation == "revocation" {
-				scope, key = "publisher", publisher.member.PublisherIdentityID
+				scope, key = "publisher", publisher.PublisherIdentityID
 			}
 			hold, err := d.admitPublication(ctx, observability.ControlAdmissionEnrollmentCreate, scope, key)
 			if err != nil {
@@ -217,7 +217,7 @@ func TestIntegrationPublicationAdmissionPreservesManagementCredentialDeadline(t 
 					done <- err
 				} else {
 					done <- d.RevokeDeploymentPublisher(ctx, setup.DeploymentScope, setup.Selector,
-						publisher.member.PublisherIdentityID, setup.Now)
+						publisher.PublisherIdentityID, setup.Now)
 				}
 			})
 			waitForPublicationAdmissionPending(t, ctx, d.publicationAdmission, 1)
@@ -229,7 +229,7 @@ func TestIntegrationPublicationAdmissionPreservesManagementCredentialDeadline(t 
 			var unchanged bool
 			if err := d.pool.QueryRow(ctx, `SELECT revoked_at IS NULL AND
 				(SELECT count(*)=1 FROM control.deployment_publisher_enrollments WHERE deployment_id=$2)
-				FROM control.publisher_identities WHERE id=$1`, publisher.member.PublisherIdentityID, enrollment.DeploymentID).
+				FROM control.publisher_identities WHERE id=$1`, publisher.PublisherIdentityID, enrollment.DeploymentID).
 				Scan(&unchanged); err != nil || !unchanged {
 				t.Fatal("expired queued management call changed durable state", unchanged, err)
 			}

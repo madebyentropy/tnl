@@ -86,11 +86,6 @@ AND EXISTS(SELECT 1 FROM control.applied_project_services binding JOIN control.d
     ON scope.grant_id=approval.grant_id AND scope.capability='manage' AND scope.service=binding.service AND scope.revoked_at IS NULL WHERE binding.deployment_id=deployment.id)
 AND deployment.id COLLATE "C">sqlc.arg(after_id)::text COLLATE "C" ORDER BY deployment.id COLLATE "C" LIMIT sqlc.arg(page_limit);
 
--- name: AcknowledgeDeploymentPublisherConfiguration :exec
-UPDATE control.deployment_publisher_members
-SET observed_revision=sqlc.arg(revision), healthy=sqlc.arg(healthy), acknowledged_at=sqlc.arg(acknowledged_at)
-WHERE publisher_identity_id=sqlc.arg(publisher_identity_id);
-
 -- name: GetLocalProjectService :one
 SELECT local.source_fingerprint, sqlc.embed(s)
 FROM control.local_project_services local

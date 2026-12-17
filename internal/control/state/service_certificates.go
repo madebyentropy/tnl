@@ -53,23 +53,24 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 		}
 	}
 	if scope != service.CertificateHostname {
+		if assignment == "" {
+			return CertificatePlan{}, ErrServiceAccess
+		}
+		// publisher_service_permission above bound this grant to the current
+		// assignment. only a namespace claimed by its environment can be shared.
 		var allowed bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1
-		    FROM control.applied_project_services assignment
-		    JOIN control.deployments g ON g.id=assignment.deployment_id AND g.deleted_at IS NULL
+		    FROM control.integration_assignments a
+		    JOIN control.deployments g ON g.id=a.environment_id AND g.deleted_at IS NULL
 		    JOIN control.service_namespace_claims claim ON claim.deployment_id=g.id
 		      AND claim.namespace=$3 AND claim.domain_id=$5 AND claim.retired_at IS NULL
-		    WHERE assignment.service_id=$1 AND (
-		      EXISTS(SELECT 1 FROM control.integration_publisher_environment($2,$6,$7) current
-		        WHERE current.environment_id=g.id)
-		      OR EXISTS(SELECT 1 FROM control.deployment_publisher_members member
-		        WHERE member.deployment_id=g.id AND member.publisher_identity_id=$2))
+		    WHERE a.id=$2 AND a.revoked_at IS NULL
 		      AND (claim.namespace=g.namespace OR claim.namespace=$4 OR
-		        ($8 AND EXISTS(SELECT 1 FROM control.service_endpoints ep
+		        EXISTS(SELECT 1 FROM control.service_endpoints ep
 		          WHERE ep.deployment_id=g.id AND ep.service_id=$1 AND ep.domain_id=claim.domain_id
-		          AND ep.namespace=claim.namespace AND ep.hostname=$9 AND ep.service_run_id IS NULL
-		          AND ep.retired_at IS NULL))))`,
-			service.ID, publisher, scope, service.RunAliasParent, service.DomainID, grant, now, assignment != "", service.CertificateHostname).Scan(&allowed); err != nil {
+		          AND ep.namespace=claim.namespace AND ep.hostname=$6 AND ep.service_run_id IS NULL
+		          AND ep.retired_at IS NULL)))`,
+			service.ID, assignment, scope, service.RunAliasParent, service.DomainID, service.CertificateHostname).Scan(&allowed); err != nil {
 			return CertificatePlan{}, err
 		}
 		if !allowed {

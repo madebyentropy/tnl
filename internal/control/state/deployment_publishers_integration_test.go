@@ -43,6 +43,24 @@ func deploymentPublisherRequest(t *testing.T, d *Database, now time.Time) (Apply
 	return production, CreateDeploymentPublisherEnrollmentRequest{DeploymentScope: DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, Selector: "production", IdempotencyKey: "setup", Services: []string{"db"}, MaxMembers: 2, Lifetime: time.Hour, Now: now.Add(123456789 * time.Nanosecond)}
 }
 
+// build the records an older control could leave behind. even with the
+// original private key, the member cannot publish an environment.
+func historicalDeploymentMember(t *testing.T, d *Database, e DeploymentPublisherEnrollment, now time.Time) (DeploymentPublisherIdentity, publisherproof.PrivateKey) {
+	t.Helper()
+	public, key, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), e.Key, public, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), e.Key, public, now); err != nil || retry != member {
+		t.Fatal("same key redemption changed member", err)
+	}
+	return member, key
+}
+
 func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) {
 	d, now, _, _ := newPublishRunPrerequisites(t)
 	ctx := t.Context()
@@ -70,11 +88,8 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 			t.Fatal("invalid or foreign binding admitted", names, err)
 		}
 	}
-	a := enrollAppliedDeployment(t, d, r, enrollment, now)
-	b := enrollAppliedDeployment(t, d, r, enrollment, now)
-	if len(a.assignments.Services) != 1 || a.assignments.Services[0].Service != "db" || len(b.assignments.Services) != 1 {
-		t.Fatal("scoped enrollment granted unrelated targets")
-	}
+	a, key := historicalDeploymentMember(t, d, enrollment, now)
+	b, otherKey := historicalDeploymentMember(t, d, enrollment, now)
 	// replay with a new key cannot recover a member from another enrollment in
 	// the same deployment, nor turn its original installation key into wider authority.
 	wider := request
@@ -83,48 +98,59 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, widerEnrollment.Key, a.private.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, widerEnrollment.Key, key.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("same public key recovered through another enrollment", err)
 	}
 	if _, err = d.CreateDeploymentPublisherEnrollment(ctx, request); !errors.Is(err, ErrPublisherEnrollment) {
 		t.Fatal("exhausted setup was replaced or recovered as fresh authority", err)
 	}
-	// adding a sibling cannot widen an existing exact grant.
+	// a signed request and the exact grant row were sufficient before
+	// assignments. check the staged environment before and after a push.
+	reject := func(member DeploymentPublisherIdentity, private publisherproof.PrivateKey, revoked bool) {
+		t.Helper()
+		grants, err := controlstatedb.New(d.pool).ListPublisherGrants(ctx, member.PublisherIdentityID)
+		if err != nil || len(grants) != 1 || !grants[0].ServiceID.Valid || grants[0].RevokedAt.Valid != revoked {
+			t.Fatalf("expected one historical exact grant with revoked=%t: %v", revoked, err)
+		}
+		grant := grants[0]
+		service, err := d.GetService(ctx, grant.ServiceID.String, r.ActorID)
+		if err != nil || service.Protocol != "postgres" {
+			t.Fatal("missing historical target", err)
+		}
+		id := PublisherIdentity{ID: member.PublisherIdentityID, KeyID: member.KeyID, GrantID: grant.ID}
+		assertion, err := publisherproof.Sign(id.ID, id.KeyID, id.GrantID, publisherTestAudience, private, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.ExchangePublisherAssertion(ctx, id.ID, id.GrantID, publisherTestAudience, assertion, "", now); !errors.Is(err, ErrPublisherIdentity) {
+			t.Fatal("issued publisher access for a historical enrollment", err)
+		}
+		if _, err := d.GetServiceForPublisher(ctx, service.ID, id, now); !errors.Is(err, ErrServiceAccess) {
+			t.Fatal("historical publisher read the saved service", err)
+		}
+		if _, err := d.PrepareServiceRun(ctx, service.ID, id, "retired", now, ServiceRunRequest{Metadata: service.ServiceMetadata}); !errors.Is(err, ErrServiceAccess) {
+			t.Fatal("historical publisher started a service", err)
+		}
+	}
+	reject(a, key, false)
 	r.Configuration.Services["cache"] = ProjectServiceConfiguration{Protocol: "tcp", Target: "cache.internal:6379"}
 	r.ServiceDeclarations["cache"] = "tcp"
-	db := r.Configuration.Services["db"]
 	updated, err := d.ApplyProjectConfiguration(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assignments, err := d.GetDeploymentPublisherAssignments(ctx, a.lease.AccessToken, now)
-	if err != nil || !reflect.DeepEqual(assignments.Services, a.assignments.Services) {
-		t.Fatal("adding a sibling changed an existing exact grant", err)
-	}
-	assignment := assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, a, assignment, now)
-	prepared, err := d.PrepareServiceRun(ctx, assignment.ServiceID, access.PublisherIdentity, "scoped", now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: "postgres", PublisherPool: true, TrustRevision: assignment.TrustRevision}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, err := d.StartServiceRun(ctx, assignment.ServiceID, prepared.RunID, prepared.RunNumber, access.PublisherIdentity, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := PublisherRuntimeRequest{PublisherIdentityID: a.member.PublisherIdentityID, ScopeID: a.member.DeploymentID, ProcessRunID: strings.Repeat("a", 32), Action: "start", Audience: "https://control.example/v1/publisher-runtime", SourceIP: "8.8.8.8", Now: now}
-	runtime.Assertion, err = publisherproof.Sign(a.member.PublisherIdentityID, a.member.KeyID, publisherproof.RuntimeScope(runtime.ScopeID, runtime.Action, runtime.ProcessRunID, 0), runtime.Audience, a.private, now)
+	reject(a, key, false)
+	runtime := PublisherRuntimeRequest{PublisherIdentityID: a.PublisherIdentityID, ScopeID: a.DeploymentID, ProcessRunID: strings.Repeat("a", 32), Action: "start", Audience: "https://control.example/v1/publisher-runtime", SourceIP: "8.8.8.8", Now: now}
+	runtime.Assertion, err = publisherproof.Sign(a.PublisherIdentityID, a.KeyID, publisherproof.RuntimeScope(runtime.ScopeID, runtime.Action, runtime.ProcessRunID, 0), runtime.Audience, key, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.PublisherRuntime(ctx, runtime); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("historical deployment scope acquired runtime authority", err)
 	}
-	if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, a.lease.AccessToken, assignments.Revision, assignments.ConfigurationHash, true, now); err != nil {
-		t.Fatal(err)
-	}
-	status, err := d.GetDeploymentPublisher(ctx, request.DeploymentScope, "production", a.member.PublisherIdentityID)
-	if err != nil || !status.Healthy || status.Runtime != nil || !reflect.DeepEqual(status.Services, enrollment.Services) {
-		t.Fatal("historical acknowledgement was lost or fabricated a runtime", status, err)
+	status, err := d.GetDeploymentPublisher(ctx, request.DeploymentScope, "production", a.PublisherIdentityID)
+	if err != nil || status.Healthy || status.Runtime != nil || !reflect.DeepEqual(status.Services, enrollment.Services) {
+		t.Fatal("historical membership changed or fabricated a runtime", status, err)
 	}
 	page, err := d.ListDeploymentPublishers(ctx, request.DeploymentScope, "production", "", 1)
 	if err != nil || len(page) != 1 {
@@ -134,31 +160,19 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 	if err != nil || len(next) != 1 || next[0].PublisherIdentityID == page[0].PublisherIdentityID {
 		t.Fatal("publisher pagination repeated or lost an identity", err)
 	}
-	if _, err = d.GetDeploymentPublisher(ctx, request.DeploymentScope, "staging", a.member.PublisherIdentityID); !errors.Is(err, ErrDeploymentPublisherNotFound) {
+	if _, err = d.GetDeploymentPublisher(ctx, request.DeploymentScope, "staging", a.PublisherIdentityID); !errors.Is(err, ErrDeploymentPublisherNotFound) {
 		t.Fatal("publisher observation crossed deployments", err)
 	}
-	if err = d.RevokeDeploymentPublisher(ctx, request.DeploymentScope, "staging", a.member.PublisherIdentityID, now); !errors.Is(err, ErrDeploymentPublisherNotFound) {
+	if err = d.RevokeDeploymentPublisher(ctx, request.DeploymentScope, "staging", a.PublisherIdentityID, now); !errors.Is(err, ErrDeploymentPublisherNotFound) {
 		t.Fatal("publisher revocation crossed deployments", err)
 	}
 	for range 2 {
-		if err = d.RevokeDeploymentPublisher(ctx, request.DeploymentScope, enrollment.DeploymentID, a.member.PublisherIdentityID, now); err != nil {
+		if err = d.RevokeDeploymentPublisher(ctx, request.DeploymentScope, enrollment.DeploymentID, a.PublisherIdentityID, now); err != nil {
 			t.Fatal("exact publisher revocation was not repeatable", err)
 		}
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(ctx, a.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("revocation retained the deployment lease", err)
-	}
-	if _, err = d.AuthenticatePublisherAccess(ctx, access.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("revocation retained exact-service access", err)
-	}
-	var closed bool
-	if err = d.pool.QueryRow(ctx, `SELECT closed_at IS NOT NULL FROM control.service_runs WHERE id=$1`, run.RunID).Scan(&closed); err != nil || !closed {
-		t.Fatal("revocation left the publisher's run open", err)
-	}
-	if _, err = d.GetDeploymentPublisherAssignments(ctx, b.lease.AccessToken, now); err != nil {
-		t.Fatal("revoking one publisher disturbed its sibling", err)
-	}
-	status, err = d.GetDeploymentPublisher(ctx, request.DeploymentScope, "production", a.member.PublisherIdentityID)
+	reject(b, otherKey, false)
+	status, err = d.GetDeploymentPublisher(ctx, request.DeploymentScope, "production", a.PublisherIdentityID)
 	if err != nil || status.RevokedAt == nil || status.Healthy || status.Runtime != nil {
 		t.Fatal("revocation lost the observation or retained healthy status", status, err)
 	}
@@ -167,19 +181,16 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 		t.Fatal("publisher read exposed setup secrets or targets", err)
 	}
 	r.ExpectedRevision = updated.Revision
-	db.Target = "replacement.internal:5432"
-	r.Configuration.Services["db"] = db
-	old := deploymentAssignmentAccess(t, d, b, b.assignments.Services[0], now)
-	if _, err = d.ApplyProjectConfiguration(ctx, r); err != nil {
+	host := pairPublicationHost(t, d, &r)
+	if _, err = d.PushEnvironment(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.AuthenticatePublisherAccess(ctx, old.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("target change retained the old exact grant", err)
+	if _, env := host.assigned(t, d, r, false); len(env.Services) != 3 {
+		t.Fatal("paired publisher did not receive all services")
 	}
-	if remaining, err := d.GetDeploymentPublisherAssignments(ctx, b.lease.AccessToken, now); err != nil || len(remaining.Services) != 0 {
-		t.Fatal("target change issued replacement authority to a historical publisher", err)
-	}
-	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, a.private.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
+	// assigning the environment retires the old exact grant as well.
+	reject(b, otherKey, true)
+	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, key.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("apply or enrollment replay restored a revoked identity", err)
 	}
 }
@@ -192,32 +203,41 @@ func TestIntegrationDeploymentHTTPReplicasKeepExactGrantsAfterBootstrapExpiry(t 
 		HTTP:    &config.HTTPService{Access: &config.Access{Mode: "anonymous", IP: []string{"192.0.2.0/24"}}, Limits: &config.WorkLimits{Total: new(7)}},
 		Traffic: &trafficlimits.Selection{Connections: new(4), Rate: new(2), RatePer: new("1m")}}
 	r.Configuration = ProjectConfiguration{Services: map[string]ProjectServiceConfiguration{
-		"web": web, "app": {Target: "app"}, "db": {Protocol: "postgres", Target: "db.internal:5432"},
+		"web": web, "app": {Target: "app"},
 	}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(ctx, CreateDeploymentPublisherEnrollmentRequest{
-		DeploymentScope: DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, Selector: "production",
-		Services: []string{"web", "app"}, MaxMembers: 3, Lifetime: time.Minute, IdempotencyKey: "http-replicas", Now: now,
-	})
-	if err != nil {
-		t.Fatal(err)
+	type replica struct {
+		proof VerifiedPublisher
+		key   publisherproof.PrivateKey
+		assignedPublisher
 	}
-	first := enrollAppliedDeployment(t, d, r, enrollment, now)
-	second := enrollAppliedDeployment(t, d, r, enrollment, now)
-	if len(first.assignments.Services) != 1 || len(second.assignments.Services) != 1 {
-		t.Fatal("replica included app-owned or unapproved listeners")
+	register := func(proof VerifiedPublisher, key publisherproof.PrivateKey) replica {
+		t.Helper()
+		p, err := d.RegisterIntegrationPublisher(ctx, proof, proof.VerifiedAt)
+		if err != nil || len(p.Assignments) != 1 || p.Assignments[0].ID != applied.AssignmentID {
+			t.Fatal("register HTTP replica", err)
+		}
+		access := integrationPublisherAccess(t, d, p, 0, key, proof.VerifiedAt)
+		env, err := d.AssignedEnvironment(ctx, access.Token, proof.VerifiedAt)
+		if err != nil || len(env.Services) != 1 || env.Services[0].GrantID != access.GrantID {
+			t.Fatal("replica lost its socket target or included app-owned listeners", err)
+		}
+		return replica{proof, key, assignedPublisher{access, env}}
 	}
-	a, b := first.assignments.Services[0], second.assignments.Services[0]
+	first := register(testPublisherProof(t, host.installation, host.integration.ID, "first", now))
+	second := register(testPublisherProof(t, host.installation, host.integration.ID, "second", now))
+	a, b := first.Services[0], second.Services[0]
 	// target TLS is a separate declaration, and duration values are canonical.
 	// public reachability remains control's endpoint fact, not publisher intent.
 	wantTraffic := *web.Traffic
 	wantTraffic.RatePer = new("1m0s")
 	if a.Service != "web" || !opaqueid.Valid(a.ServiceID, opaqueid.ServicePrefix) || a.ServiceID != b.ServiceID || a.TrustRevision < 1 || a.GrantID == b.GrantID ||
-		first.member.PublisherIdentityID == second.member.PublisherIdentityID || a.Configuration.Public != nil || a.Configuration.Target != "web.internal:8443" ||
+		first.ID == second.ID || a.Configuration.Public != nil || a.Configuration.Target != "web.internal:8443" ||
 		a.Configuration.TargetTLS == nil || a.Configuration.HTTP == nil || a.Configuration.HTTP.Limits == nil || *a.Configuration.HTTP.Limits.Total != 7 ||
 		a.Configuration.RequirePostQuantum == nil || !*a.Configuration.RequirePostQuantum || !reflect.DeepEqual(a.Configuration.Traffic, &wantTraffic) {
 		t.Fatalf("HTTP assignment lost exact service identity, independent grants, or saved declaration: first=%+v second=%+v configuration=%+v traffic=%+v want traffic=%+v",
@@ -228,58 +248,37 @@ func TestIntegrationDeploymentHTTPReplicasKeepExactGrantsAfterBootstrapExpiry(t 
 		t.Fatal("HTTP assignment retained a separate publication contract", err)
 	}
 	q := controlstatedb.New(d.pool)
-	captured, err := q.ListDeploymentPublisherEnrollmentServices(ctx, enrollment.ID)
-	if err != nil || len(captured) != 2 {
-		t.Fatal("enrollment did not retain exact ordinary service bindings", err)
+	_, app := host.assigned(t, d, r, true)
+	if len(app.Services) != 1 || app.Services[0].Service != "app" || app.Services[0].ServiceID == a.ServiceID || !opaqueid.Valid(app.Services[0].ServiceID, opaqueid.ServicePrefix) {
+		t.Fatal("app process did not receive its own HTTP binding")
 	}
-	for _, captured := range captured {
-		if !opaqueid.Valid(captured.ServiceID, opaqueid.ServicePrefix) || captured.Protocol != "http" || captured.RevokedAt.Valid {
-			t.Fatal("enrollment captured a non-service binding")
-		}
-	}
-	// an endpoint-only change retains each replica's exact grant. the renewed
-	// assignments below must keep those same grants beyond bootstrap expiry.
+	// change only reachability. renew both processes before their initial
+	// proofs expire and exercise the renewed grants after that deadline.
 	r.ExpectedRevision = applied.Revision
 	web.Public = new(true)
 	r.Configuration.Services["web"] = web
-	if _, err := d.ApplyProjectConfiguration(ctx, r); err != nil {
+	if _, err := d.PushEnvironment(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	later := enrollment.ExpiresAt.Add(time.Hour)
-	public, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	later := first.proof.ExpiresAt.Add(time.Second)
+	if _, err := d.RegisterIntegrationPublisher(ctx, first.proof, later); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("expired proof renewed a replica", err)
 	}
-	if _, err := d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, public, later); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("expired bootstrap admitted a new replica", err)
-	}
-	leases := map[string]DeploymentPublisherLease{}
-	for _, replica := range []enrolledDeploymentReplica{first, second} {
-		const audience = "https://control.example/v1/publisher/deployments/lease"
-		assertion, err := publisherproof.Sign(replica.member.PublisherIdentityID, replica.member.KeyID, replica.member.DeploymentID, audience, replica.private, later)
-		if err != nil {
-			t.Fatal(err)
+	for _, original := range []*replica{&first, &second} {
+		proof := original.proof
+		proof.VerifiedAt, proof.ExpiresAt = now.Add(time.Minute), now.Add(3*time.Minute)
+		renewed := register(proof, original.key)
+		if renewed.ID != original.ID || renewed.KeyID != original.KeyID || renewed.GrantID != original.GrantID ||
+			renewed.AssignmentID != original.AssignmentID || renewed.Services[0].ServiceID != a.ServiceID {
+			t.Fatal("endpoint edit or renewal replaced the original grant or signing key")
 		}
-		lease, err := d.AcquireDeploymentPublisherLease(ctx, replica.member.PublisherIdentityID, replica.member.DeploymentID, assertion, audience, later)
-		if err != nil {
-			t.Fatal("bootstrap expiry expired an enrolled replica's signing key", err)
-		}
-		leases[replica.member.PublisherIdentityID] = lease
-		assignments, err := d.GetDeploymentPublisherAssignments(ctx, lease.AccessToken, later)
-		if err != nil || len(assignments.Services) != 1 || assignments.Member != replica.member ||
-			assignments.Services[0].GrantID != replica.assignments.Services[0].GrantID || assignments.Services[0].ServiceID != a.ServiceID {
-			t.Fatal("bootstrap expiry replaced or removed the original exact grant", err)
+		*original = renewed
+		access := renewed.PublisherAccess
+		assignments, err := d.AssignedEnvironment(ctx, access.Token, later)
+		if err != nil || len(assignments.Services) != 1 || assignments.Services[0].GrantID != access.GrantID {
+			t.Fatal("renewed assignment did not survive initial proof expiry", err)
 		}
 		assignment := assignments.Services[0]
-		access := deploymentAssignmentAccess(t, d, replica, assignment, later)
-		if access.Scope.Kind != "service" || access.Scope.ServiceID != a.ServiceID || access.KeyID != replica.member.KeyID {
-			t.Fatal("replica lost its real exact-service grant or original signing key")
-		}
-		var permanent bool
-		if err := d.pool.QueryRow(ctx, `SELECT kind='service' AND service_id=$2 AND publisher_identity_id=$3 AND expires_at IS NULL AND revoked_at IS NULL FROM control.publisher_grants WHERE id=$1`,
-			assignment.GrantID, a.ServiceID, replica.member.PublisherIdentityID).Scan(&permanent); err != nil || !permanent {
-			t.Fatal("replica grant was manufactured from or expired with bootstrap", err)
-		}
 		saved, err := d.GetServiceForPublisher(ctx, a.ServiceID, access.PublisherIdentity, later)
 		if err != nil || !saved.RequirePostQuantum || saved.HTTPLimits == nil || *saved.HTTPLimits.Total != 7 || saved.TLS == nil {
 			t.Fatal("service worker lost saved target TLS, PQ, or HTTP request limits", err)
@@ -297,16 +296,15 @@ func TestIntegrationDeploymentHTTPReplicasKeepExactGrantsAfterBootstrapExpiry(t 
 	if _, err := d.serviceHTTPSourcePolicy(ctx, q, a.ServiceID, netip.MustParseAddr("198.51.100.10")); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("saved HTTP IP restriction was lost", err)
 	}
-	scope := DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}
-	if err := d.RevokeDeploymentPublisher(ctx, scope, "production", first.member.PublisherIdentityID, later); err != nil {
+	if err := d.RevokePublisherIdentity(ctx, r.TeamID, first.ID, r.ActorID, later); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.GetDeploymentPublisherAssignments(ctx, leases[first.member.PublisherIdentityID].AccessToken, later); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err := d.AssignedEnvironment(ctx, first.Token, later); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("revoked HTTP replica retained its renewed lease", err)
 	}
-	sibling, err := d.GetDeploymentPublisherAssignments(ctx, leases[second.member.PublisherIdentityID].AccessToken, later)
+	sibling, err := d.AssignedEnvironment(ctx, second.Token, later)
 	if err != nil || len(sibling.Services) != 1 || sibling.Services[0].GrantID != b.GrantID {
-		t.Fatal("revoking one HTTP replica disturbed its sibling's exact service grant", err)
+		t.Fatal("revoking one HTTP replica disturbed its sibling's assignment", err)
 	}
 }
 
@@ -314,14 +312,14 @@ func TestIntegrationDeploymentPublisherAssignmentsRejectUnavailableServices(t *t
 	for _, unavailable := range []string{"disabled", "expired", "revoked-grant", "expired-grant"} {
 		t.Run(unavailable, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "publisher_unavailable")
-			r, request := deploymentPublisherRequest(t, d, now)
-			request.Services = []string{"web"}
-			enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), request)
+			r := projectServiceSelection(appliedProjectRequest(t, d, now), "production", "web")
+			host := pairPublicationHost(t, d, &r)
+			_, err := d.PushEnvironment(t.Context(), r)
 			if err != nil {
 				t.Fatal(err)
 			}
-			replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-			assignment := replica.assignments.Services[0]
+			access, env := host.assigned(t, d, r, false)
+			assignment := env.Services[0]
 			switch unavailable {
 			case "disabled":
 				_, err = d.pool.Exec(t.Context(), `UPDATE control.services SET enabled=false WHERE id=$1`, assignment.ServiceID)
@@ -335,13 +333,13 @@ func TestIntegrationDeploymentPublisherAssignmentsRejectUnavailableServices(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
-			after, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now.Add(time.Second))
+			after, err := d.AssignedEnvironment(t.Context(), access.Token, now.Add(time.Second))
 			if unavailable == "disabled" || unavailable == "expired" {
-				if !errors.Is(err, ErrDeploymentPublisher) {
+				if err != nil || len(after.Services) != 0 {
 					t.Fatal("unavailable service retained an assignment", err)
 				}
-			} else if err != nil || len(after.Services) != 0 {
-				t.Fatal("unavailable exact grant retained an assignment", err)
+			} else if !errors.Is(err, ErrPublisherIdentity) {
+				t.Fatal("unavailable grant retained assignment access", err)
 			}
 		})
 	}
@@ -369,7 +367,7 @@ func TestIntegrationDeploymentPublisherApprovalCannotFollowReusedBindings(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+			replica, _ := historicalDeploymentMember(t, d, enrollment, now)
 			db := r.Configuration.Services["db"]
 			if test.mutation == "protocol" {
 				changed := db
@@ -392,8 +390,8 @@ func TestIntegrationDeploymentPublisherApprovalCannotFollowReusedBindings(t *tes
 			if _, err = d.ApplyProjectConfiguration(t.Context(), r); err != nil {
 				t.Fatal(err)
 			}
-			assignments, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now)
-			if err != nil || len(assignments.Services) != 0 {
+			grants, err := controlstatedb.New(d.pool).ListPublisherGrants(t.Context(), replica.PublisherIdentityID)
+			if err != nil || len(grants) != 1 || !grants[0].RevokedAt.Valid {
 				t.Fatal("rollback or a reused name restored retired approval", err)
 			}
 			public, _, _ := publisherproof.GenerateKey(rand.Reader)
@@ -448,7 +446,7 @@ func TestIntegrationDeploymentPublisherManagerRevocationDuringLockWait(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+			replica, _ := historicalDeploymentMember(t, d, enrollment, now)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			workers := newIntegrationWorkers(t, cancel)
 			defer workers.stop()
@@ -470,11 +468,11 @@ func TestIntegrationDeploymentPublisherManagerRevocationDuringLockWait(t *testin
 				case "create", "recover":
 					_, err = d.CreateDeploymentPublisherEnrollment(ctx, request)
 				case "get":
-					_, err = d.GetDeploymentPublisher(ctx, request.DeploymentScope, enrollment.DeploymentID, replica.member.PublisherIdentityID)
+					_, err = d.GetDeploymentPublisher(ctx, request.DeploymentScope, enrollment.DeploymentID, replica.PublisherIdentityID)
 				case "list":
 					_, err = d.ListDeploymentPublishers(ctx, request.DeploymentScope, enrollment.DeploymentID, "", 100)
 				case "revoke":
-					err = d.RevokeDeploymentPublisher(ctx, request.DeploymentScope, enrollment.DeploymentID, replica.member.PublisherIdentityID, now)
+					err = d.RevokeDeploymentPublisher(ctx, request.DeploymentScope, enrollment.DeploymentID, replica.PublisherIdentityID, now)
 				}
 				done <- err
 			})
@@ -490,7 +488,7 @@ func TestIntegrationDeploymentPublisherManagerRevocationDuringLockWait(t *testin
 			}
 			var count int
 			var revoked bool
-			if err = d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM control.deployment_publisher_enrollments WHERE deployment_id=$1),revoked_at IS NOT NULL FROM control.publisher_identities WHERE id=$2`, enrollment.DeploymentID, replica.member.PublisherIdentityID).Scan(&count, &revoked); err != nil || count != 1 || revoked {
+			if err = d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM control.deployment_publisher_enrollments WHERE deployment_id=$1),revoked_at IS NOT NULL FROM control.publisher_identities WHERE id=$2`, enrollment.DeploymentID, replica.PublisherIdentityID).Scan(&count, &revoked); err != nil || count != 1 || revoked {
 				t.Fatal("denied publisher management committed state", count, revoked, err)
 			}
 		})

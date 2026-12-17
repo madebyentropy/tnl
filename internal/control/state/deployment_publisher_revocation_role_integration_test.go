@@ -58,39 +58,37 @@ func TestIntegrationDeploymentPublisherRevocationRuntimeRole(t *testing.T) {
 					done := make(chan error, 2)
 					for index := range cap(done) {
 						workers.Go(func() {
-							done <- databases[index%controls].RevokeDeploymentPublisher(ctx, f.scope,
-								f.replica.member.DeploymentID, f.replica.member.PublisherIdentityID, f.now)
+							done <- f.revoke(ctx, databases[index%controls])
 						})
 					}
+					var removed int
 					for range cap(done) {
-						if err := awaitIntegrationResult(t, ctx, done); err != nil {
+						if err := awaitIntegrationResult(t, ctx, done); machine && failure.Only(err, ErrDeploymentNotFound) {
+							removed++
+						} else if err != nil {
 							t.Fatal("runtime role could not commit or repeat deployment revocation", err)
 						}
+					}
+					if machine && removed != 1 {
+						t.Fatal("expected one committed deletion and one missing environment", removed)
 					}
 					if err := databases[0].AuthorizeConnectorPeerWatch(ctx, f.run.ServiceID, f.run.RunID,
 						f.run.RunNumber, f.run.Token, f.now); !failure.Only(err, ErrServiceAccess) {
 						t.Fatal("runtime role left the revoked service run authorized", err)
 					}
-					if _, err := databases[0].GetDeploymentPublisherAssignments(ctx, f.replica.lease.AccessToken,
-						f.now); !failure.Only(err, ErrDeploymentPublisher) {
-						t.Fatal("runtime role retained the revoked deployment lease", err)
+					if _, err := databases[0].AssignedEnvironment(ctx, f.replica.Token, f.now); !failure.Only(err, ErrPublisherIdentity) {
+						t.Fatal("runtime role retained revoked assignment access", err)
 					}
-					var count, unpublished int
-					if err := databases[0].pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE cursor IS NULL)
-						FROM control.service_audit_events WHERE publisher_identity_id=$1 AND event_type='publisher.revoke'`,
-						f.replica.member.PublisherIdentityID).Scan(&count, &unpublished); err != nil || count == 0 || unpublished != 0 {
-						t.Fatal("runtime role acknowledged without durable published revocation audit", count, unpublished, err)
-					}
-					actor := f.scope.ActorID
+					publisher, actor, event := f.replica.ID, f.owner, "publisher.revoke"
 					if machine {
-						actor = ""
+						publisher, actor, event = f.manager, "", "deployment.update"
 					}
-					var misattributed int
-					if err := databases[0].pool.QueryRow(ctx, `SELECT count(*) FROM control.service_audit_events
-						WHERE publisher_identity_id=$1 AND event_type IN('publisher.revoke','deployment.update')
-						AND cursor>$3 AND COALESCE(actor_identity_id,'')<>$2`, f.replica.member.PublisherIdentityID,
-						actor, beforeAudit).Scan(&misattributed); err != nil || misattributed != 0 {
-						t.Fatal("revocation changed its human/machine audit attribution or trusted caller text", misattributed, err)
+					var count, unpublished, misattributed int
+					if err := databases[0].pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE cursor IS NULL),
+						count(*) FILTER(WHERE COALESCE(actor_identity_id,'')<>$2 OR publisher_identity_id IS DISTINCT FROM $1)
+						FROM control.service_audit_events WHERE service_id=$3 AND event_type=$4 AND (cursor>$5 OR cursor IS NULL)`,
+						publisher, actor, f.run.ServiceID, event, beforeAudit).Scan(&count, &unpublished, &misattributed); err != nil || count == 0 || unpublished != 0 || misattributed != 0 {
+						t.Fatal("missing, unpublished or misattributed revocation audit", count, unpublished, misattributed, err)
 					}
 					workers.Wait()
 					t.Logf("runtime_role_verified=true schema_create_allowed=false machine=%t controls=%d ordinary=%t transaction_pooler=%t",

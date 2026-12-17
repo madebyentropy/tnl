@@ -98,7 +98,7 @@ func (d *Database) CreateDeploymentPublisherEnrollment(ctx context.Context, r Cr
 	// issuing an enrollment captures existing bindings; it does not change team
 	// authority or project configuration. shared parent guards still exclude
 	// revocation and apply, without queuing unrelated runs behind this request.
-	access, _, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, clock.current(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, clock, deploymentRead)
 	if err != nil {
 		return result, err
 	}
@@ -281,7 +281,7 @@ func (d *Database) GetDeploymentPublisher(ctx context.Context, scope DeploymentS
 		return result, err
 	}
 	defer rollback(ctx, tx, "get deployment publisher", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, time.Now(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, newAuthorizationClock(time.Now()), deploymentRead)
 	if err != nil {
 		return result, err
 	}
@@ -311,7 +311,7 @@ func (d *Database) ListDeploymentPublishers(ctx context.Context, scope Deploymen
 		return nil, err
 	}
 	defer rollback(ctx, tx, "list deployment publishers", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, time.Now(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, newAuthorizationClock(time.Now()), deploymentRead)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +394,7 @@ func (d *Database) revokeDeploymentPublisherAttempt(ctx context.Context, scope D
 		return err
 	}
 	defer rollback(ctx, tx, "revoke deployment publisher", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, clock.current(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, clock, deploymentRead)
 	if err != nil {
 		return err
 	}

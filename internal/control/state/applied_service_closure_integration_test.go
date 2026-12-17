@@ -186,7 +186,7 @@ func TestIntegrationAppliedServiceClosureSettlesLocalTrustChange(t *testing.T) {
 func TestIntegrationAppliedServiceClosureCancelsRecovery(t *testing.T) {
 	for _, operation := range []string{"ordinary_close", "target", "visitor_tls", "remove_binding"} {
 		t.Run(operation, func(t *testing.T) {
-			f := newAppliedEndpointFixture(t, "http", true, true)
+			f := newAppliedEndpointFixture(t, "http", true)
 			ctx := t.Context()
 			slot := f.run.Connections[0]
 			lease := f.connector.leases[slot.RelayServiceID].RelayLeaseIdentity

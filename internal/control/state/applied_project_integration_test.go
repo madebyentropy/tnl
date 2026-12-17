@@ -614,6 +614,7 @@ func TestIntegrationAppliedProjectHTTPSettingsAndTargetTrust(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "applied_public_settings")
 	d.managedURLMode = naming.ManagedURLModeSimple
 	r := appliedProjectRequest(t, d, now)
+	host := pairPublicationHost(t, d, &r)
 	trust := appliedTargetTrust(t, "upstream.internal")
 	total := 100
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"web": {
@@ -621,7 +622,7 @@ func TestIntegrationAppliedProjectHTTPSettingsAndTargetTrust(t *testing.T) {
 		HTTP: &config.HTTPService{Access: &config.Access{Mode: "restricted", IP: []string{"192.0.2.10"}}, Limits: &config.WorkLimits{Total: &total}},
 	}}}
 	r = selectedProjectRequest(r, "production")
-	status, err := d.ApplyProjectConfiguration(t.Context(), r)
+	status, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,17 +645,16 @@ func TestIntegrationAppliedProjectHTTPSettingsAndTargetTrust(t *testing.T) {
 		}
 	}
 	checkIP("192.0.2.10", "203.0.113.10")
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
+	access := host.access(t, d, r, false)
+	initial, err := d.AssignedEnvironment(t.Context(), access.Token, now)
+	if err != nil || len(initial.Services) != 1 {
+		t.Fatal("missing initial web assignment", err)
 	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	a := replica.assignments.Services[0]
+	a := initial.Services[0]
 	if a.Configuration.TargetTLS == nil || *a.Configuration.TargetTLS != *trust || a.Configuration.HTTP.Access.IP[0] != "192.0.2.10/32" {
 		t.Fatalf("assignment lost target trust or HTTP settings: %+v", a.Configuration)
 	}
-	old := deploymentAssignmentAccess(t, d, replica, a, now)
-	approved, err := d.GetServiceForPublisher(t.Context(), id, old.PublisherIdentity, now)
+	approved, err := d.GetServiceForPublisher(t.Context(), id, access.PublisherIdentity, now)
 	if err != nil || approved.HTTPLimits == nil || *approved.HTTPLimits.Total != 100 {
 		t.Fatal("publisher did not receive approved HTTP limits", err)
 	}
@@ -663,7 +663,7 @@ func TestIntegrationAppliedProjectHTTPSettingsAndTargetTrust(t *testing.T) {
 	s.HTTP.Limits.Total = new(250)
 	r.Configuration.Services["web"] = s
 	r.ExpectedRevision = 1
-	updated, err := d.ApplyProjectConfiguration(t.Context(), r)
+	updated, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,12 +671,10 @@ func TestIntegrationAppliedProjectHTTPSettingsAndTargetTrust(t *testing.T) {
 		t.Fatal("changing HTTP settings replaced its service")
 	}
 	checkIP("203.0.113.10", "192.0.2.10")
-	if _, err = d.AuthenticatePublisherAccess(t.Context(), old.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("replaced desired state retained its old grant", err)
-	}
-	current, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now)
-	if err != nil {
-		t.Fatal(err)
+	current, err := d.AssignedEnvironment(t.Context(), access.Token, now)
+	if err != nil || current.AssignmentID != initial.AssignmentID || current.Revision <= initial.Revision ||
+		len(current.Services) != 1 || current.Services[0].GrantID != access.GrantID {
+		t.Fatal("policy update replaced the assignment or lost its revision", err)
 	}
 	if current.Services[0].Configuration.HTTP.Access.IP[0] != "203.0.113.0/24" || *current.Services[0].Configuration.TargetTLS != *trust {
 		t.Fatal("updated assignment dropped HTTP policy or target trust")
@@ -701,7 +699,7 @@ func TestIntegrationAppliedProjectHTTPSettingsAndTargetTrust(t *testing.T) {
 	// conversion in the publisher projection.
 	period := config.Duration(time.Second)
 	s.HTTP.Limits.Rate = &config.Rate{Per: &period}
-	deployment, err := controlstatedb.New(d.pool).LockDeploymentByID(t.Context(), replica.member.DeploymentID)
+	deployment, err := controlstatedb.New(d.pool).LockDeploymentByID(t.Context(), current.EnvironmentID)
 	if err != nil {
 		t.Fatal(err)
 	}

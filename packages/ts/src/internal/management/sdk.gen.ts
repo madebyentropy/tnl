@@ -336,7 +336,7 @@ export const listDeployments = <ThrowOnError extends boolean = false>(
  *
  * The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
  *
- * First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+ * This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
  */
 export const createDeployment = <ThrowOnError extends boolean = false>(
   options: Options<CreateDeploymentData, ThrowOnError>,
@@ -417,7 +417,7 @@ export const getDeployment = <ThrowOnError extends boolean = false>(
 /**
  * Update deployment targets
  *
- * Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+ * Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
  *
  * Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
  *

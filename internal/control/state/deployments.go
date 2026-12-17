@@ -180,7 +180,9 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 	if err != nil {
 		return result, err
 	}
-	namespaces, err := d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, project.ProjectLabel, r.Name, "", c, false)
+	// saving targets never authorizes a publisher. reserve the same names a
+	// later push with an approved integration will use.
+	namespaces, err := d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, project.ProjectLabel, r.Name, "", c, true)
 	if err != nil {
 		return result, err
 	}
@@ -281,6 +283,16 @@ func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentReque
 	if !access.deploymentAllowed(row.ID) {
 		return result, ErrDeploymentNotFound
 	}
+	var member serviceMembership
+	if access.grantID == "" {
+		member, err = serviceMembershipUnderTeamGuard(ctx, tx, r.TeamID, r.ActorID, access.clock)
+		if err != nil {
+			return result, err
+		}
+	}
+	if err = authorizeAssignedEdit(ctx, tx, row.ID, member); err != nil {
+		return result, err
+	}
 	if row.Revision != r.ExpectedRevision {
 		return result, ErrDeploymentStale
 	}
@@ -328,9 +340,6 @@ func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentReque
 		}
 		err = d.updateAppliedService(ctx, tx, q, binding.ServiceID.String, row.ID, previous, true, r.Now)
 		if err != nil {
-			return result, err
-		}
-		if err = d.reconcileAppliedPublisherGrants(ctx, tx, q, binding, r.ActorID, r.Now); err != nil {
 			return result, err
 		}
 		snapshot.Services[name] = previous

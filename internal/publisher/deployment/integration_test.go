@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -361,6 +362,76 @@ func TestDisposableRuntimeReconcilesIndependentAssignments(t *testing.T) {
 		cancel()
 		if err := <-done; err != nil || len(joins) != 1 || <-joins != a.GrantId || observed.Load().Current {
 			t.Fatal("shutdown did not join", err)
+		}
+	})
+}
+
+func TestDisposableRuntimeJoinsOnlyChangedHTTPWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, f := runtimeForTest(t, 1)
+		grant := f.lease.Assignments[0].GrantId
+		env := f.envs[grant]
+		web := env.Services[0]
+		web.Service = "web"
+		web.Configuration = controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP),
+			Target: "https://web.internal:3000", TargetTls: &controlv1.ProjectTargetTLS{Hostname: "web.internal"}}
+		api := web
+		api.Service = "api"
+		var err error
+		api.ServiceId, err = opaqueid.New(opaqueid.ServicePrefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Services = []controlv1.DeploymentPublisherServiceAssignment{api, web}
+		f.envs[grant] = env
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		starts := make(chan controlv1.DeploymentPublisherServiceAssignment, 8)
+		joins := make(chan controlv1.DeploymentPublisherServiceAssignment, 8)
+		done := make(chan error, 1)
+		go func() {
+			done <- r.serve(ctx, func(ctx context.Context, binding controlv1.DeploymentPublisherServiceAssignment, cfg service.RunConfig, _ *identity.Native) error {
+				starts <- binding
+				cfg.ObserveReadiness(service.RunStatus{Ready: true})
+				<-ctx.Done()
+				joins <- binding
+				return ctx.Err()
+			})
+		}()
+		synctest.Wait()
+		if len(starts) != 2 {
+			t.Fatal("expected two independent workers")
+		}
+		first, second := <-starts, <-starts
+		if first.ServiceId == second.ServiceId {
+			t.Fatal("started the same service twice")
+		}
+		for _, change := range []string{"target", "trust", "policy"} {
+			previous := web
+			switch change {
+			case "target":
+				web.Configuration.Target = "https://replacement.internal:3000"
+			case "trust":
+				web.Configuration.TargetTls = &controlv1.ProjectTargetTLS{Hostname: "replacement.internal"}
+				web.TrustRevision++
+			case "policy":
+				web.Configuration.Http = &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: new(controlv1.Anonymous)}}
+			}
+			env.Revision++
+			env.Services = []controlv1.DeploymentPublisherServiceAssignment{api, web}
+			f.mu.Lock()
+			f.envs[grant] = env
+			f.mu.Unlock()
+			// allow replacement and three more polls under the same lease.
+			<-time.After(16 * time.Second)
+			synctest.Wait()
+			if len(joins) != 1 || !reflect.DeepEqual(<-joins, previous) || len(starts) != 1 || !reflect.DeepEqual(<-starts, web) {
+				t.Fatal("expected only the changed web worker to restart", change)
+			}
+		}
+		cancel()
+		if err := <-done; err != nil || len(joins) != 2 {
+			t.Fatal("shutdown did not join both workers", err)
 		}
 	})
 }

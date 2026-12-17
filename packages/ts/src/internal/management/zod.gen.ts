@@ -160,7 +160,7 @@ export const deploymentTargetStatusSchema = z.strictObject({
 /**
  * Create Deployment Request
  *
- * A deployment name and targets for existing project service declarations.
+ * A deployment name and targets for existing project service declarations. Creation saves an unassigned environment. Push the environment with `via` to assign infrastructure.
  */
 export const createDeploymentRequestSchema = z.strictObject({
   name: z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),

@@ -12,12 +12,12 @@ import (
 func TestIntegrationAppliedServiceServingChangesStillRetirePublication(t *testing.T) {
 	for _, change := range []string{"target", "target trust", "http access", "team access", "visitor tls", "native target", "native protocol"} {
 		t.Run(change, func(t *testing.T) {
-			registered, protocol, public := true, "http", true
+			protocol, public := "http", true
 			if change == "native target" || change == "native protocol" {
-				registered, protocol = false, "tcp"
+				protocol = "tcp"
 				public = change != "native protocol"
 			}
-			f := newAppliedEndpointFixture(t, protocol, registered, public)
+			f := newAppliedEndpointFixture(t, protocol, public)
 			ctx := t.Context()
 			q := controlstatedb.New(f.d.pool)
 			actualGrant, err := q.GetPublisherGrant(ctx, controlstatedb.GetPublisherGrantParams{
@@ -88,25 +88,18 @@ func TestIntegrationAppliedServiceServingChangesStillRetirePublication(t *testin
 			grant, err := q.GetPublisherGrant(ctx, controlstatedb.GetPublisherGrantParams{
 				ID: f.access.GrantID, PublisherIdentityID: f.access.ID,
 			})
-			if err != nil || !reflect.DeepEqual(grant.Protocols, actualGrant.Protocols) ||
-				registered && grant.RevokedAt.Valid || !registered && !grant.RevokedAt.Valid {
-				t.Fatal("serving change mutated immutable protocols or replaced the wrong grant authority", err)
-			}
-			if !registered {
-				if _, err := f.d.PrepareServiceRun(ctx, service.ID, f.access.PublisherIdentity, "stale-grant", r.Now,
-					ServiceRunRequest{Metadata: service.ServiceMetadata}); !errors.Is(err, ErrServiceAccess) {
-					t.Fatal("retired actual grant prepared a replacement run", err)
-				}
+			if err != nil || !reflect.DeepEqual(grant, actualGrant) || grant.RevokedAt.Valid {
+				t.Fatal("serving change replaced the assignment grant", err)
 			}
 			if change == "native protocol" {
-				assignments, err := f.d.GetDeploymentPublisherAssignments(ctx, f.replicas[0].lease.AccessToken, r.Now)
-				if err != nil {
-					t.Fatal(err)
+				if _, err := f.d.PrepareServiceRun(ctx, service.ID, f.access.PublisherIdentity, "stale-protocol", r.Now,
+					ServiceRunRequest{Metadata: f.service.ServiceMetadata}); err == nil {
+					t.Fatal("old TCP binding prepared a PostgreSQL run")
 				}
-				for _, assignment := range assignments.Services {
-					if assignment.Service == "api" {
-						t.Fatal("captured TCP enrollment widened to PostgreSQL")
-					}
+				env, err := f.d.AssignedEnvironment(ctx, f.access.Token, r.Now)
+				if err != nil || len(env.Services) != 2 || env.Services[0].ServiceID != service.ID ||
+					env.Services[0].Configuration.Protocol != "postgres" || env.Services[0].TrustRevision != wantTrust {
+					t.Fatal("assignment did not follow the new protocol and trust revision", err)
 				}
 			}
 		})

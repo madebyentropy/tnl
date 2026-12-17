@@ -140,6 +140,12 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		t.Fatal("runtime read exposed unrelated target", read, err)
 	}
 	production := read.JSON200
+	redirect, err := api.UpdateDeploymentWithResponse(ctx, "example", production.Id, &controlv1.UpdateDeploymentParams{
+		TeamId: team, IfMatch: new(read.HTTPResponse.Header.Get("ETag")),
+	}, controlv1.UpdateDeploymentRequest{Targets: controlv1.DeploymentTargets{"db": {Address: "different.internal:5432"}}}, runtime)
+	if err != nil || redirect.StatusCode() != http.StatusForbidden {
+		t.Fatal("management credential redirected its issuer's integration", err)
+	}
 	for _, call := range []func() (int, error){
 		func() (int, error) {
 			r, e := api.RegisterDeploymentCredentialWithResponse(ctx, "example", params, body, runtime)
@@ -179,7 +185,7 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		t.Fatal("management implied service publication", err)
 	}
 	createdDeployment, err := api.CreateDeploymentWithResponse(ctx, "example", &controlv1.CreateDeploymentParams{TeamId: team, IdempotencyKey: "customer"}, controlv1.CreateDeploymentRequest{Name: "customer", Targets: map[string]controlv1.DeploymentTarget{"db": {Address: "customer.internal:5432"}}}, runtime)
-	if err != nil || createdDeployment.JSON201 == nil {
+	if err != nil || createdDeployment.JSON201 == nil || createdDeployment.JSON201.Via != nil {
 		t.Fatalf("runtime create: %+v %v", createdDeployment, err)
 	}
 	setup, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/projects/example/deployments/"+createdDeployment.JSON201.Id+"/publisher-enrollments?team_id="+team, strings.NewReader(`{"services":["db"]}`))

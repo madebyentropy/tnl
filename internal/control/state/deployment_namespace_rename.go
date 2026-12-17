@@ -101,12 +101,11 @@ func (d *Database) RenameDeploymentNamespace(ctx context.Context, r RenameDeploy
 	if err = lockDeploymentPublications(ctx, tx, id, nil); err != nil {
 		return result, err
 	}
-	var assigned bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.integration_assignments WHERE environment_id=$1 AND revoked_at IS NULL)`, id).Scan(&assigned); err != nil {
+	if err = authorizeAssignedEdit(ctx, tx, id, member); err != nil {
 		return result, err
 	}
 	namespaces, err := d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, row.ProjectLabel, r.NamespaceLabel, "",
-		ProjectConfiguration{Settings: &snapshot.Settings, Services: snapshot.Services}, assigned, namespace)
+		ProjectConfiguration{Settings: &snapshot.Settings, Services: snapshot.Services}, true, namespace)
 	if err != nil {
 		return result, err
 	}
@@ -141,11 +140,6 @@ func (d *Database) RenameDeploymentNamespace(ctx context.Context, r RenameDeploy
 		selection := snapshot.Services[service.Service]
 		if err = d.ensureServiceEndpoint(ctx, tx, service.ServiceID.String, id, r.ActorID, namespaces, selection, r.DNSAutomation, r.Now); err != nil {
 			return result, err
-		}
-		if !assigned {
-			if err = d.reconcileAppliedPublisherGrants(ctx, tx, q, service, r.ActorID, r.Now); err != nil {
-				return result, err
-			}
 		}
 	}
 	row.Revision++

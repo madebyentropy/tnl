@@ -139,8 +139,8 @@ func (d *Database) revokeProjectResourcePublishers(ctx context.Context, tx pgx.T
 	if _, err := q.LockService(ctx, s.ServiceID.String); err != nil {
 		return err
 	}
-	// a changed binding ends every affected run, including those using a
-	// registered credential. that credential may still cover other services.
+	// end the changed service's runs and retire any old exact grants.
+	// the assignment grant still covers the environment's other services.
 	if err := closeServiceRuns(ctx, tx, s.ServiceID.String, now); err != nil {
 		return err
 	}
@@ -244,60 +244,6 @@ func reconcileProjectVisitorGrant(ctx context.Context, tx pgx.Tx, s controlstate
 		return "", err
 	}
 	return id, nil
-}
-
-func (d *Database) reconcileAppliedPublisherGrants(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, s controlstatedb.ControlAppliedProjectService, actor string, now time.Time) error {
-	rows, err := tx.Query(ctx, `SELECT m.publisher_identity_id FROM control.deployment_publisher_members m JOIN control.publisher_identities p ON p.id=m.publisher_identity_id WHERE m.deployment_id=$1 AND p.revoked_at IS NULL ORDER BY p.id`, s.DeploymentID)
-	if err != nil {
-		return err
-	}
-	var members []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		members = append(members, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, id := range members {
-		if err = d.ensureDeploymentServiceGrant(ctx, tx, q, id, s, actor, now); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (d *Database) ensureDeploymentServiceGrant(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, publisher string, s controlstatedb.ControlAppliedProjectService, actor string, now time.Time) error {
-	if !s.ServiceID.Valid {
-		return ErrProjectConfigurationInvalid
-	}
-	allowed, err := q.DeploymentPublisherServiceAllowed(ctx, controlstatedb.DeploymentPublisherServiceAllowedParams{PublisherID: publisher, DeploymentID: s.DeploymentID.String, Service: s.Service, ServiceID: s.ServiceID.String})
-	if err != nil || !allowed {
-		return err
-	}
-	var existing string
-	err = tx.QueryRow(ctx, `SELECT assignment.grant_id FROM control.deployment_publisher_service_grants assignment WHERE assignment.publisher_identity_id=$1 AND assignment.team_id=$2 AND assignment.project_key=$3 AND assignment.service=$4 AND assignment.deployment_id=$5`, publisher, s.TeamID, s.ProjectKey, s.Service, s.DeploymentID).Scan(&existing)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	var approvedProtocol string
-	if err := tx.QueryRow(ctx, `SELECT scope.protocol FROM control.deployment_publisher_members member
-	    JOIN control.deployment_publisher_enrollment_services scope ON scope.enrollment_id=member.enrollment_id
-	    WHERE member.publisher_identity_id=$1 AND member.deployment_id=$2
-	      AND scope.service=$3 AND scope.service_id=$4 AND scope.revoked_at IS NULL`,
-		publisher, s.DeploymentID, s.Service, s.ServiceID).Scan(&approvedProtocol); err != nil {
-		return publisherLookupError(err, ErrPublisherIdentity)
-	}
-	return insertDeploymentServiceGrant(ctx, tx, q, publisher, s, approvedProtocol, actor, now)
 }
 
 func insertDeploymentServiceGrant(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, publisher string, s controlstatedb.ControlAppliedProjectService, approvedProtocol, actor string, now time.Time) error {

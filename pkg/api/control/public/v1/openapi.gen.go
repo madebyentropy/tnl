@@ -3042,7 +3042,7 @@ type ControlDiscovery struct {
 // ControlDiscoveryManagedUrlMode Default public URL naming on the server's managed domain.
 type ControlDiscoveryManagedUrlMode string
 
-// CreateDeploymentRequest A deployment name and targets for existing project service declarations.
+// CreateDeploymentRequest A deployment name and targets for existing project service declarations. Creation saves an unassigned environment. Push the environment with `via` to assign infrastructure.
 //
 // Examples: {"name":"staging","targets":{"web":{"address":"http://web.internal:3000","target_security":{"allow_plaintext":true}}}}
 type CreateDeploymentRequest struct {
@@ -8779,7 +8779,7 @@ type ClientInterface interface {
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 	//
-	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+	// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8792,7 +8792,7 @@ type ClientInterface interface {
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 	//
-	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+	// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8819,7 +8819,7 @@ type ClientInterface interface {
 
 	// UpdateDeploymentWithBody Update deployment targets
 	//
-	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+	// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 	//
@@ -8852,7 +8852,7 @@ type ClientInterface interface {
 
 	// UpdateDeployment Update deployment targets
 	//
-	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+	// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 	//
@@ -8885,7 +8885,7 @@ type ClientInterface interface {
 
 	// RenameDeploymentNamespaceWithBody Rename a deployment's DNS namespace
 	//
-	// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+	// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 	//
 	// The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 	//
@@ -8896,7 +8896,7 @@ type ClientInterface interface {
 
 	// RenameDeploymentNamespace Rename a deployment's DNS namespace
 	//
-	// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+	// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 	//
 	// The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 	//
@@ -11302,7 +11302,7 @@ func (c *Client) ListDeployments(ctx context.Context, projectKey string, params 
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 //
-// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11325,7 +11325,7 @@ func (c *Client) CreateDeploymentWithBody(ctx context.Context, projectKey string
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 //
-// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -11382,7 +11382,7 @@ func (c *Client) GetDeployment(ctx context.Context, projectKey string, deploymen
 
 // UpdateDeploymentWithBody Update deployment targets
 //
-// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 //
@@ -11427,7 +11427,7 @@ func (c *Client) UpdateDeploymentWithBody(ctx context.Context, projectKey string
 
 // UpdateDeployment Update deployment targets
 //
-// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 //
@@ -11472,7 +11472,7 @@ func (c *Client) UpdateDeployment(ctx context.Context, projectKey string, deploy
 
 // RenameDeploymentNamespaceWithBody Rename a deployment's DNS namespace
 //
-// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 //
 // The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 //
@@ -11493,7 +11493,7 @@ func (c *Client) RenameDeploymentNamespaceWithBody(ctx context.Context, projectK
 
 // RenameDeploymentNamespace Rename a deployment's DNS namespace
 //
-// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 //
 // The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 //
@@ -21523,7 +21523,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 	//
-	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+	// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21536,7 +21536,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 	//
-	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+	// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21567,7 +21567,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateDeploymentWithBodyWithResponse Update deployment targets
 	//
-	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+	// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 	//
@@ -21600,7 +21600,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateDeploymentWithResponse Update deployment targets
 	//
-	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+	// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 	//
@@ -21633,7 +21633,7 @@ type ClientWithResponsesInterface interface {
 
 	// RenameDeploymentNamespaceWithBodyWithResponse Rename a deployment's DNS namespace
 	//
-	// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+	// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 	//
 	// The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 	//
@@ -21644,7 +21644,7 @@ type ClientWithResponsesInterface interface {
 
 	// RenameDeploymentNamespaceWithResponse Rename a deployment's DNS namespace
 	//
-	// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+	// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 	//
 	// The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 	//
@@ -30139,7 +30139,7 @@ func (c *ClientWithResponses) ListDeploymentsWithResponse(ctx context.Context, p
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 //
-// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30158,7 +30158,7 @@ func (c *ClientWithResponses) CreateDeploymentWithBodyWithResponse(ctx context.C
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 //
-// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+// This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30207,7 +30207,7 @@ func (c *ClientWithResponses) GetDeploymentWithResponse(ctx context.Context, pro
 
 // UpdateDeploymentWithBodyWithResponse Update deployment targets
 //
-// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 //
@@ -30248,7 +30248,7 @@ func (c *ClientWithResponses) UpdateDeploymentWithBodyWithResponse(ctx context.C
 
 // UpdateDeploymentWithResponse Update deployment targets
 //
-// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+// Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
 //
@@ -30289,7 +30289,7 @@ func (c *ClientWithResponses) UpdateDeploymentWithResponse(ctx context.Context, 
 
 // RenameDeploymentNamespaceWithBodyWithResponse Rename a deployment's DNS namespace
 //
-// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 //
 // The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 //
@@ -30306,7 +30306,7 @@ func (c *ClientWithResponses) RenameDeploymentNamespaceWithBodyWithResponse(ctx 
 
 // RenameDeploymentNamespaceWithResponse Rename a deployment's DNS namespace
 //
-// Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+// Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 //
 // The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
 //

@@ -77,6 +77,13 @@ VALUES (sqlc.arg(service_id), sqlc.arg(publisher_identity_id), sqlc.arg(publishe
 -- name: GetPublisherAllocation :one
 SELECT * FROM control.publisher_namespace_allocations WHERE service_id = sqlc.arg(service_id);
 
+-- name: PublisherServiceOwner :one
+-- staging a remote target does not open it to independent enrollment.
+SELECT EXISTS(SELECT 1 FROM control.applied_project_services
+              WHERE service_id=sqlc.arg(service_id)::text AND deployment_id IS NOT NULL) AS environment,
+       EXISTS(SELECT 1 FROM control.publisher_namespace_allocations
+              WHERE service_id=sqlc.arg(service_id)::text) AS allocation;
+
 -- name: FindPublisherAllocation :one
 SELECT * FROM control.publisher_namespace_allocations
 WHERE publisher_identity_id=sqlc.arg(publisher_identity_id)

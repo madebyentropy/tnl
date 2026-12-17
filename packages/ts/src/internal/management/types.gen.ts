@@ -215,7 +215,7 @@ export type DeploymentTargetStatus = {
 /**
  * Create Deployment Request
  *
- * A deployment name and targets for existing project service declarations.
+ * A deployment name and targets for existing project service declarations. Creation saves an unassigned environment. Push the environment with `via` to assign infrastructure.
  */
 export type CreateDeploymentRequest = {
   /**

@@ -141,6 +141,93 @@ func TestIntegrationDeploymentManagementScopeAndRecovery(t *testing.T) {
 	}
 }
 
+func TestIntegrationManagementCannotRedirectAssignedTargets(t *testing.T) {
+	f := newDeploymentPublicationFixture(t)
+	d, r := f.d, f.project
+	owner := DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}
+	request, key := managementRegistration(t, owner, f.now)
+	credential, err := d.RegisterDeploymentCredential(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := f.scope(managementAccess(t, d, credential, key, f.now))
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	create := CreateDeploymentRequest{DeploymentScope: backend, Name: "customer", IdempotencyKey: "prepare", Now: f.now,
+		Targets: map[string]DeploymentTarget{"db": {Address: "staged.internal:5432"}}}
+	staged, err := d.CreateDeployment(ctx, create)
+	if err != nil || staged.Via != "" {
+		t.Fatal("saving a target assigned infrastructure", err)
+	}
+	current, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = projectServiceSelection(r, create.Name, "db")
+	r.ExpectedRevision = current.Revision
+	applied, err := d.PushEnvironment(ctx, r)
+	if err != nil || applied.AssignmentID == "" || len(applied.Services) != 1 || applied.Services[0].ServiceID != staged.Services["db"].ID ||
+		applied.Services[0].Hostname != staged.Services["db"].Endpoint.Hostname {
+		t.Fatal("push changed the saved service or address", err)
+	}
+	recovered, err := d.CreateDeployment(ctx, create)
+	if err != nil || recovered.ID != staged.ID || recovered.Via != r.Via || recovered.Targets["db"].Address != r.Configuration.Services["db"].Target {
+		t.Fatal("management retry replaced the reviewed target or assignment", err)
+	}
+	update := UpdateDeploymentRequest{DeploymentScope: backend, Selector: staged.ID, ExpectedRevision: recovered.Revision, Targets: create.Targets, Now: f.now}
+	if _, err := d.UpdateDeployment(ctx, update); !errors.Is(err, ErrDeploymentAccess) {
+		t.Fatal("management key borrowed the issuer's integration permission", err)
+	}
+	update.DeploymentScope = owner
+	// revoke use while an authorized manager is waiting for the same grant.
+	gate, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTestTransaction(t, gate)
+	var membership string
+	if err := gate.QueryRow(ctx, `UPDATE control.integration_users SET revoked_at=$2
+		WHERE integration_id=$1 RETURNING membership_id`, f.host.integration.ID, f.now).Scan(&membership); err != nil {
+		t.Fatal(err)
+	}
+	workers := newIntegrationWorkers(t, cancel)
+	defer workers.stop()
+	done := make(chan error, 1)
+	workers.Go(func() {
+		_, err := d.UpdateDeployment(ctx, update)
+		done <- err
+	})
+	waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
+	if err := gate.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("target update survived revocation during wait", err)
+	}
+	if _, err := d.RenameDeploymentNamespace(ctx, RenameDeploymentNamespaceRequest{
+		TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID, Deployment: staged.ID, NamespaceLabel: "moved",
+		ExpectedRevision: applied.Revision, IdempotencyKey: "rename", Now: f.now,
+	}); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("renamed assigned DNS without use permission", err)
+	}
+	unchanged, err := d.GetDeployment(ctx, owner, staged.ID)
+	if err != nil || !reflect.DeepEqual(unchanged, recovered) {
+		t.Fatal("denied change modified the deployment", err)
+	}
+	if err := d.SetIntegrationUse(ctx, r.TeamID, r.ActorID, f.host.integration.ID, membership, true, f.now); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := d.UpdateDeployment(ctx, update)
+	if err != nil || updated.Revision != recovered.Revision+1 || updated.Via != r.Via {
+		t.Fatal("authorized edit lost the assignment", err)
+	}
+	p := f.host.access(t, d, r, false)
+	env, err := d.AssignedEnvironment(ctx, p.Token, f.now)
+	if err != nil || env.AssignmentID != applied.AssignmentID || len(env.Services) != 1 || env.Services[0].Configuration.Target != create.Targets["db"].Address {
+		t.Fatal("publisher missed the authorized edit", err)
+	}
+}
+
 func TestIntegrationDeploymentManagementPublisherIsolation(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "management_publishers")
 	r, setup := deploymentPublisherRequest(t, d, now)

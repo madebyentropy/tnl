@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"testing"
 	"time"
@@ -14,66 +16,78 @@ import (
 )
 
 func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceEnrollment(t *testing.T) {
-	for _, kind := range []string{"namespace", "assignment"} {
+	for _, kind := range []string{"namespace", "staged", "assignment"} {
 		t.Run(kind, func(t *testing.T) {
-			var d *Database
-			var now time.Time
-			var root PublisherIdentity
-			var service ServiceRecord
+			ctx := t.Context()
+			f := publicationEnvironments(t, kind == "assignment")
+			d, now, r := f.d, f.now, f.project
+			other := f.namespace(t).PublisherIdentity
+			id := f.production.Services["web"].ID
+			want := ErrProjectManaged
 			if kind == "namespace" {
-				d, now = newControlStateIntegrationDatabase(t, "allocation_exact_enrollment")
-				r := oidcRouteRequest(t, d, now)
-				enrollment := publisherEnrollment(t, d, r, PublisherScope{TeamID: r.TeamID, Kind: "namespace", DomainID: r.DomainID}, now)
-				public, _, err := publisherproof.GenerateKey(rand.Reader)
+				root := f.namespace(t).PublisherIdentity
+				service, err := d.AllocatePublisherService(ctx, root, temporaryRequest(t), now)
 				if err != nil {
 					t.Fatal(err)
 				}
-				root, err = d.RedeemPublisherEnrollment(t.Context(), enrollment.Key, public, now)
-				if err != nil {
+				id, want = service.ID, ErrPublisherIdentity
+				if err := d.RevokePublisherGrant(ctx, r.TeamID, root.ID, root.GrantID, r.ActorID, now); err != nil {
 					t.Fatal(err)
 				}
-				service, err = d.AllocatePublisherService(t.Context(), root, AllocateServiceRequest{Invocation: mustOpaqueID(t, opaqueid.InvocationPrefix), Configuration: ProjectServiceConfiguration{Target: "localhost:3000"}}, now)
-				if err != nil {
+			} else if kind == "assignment" {
+				root := f.host.access(t, d, r, true)
+				if _, err := d.GetServiceForPublisher(ctx, id, root.PublisherIdentity, now); err != nil {
 					t.Fatal(err)
 				}
-			} else {
-				f := newDeploymentPublicationFixture(t)
-				d, now = f.d, f.now
-				root = f.host.access(t, d, f.project, true).PublisherIdentity
-				var err error
-				service, err = d.GetServiceForPublisher(t.Context(), f.production.Services["web"].ID, root, now)
-				if err != nil {
+				if err := d.RevokePublisherIdentity(ctx, r.TeamID, root.ID, r.ActorID, now); err != nil {
 					t.Fatal(err)
 				}
 			}
-			member, err := controlstatedb.New(d.pool).GetTeamActorContext(t.Context(), controlstatedb.GetTeamActorContextParams{TeamID: service.TeamID, IdentityID: root.CreatorID})
+			q := controlstatedb.New(d.pool)
+			member, err := q.GetTeamActorContext(ctx, controlstatedb.GetTeamActorContextParams{TeamID: r.TeamID, IdentityID: r.ActorID})
 			if err != nil {
 				t.Fatal(err)
 			}
-			enrollment, err := d.IssuePublisherEnrollment(t.Context(), CreatePublisherEnrollmentRequest{
-				Scope: PublisherScope{TeamID: service.TeamID, Kind: "service", ServiceID: service.ID},
-				Name:  "unrelated-exact", Kind: "installed", EditorID: root.CreatorID,
+			scope := PublisherScope{TeamID: r.TeamID, Kind: "service", ServiceID: id}
+			if _, err := d.IssuePublisherEnrollment(ctx, CreatePublisherEnrollmentRequest{
+				Scope: scope, Name: "unrelated-exact", Kind: "installed", EditorID: r.ActorID,
 				EditorMembershipID: member.ActorMembershipID, PolicyRevision: uint64(member.PolicyRevision), Now: now,
-			})
-			if errors.Is(err, ErrPublisherIdentity) || errors.Is(err, ErrServiceAccess) || errors.Is(err, ErrProjectManaged) {
-				return
+			}); !errors.Is(err, want) {
+				t.Fatal("issued independent enrollment", err)
 			}
+			if _, err := d.CreatePublisherGrant(ctx, CreatePublisherGrantRequest{
+				Scope: scope, PublisherIdentityID: other.ID, EditorID: r.ActorID,
+				EditorMembershipID: member.ActorMembershipID, PolicyRevision: uint64(member.PolicyRevision), Now: now,
+			}); !errors.Is(err, want) {
+				t.Fatal("issued independent service grant", err)
+			}
+			// older control processes could have saved either before this check.
+			enrollment := mustOpaqueID(t, opaqueid.PublisherEnrollmentPrefix)
+			key := enrollment + "." + base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+			digest := sha256.Sum256([]byte(key))
+			if _, err := q.InsertPublisherEnrollment(ctx, controlstatedb.InsertPublisherEnrollmentParams{
+				ID: enrollment, EnrollmentKeyDigest: digest[:], TeamID: r.TeamID, Name: "previous", IdentityKind: "installed",
+				GrantKind: "service", ServiceID: text(id), Protocols: []string{"http"}, Ownership: "team",
+				CreatedByIdentityID: r.ActorID, CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(time.Hour)),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			public, _, err := publisherproof.GenerateKey()
 			if err != nil {
 				t.Fatal(err)
 			}
-			public, _, err := publisherproof.GenerateKey(rand.Reader)
-			if err != nil {
+			if _, err := d.RedeemPublisherEnrollment(ctx, key, public, now); !errors.Is(err, want) {
+				t.Fatal("redeemed historical independent enrollment", err)
+			}
+			other.GrantID, other.Scope = mustOpaqueID(t, opaqueid.PublisherGrantPrefix), scope
+			if _, err := q.InsertPublisherGrant(ctx, controlstatedb.InsertPublisherGrantParams{
+				ID: other.GrantID, PublisherIdentityID: other.ID, CreatedByIdentityID: text(r.ActorID),
+				Kind: "service", ServiceID: text(id), Protocols: []string{"http"}, CreatedAt: timestamptz(now),
+			}); err != nil {
 				t.Fatal(err)
 			}
-			exact, err := d.RedeemPublisherEnrollment(t.Context(), enrollment.Key, public, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := d.RevokePublisherGrant(t.Context(), service.TeamID, root.ID, root.GrantID, root.CreatorID, now); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := d.GetServiceForPublisher(t.Context(), service.ID, exact, now); err == nil {
-				t.Fatal("fresh human-issued exact-service enrollment bypassed revoked allocation root authority")
+			if _, err := d.GetServiceForPublisher(ctx, id, other, now); !errors.Is(err, ErrServiceAccess) {
+				t.Fatal("historical independent grant obtained publication authority", err)
 			}
 		})
 	}

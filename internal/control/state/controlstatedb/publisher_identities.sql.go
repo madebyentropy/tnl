@@ -629,6 +629,26 @@ func (q *Queries) PublisherScopeAvailable(ctx context.Context, arg PublisherScop
 	return column_1, err
 }
 
+const publisherServiceOwner = `-- name: PublisherServiceOwner :one
+SELECT EXISTS(SELECT 1 FROM control.applied_project_services
+              WHERE service_id=$1::text AND deployment_id IS NOT NULL) AS environment,
+       EXISTS(SELECT 1 FROM control.publisher_namespace_allocations
+              WHERE service_id=$1::text) AS allocation
+`
+
+type PublisherServiceOwnerRow struct {
+	Environment bool
+	Allocation  bool
+}
+
+// staging a remote target does not open it to independent enrollment.
+func (q *Queries) PublisherServiceOwner(ctx context.Context, serviceID string) (PublisherServiceOwnerRow, error) {
+	row := q.db.QueryRow(ctx, publisherServiceOwner, serviceID)
+	var i PublisherServiceOwnerRow
+	err := row.Scan(&i.Environment, &i.Allocation)
+	return i, err
+}
+
 const readPublisherGrant = `-- name: ReadPublisherGrant :one
 SELECT id, publisher_identity_id, team_id, guest_id, created_by_identity_id, kind, service_id, protocols, domain_id, namespace, membership_id, namespace_scope, created_at, expires_at, revoked_at FROM control.publisher_grants WHERE id = $1 AND publisher_identity_id = $2
 `

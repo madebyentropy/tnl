@@ -89,20 +89,17 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 	if _, err = d.CreateDeploymentPublisherEnrollment(ctx, request); !errors.Is(err, ErrPublisherEnrollment) {
 		t.Fatal("exhausted setup was replaced or recovered as fresh authority", err)
 	}
-	// target changes replace exact grants, but neither add service names nor
-	// change the captured protocol approval.
+	// adding a sibling cannot widen an existing exact grant.
 	r.Configuration.Services["cache"] = ProjectServiceConfiguration{Protocol: "tcp", Target: "cache.internal:6379"}
 	r.ServiceDeclarations["cache"] = "tcp"
 	db := r.Configuration.Services["db"]
-	db.Target = "replacement.internal:5432"
-	r.Configuration.Services["db"] = db
 	updated, err := d.ApplyProjectConfiguration(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assignments, err := d.GetDeploymentPublisherAssignments(ctx, a.lease.AccessToken, now)
-	if err != nil || len(assignments.Services) != 1 || assignments.Services[0].Service != "db" || assignments.Services[0].Configuration.Target != db.Target {
-		t.Fatal("apply expanded setup scope or lost its approved target update", err)
+	if err != nil || !reflect.DeepEqual(assignments.Services, a.assignments.Services) {
+		t.Fatal("adding a sibling changed an existing exact grant", err)
 	}
 	assignment := assignments.Services[0]
 	access := deploymentAssignmentAccess(t, d, a, assignment, now)
@@ -171,10 +168,17 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 		t.Fatal("publisher read exposed setup secrets or targets", err)
 	}
 	r.ExpectedRevision = updated.Revision
-	db.Target = "third.internal:5432"
+	db.Target = "replacement.internal:5432"
 	r.Configuration.Services["db"] = db
+	old := deploymentAssignmentAccess(t, d, b, b.assignments.Services[0], now)
 	if _, err = d.ApplyProjectConfiguration(ctx, r); err != nil {
 		t.Fatal(err)
+	}
+	if _, err = d.AuthenticatePublisherAccess(ctx, old.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("target change retained the old exact grant", err)
+	}
+	if remaining, err := d.GetDeploymentPublisherAssignments(ctx, b.lease.AccessToken, now); err != nil || len(remaining.Services) != 0 {
+		t.Fatal("target change issued replacement authority to a historical publisher", err)
 	}
 	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, a.private.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("apply or enrollment replay restored a revoked identity", err)

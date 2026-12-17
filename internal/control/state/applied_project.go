@@ -648,11 +648,6 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 				return result, err
 			}
 		}
-		if entry.DeploymentID.Valid && r.Via == "" {
-			if err = d.reconcileAppliedPublisherGrants(ctx, tx, q, entry, r.ActorID, r.Now); err != nil {
-				return result, err
-			}
-		}
 		if entry.ServiceID.Valid {
 			if err = RecordServiceAudit(ctx, tx, serviceaudit.Event{TeamID: r.TeamID, ServiceID: entry.ServiceID.String, ServiceKind: "service", EventType: "apply", OccurredAt: r.Now, ActorIdentityID: r.ActorID, ConfigurationRevision: next}, fmt.Sprintf("%s/%d", r.ProjectKey, next)); err != nil {
 				return result, err

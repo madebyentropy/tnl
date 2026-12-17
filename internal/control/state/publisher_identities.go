@@ -146,7 +146,7 @@ func (d *Database) authorizePublisherScope(ctx context.Context, tx pgx.Tx, q *co
 		if s.TeamID.String != scope.TeamID || s.GuestID.Valid || !s.Enabled || s.DeletedAt.Valid {
 			return nil, ErrPublisherIdentity
 		}
-		if err := rejectAllocatedExactPublisher(ctx, q, s.ID); err != nil {
+		if err := requireIndependentPublisherService(ctx, q, s.ID); err != nil {
 			return nil, err
 		}
 		member := serviceMembership{teamID: scope.TeamID, id: m.ActorMembershipID, role: m.ActorRole}
@@ -210,11 +210,16 @@ func (d *Database) authorizePublisherScope(ctx context.Context, tx pgx.Tx, q *co
 	return namespacePublisherScope{scope.TeamID, scope.DomainID, scope.Namespace, scope.MembershipID, scope.NamespaceScope}, nil
 }
 
-func rejectAllocatedExactPublisher(ctx context.Context, q *controlstatedb.Queries, service string) error {
-	if _, err := q.GetPublisherAllocation(ctx, service); err == nil {
-		return ErrPublisherIdentity
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+func requireIndependentPublisherService(ctx context.Context, q *controlstatedb.Queries, service string) error {
+	owner, err := q.PublisherServiceOwner(ctx, service)
+	if err != nil {
 		return err
+	}
+	if owner.Environment {
+		return ErrProjectManaged
+	}
+	if owner.Allocation {
+		return ErrPublisherIdentity
 	}
 	return nil
 }
@@ -289,7 +294,7 @@ func validatePublisherScope(ctx context.Context, q *controlstatedb.Queries, s Pu
 		if service.TeamID.String != s.TeamID || service.GuestID.String != guest || service.DeletedAt.Valid || !service.Enabled {
 			return ErrPublisherIdentity
 		}
-		return rejectAllocatedExactPublisher(ctx, q, service.ID)
+		return requireIndependentPublisherService(ctx, q, service.ID)
 	}
 	if s.Kind != "namespace" || guest != "" || s.ServiceID != "" {
 		return ErrPublisherIdentity

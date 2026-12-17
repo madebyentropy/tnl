@@ -139,12 +139,15 @@ func TestIntegrationRegisteredServicePublicationRetainsGrantDeadlineAndExactCert
 	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, access.ID).Scan(&after); err != nil || after != before {
 		t.Fatal("registered publication created child grants", err)
 	}
-	if err := d.RevokePublisherGrant(ctx, request.TeamID, access.ID, access.GrantID, request.ActorID, now.Add(2*time.Second)); err != nil {
+	if err := d.RevokePublisherGrant(ctx, request.TeamID, access.ID, access.GrantID, request.ActorID, now.Add(2*time.Second)); !errors.Is(err, ErrProjectManaged) {
+		t.Fatal("changed an assignment grant independently", err)
+	}
+	if err := d.RevokePublisherIdentity(ctx, request.TeamID, access.ID, request.ActorID, now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := controlstatedb.New(d.pool).LockServiceRun(ctx, controlstatedb.LockServiceRunParams{ID: run.RunID, ServiceID: selected.ID})
 	if err != nil || !stored.ClosedAt.Valid || stored.PublisherGrantID != access.GrantID {
-		t.Fatal("root grant revocation did not close its ordinary run", err)
+		t.Fatal("publisher revocation did not close its assignment run", err)
 	}
 }
 

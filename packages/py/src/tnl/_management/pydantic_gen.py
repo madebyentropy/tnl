@@ -320,7 +320,7 @@ class DeploymentTargetStatus(BaseModel):
 class CreateDeploymentRequest(BaseModel):
     """Create Deployment Request
 
-    A deployment name and targets for existing project service declarations.
+    A deployment name and targets for existing project service declarations. Creation saves an unassigned environment. Push the environment with `via` to assign infrastructure.
     """
 
     model_config = ConfigDict(extra="forbid")

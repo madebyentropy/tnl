@@ -8,7 +8,7 @@ paths:
       security:
         - bearerAuth: []
       description: |-
-        Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
+        Change the DNS label while keeping service IDs, ports and the integration assignment. An assigned environment requires current permission to use its integration. Existing service runs close. New runs use the new certificate plan. Old names stay reserved until certificate and DNS cleanup checks finish.
 
         The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
       parameters:

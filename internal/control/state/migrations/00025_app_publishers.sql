@@ -60,7 +60,7 @@ BEGIN
         grant_record.membership_id,publisher.ownership,publisher.owner_membership_id,
         service.team_id,service.domain_id,service.certificate_hostname,service.ephemeral,service.protocol,
         team.kind AS team_kind,team.display_name AS team_name,team.managed_label AS team_label,
-        assignment.environment_id,process.publisher_identity_id AS integration_publisher,process.activation_id,
+        b.deployment_id,assignment.environment_id,process.publisher_identity_id AS integration_publisher,process.activation_id,
         process.app_assignment_id,
         CASE WHEN b.app_revision=b.desired_revision AND service.protocol='http' THEN assignment.id END AS required_app_assignment,
         LEAST(grant_record.expires_at,service.expires_at,trial.ready_deadline) AS deadline
@@ -110,6 +110,11 @@ BEGIN
         RETURN QUERY SELECT binding.deadline
         WHERE binding.granted_service_id=selected_service_id
             AND binding.protocol=ANY(binding.granted_protocols)
+            -- an independent service grant cannot publish a staged target.
+            AND (binding.deployment_id IS NULL OR EXISTS(
+                SELECT 1 FROM control.deployment_publisher_service_grants previous
+                WHERE previous.deployment_id=binding.deployment_id AND previous.publisher_identity_id=selected_publisher_id
+                  AND previous.grant_id=selected_grant_id))
             AND NOT EXISTS(SELECT 1 FROM control.publisher_namespace_allocations allocation WHERE allocation.service_id=selected_service_id);
     ELSIF binding.grant_kind='namespace' THEN
         RETURN QUERY SELECT binding.deadline

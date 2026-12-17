@@ -124,6 +124,7 @@ func TestIntegrationDeploymentServicesBelongToTeamAcrossPublisherReplacement(t *
 		t.Fatal(err)
 	}
 	admin := addAuthorityMember(t, d, now, r.ActorID, r.TeamID, "deployment-admin", TeamRoleAdmin)
+	host := pairPublicationHost(t, d, &r)
 	r.ProjectLabel = "shop"
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{
 		"web": {Protocol: "http", Target: "app", Public: new(true), Access: &ProjectServiceAccess{Team: true}},
@@ -202,25 +203,22 @@ func TestIntegrationDeploymentServicesBelongToTeamAcrossPublisherReplacement(t *
 	if err != nil || again.Revision != applied.Revision {
 		t.Fatal("lost apply response was not idempotent", err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 2, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
+	access := host.access(t, d, r, false)
+	first, err := d.AssignedEnvironment(ctx, access.Token, now)
+	if err != nil || len(first.Services) != 1 || first.Services[0].ServiceID != apiID || first.Services[0].TrustRevision != deployment.Services["api"].TrustRevision {
+		t.Fatal("host assignment included an app-owned listener or lost the API", err)
 	}
-	first := enrollAppliedDeployment(t, d, r, enrollment, now)
-	if len(first.assignments.Services) != 1 || first.assignments.Services[0].ServiceID != apiID || first.assignments.Services[0].TrustRevision != deployment.Services["api"].TrustRevision {
-		t.Fatal("installed assignment included an app-owned listener or lost canonical hostname", first.assignments)
-	}
-	second := enrollAppliedDeployment(t, d, r, enrollment, now)
-	if second.assignments.Services[0].ServiceID != apiID || second.member.PublisherIdentityID == first.member.PublisherIdentityID {
-		t.Fatal("publisher replacement changed saved service ownership")
+	replacement := host.access(t, d, r, false)
+	second, err := d.AssignedEnvironment(ctx, replacement.Token, now)
+	if err != nil || len(second.Services) != 1 || second.Services[0].ServiceID != apiID || second.AssignmentID != first.AssignmentID || replacement.ID == access.ID || replacement.GrantID == access.GrantID {
+		t.Fatal("publisher replacement changed saved service ownership or reused a process", err)
 	}
 	_, _, _, leases := publishRunPrerequisitesInDatabase(t, d, now, nil)
-	access := deploymentAssignmentAccess(t, d, first, first.assignments.Services[0], now)
 	service, err := d.GetService(ctx, apiID, r.ActorID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldRun := readyAppliedServiceRun(t, d, access, first.private, service, netip.MustParseAddr("127.0.0.1"), leases, now, 10*24*time.Hour)
+	oldRun := readyAppliedServiceRun(t, d, access, nil, service, netip.MustParseAddr("127.0.0.1"), leases, now, 10*24*time.Hour)
 	storedRun, err := q.LockServiceRun(ctx, controlstatedb.LockServiceRunParams{ID: oldRun.RunID, ServiceID: apiID})
 	if err != nil || !storedRun.CertificateExpiresAt.Valid || !storedRun.CertificateExpiresAt.Time.After(now.Add(8*24*time.Hour)) {
 		t.Fatal("namespace retirement fixture certificate does not cover the observation time", err)
@@ -264,16 +262,12 @@ func TestIntegrationDeploymentServicesBelongToTeamAcrossPublisherReplacement(t *
 	if err != nil || current.Services["web"].ID != webID {
 		t.Fatal("creator leaving changed team-owned service", err)
 	}
-	first.assignments, err = d.GetDeploymentPublisherAssignments(ctx, first.lease.AccessToken, now)
-	if err != nil {
-		t.Fatal("creator leaving revoked installed team publisher", err)
+	live, err := d.AssignedEnvironment(ctx, access.Token, now)
+	if err != nil || live.Name != "live" || live.AssignmentID != first.AssignmentID || !reflect.DeepEqual(live.Services, first.Services) {
+		t.Fatal("rename or creator removal changed the team publisher's assignment", err)
 	}
-	if len(first.assignments.Services) != 1 || first.assignments.Services[0].ServiceID != apiID {
-		t.Fatal("namespace rename or creator removal changed the enrolled service selection")
-	}
-	access = deploymentAssignmentAccess(t, d, first, first.assignments.Services[0], now)
-	if access.Scope.Kind != "service" || access.Scope.ServiceID != apiID {
-		t.Fatal("replacement did not retain exact team-owned service authority")
+	if _, err := d.GetServiceForPublisher(ctx, webID, access.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("socket publisher gained app authority", err)
 	}
 	if err := d.DeleteDeployment(ctx, scope, deployment.ID, current.Revision, now); err != nil {
 		t.Fatal(err)

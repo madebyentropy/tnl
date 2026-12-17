@@ -523,6 +523,8 @@ type Querier interface {
 	// this read does not lock resources after identities. service run
 	// transactions lock their saved service first and recheck the grant.
 	PublisherScopeAvailable(ctx context.Context, arg PublisherScopeAvailableParams) (bool, error)
+	// staging a remote target does not open it to independent enrollment.
+	PublisherServiceOwner(ctx context.Context, serviceID string) (PublisherServiceOwnerRow, error)
 	PutCompanyEligibility(ctx context.Context, arg PutCompanyEligibilityParams) error
 	QuarantineMemberSlug(ctx context.Context, arg QuarantineMemberSlugParams) (int64, error)
 	ReadConnectorPeerBindingClaims(ctx context.Context, arg ReadConnectorPeerBindingClaimsParams) ([]ControlConnectorPeerPairLegClaim, error)

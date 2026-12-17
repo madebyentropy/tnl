@@ -183,6 +183,11 @@ the environment's `via` name to an integration in control. The assignment
 follows that integration across renames. Reassigning the environment retires
 the old assignment and its service runs.
 
+An integration is a security boundary. Its projects and environments share
+the publishers' network access and cloud permissions. Cloud IAM governs
+discovery. A manual host and port need no discovery, so network rules must
+isolate destinations that projects should not reach.
+
 Registered keys can manage or connect to selected services. They cannot
 publish. A temporary HTTP service belongs to the signed-in developer's
 namespace. Retrying its invocation recovers the same service; only its
@@ -193,7 +198,8 @@ a service run. A publisher display ID restricts selection to one process;
 it also prevents cold starts and automatic handoff to another process.
 
 `deploy/aws` owns the CloudFormation template and its Pulumi and Terraform
-wrappers. Project initialization writes those sources offline. Control reads
+wrappers. Project initialization writes those sources offline. A bundled
+catalog lets CloudFormation select builds by deployment region. Control reads
 regional artifact pins at startup and serves setup downloads from the same
 sources. The pairing function reports the stack
 to control. Only an authorized visitor selection can ask the customer launcher

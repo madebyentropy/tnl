@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	awsstack "github.com/madebyentropy/tnl/deploy/aws"
@@ -13,23 +15,36 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 )
 
-// GenerateAWSIntegration writes editable infrastructure in the caller's
-// directory. the deployment supplies the account, region, network and pins.
-func GenerateAWSIntegration(dir, kind, name, team, server string) ([]string, error) {
+type GeneratedIntegration struct {
+	Files, Regions []string
+}
+
+// GenerateAWSIntegration writes editable infrastructure without AWS discovery.
+// the deployment region selects the pinned builds in the generated template.
+func GenerateAWSIntegration(dir, kind, name, team, server, catalog string) (GeneratedIntegration, error) {
 	if !naming.ValidServiceName(name) || team != "" && !naming.ValidAuthorityLabel(team) && !opaqueid.Valid(team, opaqueid.TeamPrefix) {
-		return nil, errors.New("invalid integration or team name")
+		return GeneratedIntegration{}, errors.New("invalid integration or team name")
 	}
 	if server == "" {
 		server = naming.DefaultControlURL
 	}
 	origin, err := naming.CanonicalControlURL(server)
 	if err != nil || !strings.HasPrefix(origin, "https://") {
-		return nil, errors.New("use an HTTPS control URL for AWS")
+		return GeneratedIntegration{}, errors.New("use an HTTPS control URL for AWS")
 	}
-	files, err := (awsstack.Setup{Name: name, Team: team, ControlURL: origin}).Files(kind)
+	regions, err := awsstack.OfflineCatalog(origin, catalog)
 	if err != nil {
-		return nil, err
+		return GeneratedIntegration{}, err
 	}
+	files, err := (awsstack.Setup{Name: name, Team: team, ControlURL: origin, Regions: regions}).Files(kind)
+	if err != nil {
+		return GeneratedIntegration{}, err
+	}
+	paths, err := writeIntegration(dir, files)
+	return GeneratedIntegration{Files: paths, Regions: slices.Sorted(maps.Keys(regions))}, err
+}
+
+func writeIntegration(dir string, files []awsstack.File) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}

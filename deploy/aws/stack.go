@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -54,6 +55,10 @@ func Load(path string) (Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseCatalog(data)
+}
+
+func parseCatalog(data []byte) (Catalog, error) {
 	var catalog Catalog
 	invalid := errors.New("invalid AWS integration catalog")
 	if json.Unmarshal(data, &catalog, json.RejectUnknownMembers(true)) != nil || len(catalog) == 0 {
@@ -77,6 +82,14 @@ func Load(path string) (Catalog, error) {
 type Setup struct {
 	Name, Team, Registration, ControlURL, Region string
 	Distribution
+	Regions Catalog
+}
+
+func (d Distribution) pins() map[string]string {
+	return map[string]string{
+		"Artifacts": d.Bucket, "PairingDigest": d.Pairing, "LauncherDigest": d.Launcher,
+		"ControlRole": d.ControlRole, "Repository": d.Repository, "RepositoryAccount": d.RepositoryAccount, "ImageDigest": d.Image,
+	}
 }
 
 func (s Setup) parameters() map[string]string {
@@ -88,9 +101,7 @@ func (s Setup) parameters() map[string]string {
 		params["Registration"] = s.Registration
 	}
 	if s.Bucket != "" {
-		params["Artifacts"], params["PairingDigest"] = s.Bucket, s.Pairing
-		params["LauncherDigest"], params["ControlRole"] = s.Launcher, s.ControlRole
-		params["Repository"], params["RepositoryAccount"], params["ImageDigest"] = s.Repository, s.RepositoryAccount, s.Image
+		maps.Copy(params, s.Distribution.pins())
 	}
 	return params
 }
@@ -109,8 +120,7 @@ func (s Setup) ConsoleURL() string {
 	return "https://" + s.Region + ".console.aws.amazon.com/cloudformation/home?region=" + s.Region + "#/stacks/quickcreate?" + q.Encode()
 }
 
-// prefill only parameter defaults. retain CloudFormation short-form tags,
-// resources, IAM policies, rules and conditions from the reviewed source.
+// keep the short-form tags and resource definitions from the reviewed source.
 func (s Setup) template() ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(source, &doc); err != nil {
@@ -145,7 +155,27 @@ func (s Setup) template() ([]byte, error) {
 			}
 		}
 		if len(params) == 0 {
-			return yaml.Marshal(&doc)
+			if len(s.Regions) != 0 {
+				if s.Bucket != "" {
+					return nil, errors.New("choose either a regional catalog or a single distribution")
+				}
+				if err := s.Regions.bind(doc.Content[0], s.ControlURL); err != nil {
+					return nil, err
+				}
+			}
+			var body bytes.Buffer
+			encoder := yaml.NewEncoder(&body)
+			encoder.SetIndent(2)
+			if err := encoder.Encode(&doc); err != nil {
+				return nil, err
+			}
+			if err := encoder.Close(); err != nil {
+				return nil, err
+			}
+			if body.Len() > 51200 {
+				return nil, errors.New("AWS template exceeds 51200 bytes; supply a smaller regional catalog")
+			}
+			return body.Bytes(), nil
 		}
 	}
 	return nil, errors.New("missing AWS template parameter")

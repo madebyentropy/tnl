@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -114,12 +115,82 @@ func TestIntegrationCreationPrompts(t *testing.T) {
 		{Provider: "aws", Name: "shared", Account: "invalid", Region: "us-west-2"},
 		{Provider: "host", Name: "office", Generate: "terraform"},
 		{Provider: "aws", Name: "shared", OutputDir: "infra"},
+		{Provider: "aws", Name: "shared", AWSCatalog: "regions.json"},
 		{Name: "shared", Generate: "pulumi", Profile: "work"},
 	} {
 		diagnostics.Reset()
 		if _, err := bad.specification(t.Context(), strings.NewReader(""), false, &diagnostics); err == nil || diagnostics.Len() != 0 {
 			t.Fatal("invalid noninteractive creation prompted or succeeded")
 		}
+	}
+}
+
+func TestIntegrationOfflineCatalog(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TNL_STATE_DIR", filepath.Join(root, "unused-state"))
+	t.Setenv("AWS_PROFILE", "missing")
+	const origin = "https://control.example.test"
+	west, east := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	catalog := map[string]map[string]string{
+		"us-west-2": {"bucket": "tnl-west", "repository": "west", "image": west, "pairing": east, "launcher": west},
+		"us-east-1": {"bucket": "tnl-east", "repository": "east", "image": east, "pairing": west, "launcher": east,
+			"repository_account": "123456789012", "control_role": "arn:aws:iam::123456789012:role/control"},
+	}
+	save := func() {
+		data, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "builds.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	var first []byte
+	for _, kind := range []string{"terraform", "cloudformation", "pulumi"} {
+		var out, diag bytes.Buffer
+		args := []string{"--cwd", root, "integration", "create", "office", "--generate", kind, "--output-dir", kind, "--server", origin, "--aws-catalog", "builds.json"}
+		if err := run(t.Context(), args, &out, &diag); err != nil || !strings.Contains(out.String(), "us-east-1, us-west-2") {
+			t.Fatal(err, out.String(), diag.String())
+		}
+		stack := "stack.yaml"
+		if kind == "cloudformation" {
+			stack = "tnl-office.yaml"
+		}
+		body, err := os.ReadFile(filepath.Join(root, kind, stack))
+		if err != nil || first != nil && !bytes.Equal(first, body) {
+			t.Fatal("inconsistent regional template", kind, err)
+		}
+		first = body
+	}
+	var doc struct {
+		Parameters map[string]struct {
+			AllowedValues []string `yaml:"AllowedValues"`
+		} `yaml:"Parameters"`
+		Mappings map[string]map[string]map[string]string `yaml:"Mappings"`
+	}
+	if err := yaml.Unmarshal(first, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if origins := doc.Parameters["ControlUrl"].AllowedValues; len(origins) != 1 || origins[0] != origin {
+		t.Fatal("activation permission detached from control service")
+	}
+	for region, d := range catalog {
+		pins := doc.Mappings["RegionalBuilds"][region]
+		for param, key := range map[string]string{"Artifacts": "bucket", "ImageDigest": "image", "LauncherDigest": "launcher", "PairingDigest": "pairing", "Repository": "repository", "RepositoryAccount": "repository_account", "ControlRole": "control_role"} {
+			if _, input := doc.Parameters[param]; input || pins[param] != d[key] || !strings.Contains(string(first), "!FindInMap [RegionalBuilds, !Ref 'AWS::Region', "+param+"]") {
+				t.Errorf("%s: expected an automatic regional value for %s", region, param)
+			}
+		}
+	}
+	delete(catalog["us-west-2"], "launcher")
+	save()
+	args := []string{"--cwd", root, "integration", "create", "office", "--generate", "pulumi", "--aws-catalog", "builds.json"}
+	if err := run(t.Context(), args, io.Discard, io.Discard); err == nil {
+		t.Fatal("accepted incomplete regional builds")
+	}
+	if _, err := os.Stat(filepath.Join(root, "tnl")); !os.IsNotExist(err) {
+		t.Fatal("created files before checking all regions")
 	}
 }
 

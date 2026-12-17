@@ -65,7 +65,7 @@ Amazon ECS on Fargate</p>
 {{if .Installation.ComputeResource}}<p>Compute <code class="destination">{{.Installation.ComputeResource}}</code></p>{{end}}
 {{if .Installation.LauncherARN}}<p>Launcher <code class="destination">{{.Installation.LauncherARN}}</code></p>{{end}}</div>
 {{end}}
-<p>Publishers can serve services assigned to this integration. Approval also gives you permission to assign environments to it.</p>
+<p>This integration is a security boundary. All projects using it share its publishers' network access and cloud permissions. Approval lets you assign environments to it.</p>
 <form method="post">
 <input type="hidden" name="binding" value="{{.Binding}}">
 <button type="submit">pair with {{.TeamName}}</button>

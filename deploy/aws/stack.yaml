@@ -208,7 +208,7 @@ Resources:
       Handler: bootstrap
       Code:
         S3Bucket: !Ref Artifacts
-        S3Key: !Sub "${LauncherDigest}.zip"
+        S3Key: !Join ["", [!Ref LauncherDigest, ".zip"]]
       Role: !GetAtt LauncherRole.Arn
       MemorySize: 256
       Timeout: 20
@@ -254,7 +254,7 @@ Resources:
       Handler: bootstrap
       Code:
         S3Bucket: !Ref Artifacts
-        S3Key: !Sub "${PairingDigest}.zip"
+        S3Key: !Join ["", [!Ref PairingDigest, ".zip"]]
       Role: !GetAtt PairingRole.Arn
       MemorySize: 256
       Timeout: 45
@@ -307,8 +307,9 @@ Resources:
                 Action:
                   [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
                 Resource: !Sub
-                  - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Owner}:repository/${Repository}"
+                  - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Owner}:repository/${Repo}"
                   - Owner: !If [SharedRepository, !Ref RepositoryAccount, !Ref AWS::AccountId]
+                    Repo: !Ref Repository
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt Logs.Arn
@@ -328,8 +329,10 @@ Resources:
       ContainerDefinitions:
         - Name: publisher
           Image: !Sub
-            - "${Owner}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repository}@sha256:${ImageDigest}"
+            - "${Owner}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}@sha256:${Digest}"
             - Owner: !If [SharedRepository, !Ref RepositoryAccount, !Ref AWS::AccountId]
+              Repo: !Ref Repository
+              Digest: !Ref ImageDigest
           Essential: true
           ReadonlyRootFilesystem: true
           StopTimeout: 120

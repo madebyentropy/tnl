@@ -55,6 +55,7 @@ type integrationCreateCommand struct {
 	Provider         string `name:"provider" enum:"aws,host" help:"Where publishers run: ${enum}."`
 	Generate         string `name:"generate" enum:"cloudformation,pulumi,terraform" help:"Write AWS infrastructure offline: ${enum}. No sign-in or AWS profile required."`
 	OutputDir        string `name:"output-dir" help:"Directory for generated infrastructure. Defaults to ./tnl in the current directory."`
+	AWSCatalog       string `name:"aws-catalog" help:"Use this regional artifact catalog JSON file with --generate."`
 	Profile          string `name:"profile" help:"AWS profile for account and region discovery."`
 	Account          string `name:"account" help:"Expected AWS account number. With --region, setup can start without an AWS profile."`
 	Region           string `name:"region" help:"AWS region. Defaults to the profile's region."`
@@ -120,6 +121,9 @@ func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuesti
 	}
 	if f.OutputDir != "" && f.Generate == "" {
 		return spec, integrationInput("Use --output-dir with --generate.")
+	}
+	if f.AWSCatalog != "" && f.Generate == "" {
+		return spec, integrationInput("Use --aws-catalog with --generate.")
 	}
 	if f.Generate != "" && (f.Provider != "aws" || f.Profile != "" || f.Account != "" || f.Region != "") {
 		return spec, integrationInput("Generate AWS infrastructure without --profile, --account or --region. Choose the AWS account and region at deployment.")
@@ -331,7 +335,11 @@ func (f integrationCreateCommand) generate(cwd string, out io.Writer) error {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(cwd, dir)
 	}
-	files, err := projectinit.GenerateAWSIntegration(dir, f.Generate, f.Name, team, f.ServerURL)
+	path := f.AWSCatalog
+	if path != "" && !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	generated, err := projectinit.GenerateAWSIntegration(dir, f.Generate, f.Name, team, f.ServerURL, path)
 	if err != nil {
 		return integrationInput(err.Error())
 	}
@@ -340,13 +348,18 @@ func (f integrationCreateCommand) generate(cwd string, out io.Writer) error {
 			Name   string   `json:"name"`
 			Format string   `json:"format"`
 			Files  []string `json:"files"`
-		}{f.Name, f.Generate, files})
+		}{f.Name, f.Generate, generated.Files})
 	}
 	var blocks []clioutput.Block
-	for _, file := range files {
+	for _, file := range generated.Files {
 		blocks = append(blocks, clioutput.Line(file))
 	}
-	return writeResult(out, append(blocks, clioutput.Text("Set your network and regional artifacts, deploy, then open the setup URL to pair "+f.Name+"."))...)
+	inputs := "your network and regional artifacts"
+	if len(generated.Regions) > 0 {
+		blocks = append(blocks, clioutput.Text("Included regions: "+strings.Join(generated.Regions, ", ")))
+		inputs = "your network"
+	}
+	return writeResult(out, append(blocks, clioutput.Text("Set "+inputs+", deploy, then open the setup URL to pair "+f.Name+"."))...)
 }
 
 func integrationStatus(i controlv1.Integration) (string, string) {

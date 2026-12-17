@@ -36,6 +36,7 @@ export function clientFactory<Connection, Client>(
   let closing: Promise<void> | undefined;
   let until: number | undefined;
   const lifetime = new AbortController();
+  const shutdown = new AbortController();
 
   function cleanup(
     key: string,
@@ -85,7 +86,7 @@ export function clientFactory<Connection, Client>(
         const { drain_until } = binding.handoff;
         if (old && options.drain) {
           const drain = options.drain;
-          cleanup(oldKey, old, (client) => drain(client, new Date(drain_until)));
+          cleanup(oldKey, old, (client) => drain(client, new Date(drain_until), shutdown.signal));
         }
       }
       const key = JSON.stringify([binding.key, sequence]);
@@ -120,6 +121,7 @@ export function clientFactory<Connection, Client>(
     close(): Promise<void> {
       closed = true;
       if (closing !== undefined) return closing;
+      shutdown.abort(closedError);
       const budget = shutdownBudget(Math.min(until ?? Infinity, parent?.() ?? Infinity));
       until = budget.until;
       const interrupt = () => lifetime.abort(budget.signal.reason);

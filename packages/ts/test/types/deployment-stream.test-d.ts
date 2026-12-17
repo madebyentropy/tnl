@@ -5,6 +5,10 @@ import {
   type TnlStreamConnectionRegistry,
 } from "@madebyentropy/tnl";
 import { assertType, expectTypeOf, test } from "vitest";
+import { ioredis } from "@madebyentropy/tnl/adapters/ioredis";
+import { mysql2 } from "@madebyentropy/tnl/adapters/mysql2";
+import { pg } from "@madebyentropy/tnl/adapters/node-postgres";
+import { postgres } from "@madebyentropy/tnl/adapters/postgres-js";
 
 test("portable connections preserve logical names without claiming native driver settings", async () => {
   const remote = deployment("production", {
@@ -33,6 +37,15 @@ test("portable connections preserve logical names without claiming native driver
   const db = await connect(remote, "db", { publisher: "p-abcdefghijkl" });
   assertType<TnlStreamConnectionRegistry["postgres"]>(db);
   assertType<TnlStream>(await db.open());
+  client(remote, "db", pg({}));
+  client(remote, "db", postgres({}));
+  client(remote, "cache", ioredis());
+  // @ts-expect-error mysql2 needs native sockets, even for a MySQL service.
+  client(remote, "mysql", mysql2({}));
+  // @ts-expect-error a TCP stream does not speak PostgreSQL.
+  client(remote, "cache", pg({}));
+  // @ts-expect-error PostgreSQL streams cannot be used as Redis sessions.
+  client(remote, "db", ioredis());
   // @ts-expect-error portable settings are not native pg loopback options.
   assertType<TnlConnectionRegistry["postgres"]>(db);
   // @ts-expect-error no fake local port exists in a browser or worker.

@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import * as z from "zod";
 import { deployment, client, connect, TnlError } from "@madebyentropy/tnl/node";
+import { pg } from "@madebyentropy/tnl/adapters/node-postgres";
+import { postgres } from "@madebyentropy/tnl/adapters/postgres-js";
 
 const input = z
   .strictObject({
@@ -56,6 +58,13 @@ try {
   assert.equal(await database(), pool);
   const result = await pool.query<{ answer: number }>("select 42::int as answer");
   assert.equal(result.rows[0]?.answer, 42);
+  const { user, password, database: name } = input;
+  const credentials = { user, password, database: name };
+  const getPg = client(local, "db", pg(credentials));
+  const getSql = client(local, "db", postgres(credentials));
+  assert.equal((await (await getPg()).query("select 42 as answer")).rows[0]?.answer, 42);
+  const sql = await getSql();
+  assert.equal((await sql`select 42 as answer`)[0]?.answer, 42);
 } finally {
   await local.close();
 }

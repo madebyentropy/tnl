@@ -2,7 +2,6 @@ import * as z from "zod";
 import { TnlError } from "../../errors.js";
 import type {
   TnlClientFactory,
-  TnlClientOptions,
   TnlFetch,
   TnlStreamConnectionRegistry,
   TnlTLSStream,
@@ -13,7 +12,11 @@ import { handoffSchema } from "./handoff.js";
 import { publisherSchema, selectPublisher, type ConnectOptions } from "./selection.js";
 import { clientFactory } from "./client_factory.js";
 import type { WasmRuntime } from "./wasm_loader.js";
-import type { DeploymentOptions, ServiceNames as Names } from "./deployment_types.js";
+import type {
+  DeploymentOptions,
+  ServiceDriver,
+  ServiceNames as Names,
+} from "./deployment_types.js";
 import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import type { WasmConnection, WasmDeployment } from "./wasm_abi.js";
 import { isWasmByteStream, wasmStream } from "./wasm_stream.js";
@@ -48,7 +51,7 @@ export interface StreamDeployment<Services extends ServiceFacts> {
   ): Promise<Connection<Services, Name>>;
   client<Name extends Names<Services>, Client>(
     name: Name,
-    options: TnlClientOptions<Connection<Services, Name>, Client>,
+    options: ServiceDriver<Services[Name]["protocol"], Connection<Services, Name>, Client>,
     selection?: ConnectOptions,
   ): TnlClientFactory<Client>;
   close(): Promise<void>;
@@ -426,10 +429,12 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
         },
         client<Name extends Names<Services>, Client>(
           service: Name,
-          driver: TnlClientOptions<Connection<Services, Name>, Client>,
+          driver: ServiceDriver<Services[Name]["protocol"], Connection<Services, Name>, Client>,
           options?: ConnectOptions,
         ) {
-          validate(service);
+          const protocol = validate(service);
+          if (driver?.protocol !== undefined && driver.protocol !== protocol)
+            throw new TnlError("sdk.configuration_invalid");
           if (factories.size >= 64) throw new TnlError("sdk.client_capacity");
           const publisher = selectPublisher(options);
           const factory = clientFactory(() => acquire(service, publisher), driver);

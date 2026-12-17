@@ -44,7 +44,11 @@ describe("ordinary client factories", () => {
     expect(await get()).toBe("a2");
     created.resolve("a0");
     await expect(stale).rejects.toMatchObject({ code: "sdk.connection_unavailable" });
-    expect(drain).toHaveBeenCalledExactlyOnceWith("a0", new Date(deadline));
+    expect(drain).toHaveBeenCalledExactlyOnceWith(
+      "a0",
+      new Date(deadline),
+      expect.any(AbortSignal),
+    );
     sequence = 1;
     await expect(get()).rejects.toMatchObject({ code: "sdk.connection_unavailable" });
     key = "b";
@@ -52,6 +56,40 @@ describe("ordinary client factories", () => {
     released.resolve();
     await get.close();
     expect(close.mock.calls).toEqual([["a2"], ["b1"]]);
+  });
+
+  test("explicit shutdown interrupts a drain and joins it instead of closing the same client twice", async () => {
+    let sequence = 0;
+    const entered = deferred<AbortSignal>();
+    const joined = deferred<void>();
+    const close = vi.fn();
+    const get = clientFactory(
+      async () => ({
+        key: "same",
+        connection: sequence,
+        ...(sequence ? { handoff: { sequence, drain_until: Date.now() + 60_000 } } : {}),
+      }),
+      {
+        create: (value) => value,
+        close,
+        drain: async (_, __, signal) => {
+          if (!signal) throw new Error("missing shutdown signal");
+          entered.resolve(signal);
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+          await joined.promise;
+        },
+      },
+    );
+    await get();
+    sequence++;
+    expect(await get()).toBe(1);
+    const signal = await entered.promise;
+    expect(signal.aborted).toBe(false);
+    const stopping = get.close();
+    expect(signal.aborted).toBe(true);
+    joined.resolve();
+    await stopping;
+    expect(close).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   test("reports a failed drain at shutdown and retries only the failed client", async () => {

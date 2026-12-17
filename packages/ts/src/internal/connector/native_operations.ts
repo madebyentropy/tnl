@@ -1,4 +1,4 @@
-import type { ServiceFacts, TnlClientOptions, TnlConnectionRegistry } from "../../project.js";
+import type { ServiceFacts, TnlConnectionRegistry } from "../../project.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type {
   NamedPublicationOptions,
@@ -13,7 +13,13 @@ import {
   type Deployment as NativeOwner,
   type LocalConnectionRegistry,
 } from "./client.js";
-import type { Deployment, DeploymentOptions, Publish, ServiceNames } from "./deployment_types.js";
+import type {
+  Deployment,
+  DeploymentOptions,
+  Publish,
+  ServiceDriver,
+  ServiceNames,
+} from "./deployment_types.js";
 import { deploymentHandles } from "./operation_handles.js";
 import type { ConnectOptions } from "./selection.js";
 
@@ -61,12 +67,13 @@ export function client<
 >(
   owner: Deployment<Services, Registry>,
   name: Name,
-  driver: TnlClientOptions<Registry[Services[Name]["protocol"]], Client>,
+  driver: ServiceDriver<Services[Name]["protocol"], Registry[Services[Name]["protocol"]], Client>,
   options?: ConnectOptions,
 ) {
   return owners.get(owner).client(
     name,
     {
+      ...(driver.protocol === undefined ? {} : { protocol: driver.protocol }),
       create: (connection) => driver.create(connection as Registry[Services[Name]["protocol"]]),
       close: driver.close,
       ...(driver.drain === undefined ? {} : { drain: driver.drain }),

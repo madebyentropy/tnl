@@ -4,7 +4,6 @@ import * as z from "zod";
 import { TnlError } from "../../errors.js";
 import type {
   TnlClientFactory,
-  TnlClientOptions,
   TnlFetch,
   TnlNativeTLSOptions,
   TnlConnectionRegistry,
@@ -20,7 +19,12 @@ import type { ServiceProtocol } from "../project/runtime.js";
 import { deploymentConnector } from "./connection.js";
 import { captureWorkload, usesWorkload } from "./workload/provider.js";
 import { boundManagement } from "./management.js";
-import type { DeploymentOptions, HTTPNames, ServiceNames as Names } from "./deployment_types.js";
+import type {
+  DeploymentOptions,
+  HTTPNames,
+  ServiceDriver,
+  ServiceNames as Names,
+} from "./deployment_types.js";
 import { pathSelectionSchema } from "../path_selection.js";
 import type { LocalHTTPServer } from "../publisher/register.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
@@ -80,7 +84,7 @@ export interface Deployment<Services extends ServiceFacts, Local extends boolean
   ): Promise<Connection<Services, Name, Local>>;
   client<Name extends Names<Services>, Client>(
     name: Name,
-    options: TnlClientOptions<Connection<Services, Name, Local>, Client>,
+    options: ServiceDriver<Services[Name]["protocol"], Connection<Services, Name, Local>, Client>,
     selection?: ConnectOptions,
   ): TnlClientFactory<Client>;
   close(): Promise<void>;
@@ -571,13 +575,16 @@ export function createClient<const Services extends ServiceFacts = Record<never,
         },
         client<Name extends Names<Services>, Client>(
           service: Name,
-          driver: TnlClientOptions<
+          driver: ServiceDriver<
+            Services[Name]["protocol"],
             Connection<Services, Name, Selected extends "local" ? true : false>,
             Client
           >,
           options?: ConnectOptions,
         ) {
-          validate(service);
+          const protocol = validate(service);
+          if (driver?.protocol !== undefined && driver.protocol !== protocol)
+            throw new TnlError("sdk.configuration_invalid");
           const publisher = selectPublisher(options, name === "local");
           if (factories.size >= 64) throw new TnlError("sdk.client_capacity");
           const factory = clientFactory(

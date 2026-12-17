@@ -153,7 +153,7 @@ describe("automatic browser/worker Go connector binding", () => {
     });
     const next = await get();
     expect(next).not.toBe(previous);
-    expect(drain).toHaveBeenCalledExactlyOnceWith(previous, deadline);
+    expect(drain).toHaveBeenCalledExactlyOnceWith(previous, deadline, expect.any(AbortSignal));
     expect(f.events).not.toContain("db:stream-close");
     await stream.close();
     await remote.close();

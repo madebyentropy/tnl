@@ -65,6 +65,10 @@
       "types": "./dist/adapters/postgres-js.d.ts",
       "default": "./dist/adapters/postgres-js.js"
     },
+    "./adapters/mysql2": {
+      "types": "./dist/adapters/mysql2.d.ts",
+      "default": "./dist/adapters/mysql2.js"
+    },
     "./adapters/ioredis": {
       "types": "./dist/adapters/ioredis.d.ts",
       "default": "./dist/adapters/ioredis.js"
@@ -116,6 +120,7 @@
     "@types/pg": "8.23.1",
     "hono": "4.13.19",
     "ioredis": "5.11.1",
+    "mysql2": "3.24.6",
     "next": "16.4.6",
     "pg": "8.23.1",
     "postgres": "3.4.9",
@@ -125,6 +130,7 @@
   },
   "peerDependencies": {
     "ioredis": "^5.11.1",
+    "mysql2": "^3.24.6",
     "next": ">=16.4.5",
     "pg": "^8.23.1",
     "postgres": "^3.4.9",
@@ -132,6 +138,9 @@
   },
   "peerDependenciesMeta": {
     "ioredis": {
+      "optional": true
+    },
+    "mysql2": {
       "optional": true
     },
     "next": {

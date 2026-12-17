@@ -257,10 +257,12 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 	}()
 	scanner := bufio.NewScanner(output)
 	type step struct{ event, transport string }
-	steps := []step{{"binding-a", "b"}, {"binding-b", "a"}}
-	if protocol == "postgres" {
+	steps := []step{{"binding-a", "b"}, {"binding-b", "a"}, {"withdraw", "a"}}
+	if protocol == "postgres" && runtime != "python" {
+		// both pg and Postgres.js hold a transaction across a withdrawal.
 		steps = append(steps, step{"withdraw", "a"})
 	}
+	var sequence int64
 	steps = append(steps, step{"closed", ""})
 	for _, step := range steps {
 		if !scanner.Scan() || scanner.Text() != step.event {
@@ -275,7 +277,8 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 		backend.mu.Lock()
 		backend.transport = step.transport
 		if step.event == "withdraw" {
-			backend.handoff = &connectorruntime.Handoff{Sequence: 1, DrainUntil: time.Now().UTC().Add(time.Hour)}
+			sequence++
+			backend.handoff = &connectorruntime.Handoff{Sequence: sequence, DrainUntil: time.Now().UTC().Add(time.Hour)}
 		}
 		backend.mu.Unlock()
 		if _, err := io.WriteString(input, "next\n"); err != nil {

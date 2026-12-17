@@ -14,7 +14,7 @@ import type {
 import { nativeStreams } from "./native_stream.js";
 import { ownerIPC, type OwnerIPC } from "./connection_ipc.js";
 import type { NativeScope } from "./context.js";
-import { cancellable, shutdownBudget } from "./cancellation.js";
+import { activationReplyTimeout, cancellable, shutdownBudget } from "./cancellation.js";
 import type { ConnectionSnapshot } from "./snapshot.js";
 import * as z from "zod";
 import { parseValue } from "../validation.js";
@@ -412,7 +412,7 @@ export function managedFetch(
           // the origin was validated as a loopback HTTP address by local selection.
           pool = new Pool(url, options);
         } else {
-          const connect = buildConnector(snapshot.ssl);
+          const connect = buildConnector({ ...snapshot.ssl, timeout: activationReplyTimeout });
           pool = new Pool(url, {
             ...options,
             connect(options, callback) {

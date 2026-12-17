@@ -1,3 +1,7 @@
+// an existing loopback listener can wake a publisher on its next socket.
+// allow the native 90-second activation window plus delivery of the reply.
+export const activationReplyTimeout = 95_000;
+
 /** stop waiting even when a provider ignores cancellation; observe late failures. */
 export async function cancellable<Value>(
   signal: AbortSignal,

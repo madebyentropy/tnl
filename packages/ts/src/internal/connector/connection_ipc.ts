@@ -4,6 +4,7 @@ import { Agent, request } from "node:http";
 import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { TnlError } from "../../errors.js";
+import { activationReplyTimeout } from "./cancellation.js";
 import { connectionHandleSchema } from "./contract.js";
 import { operation, traceHeaders } from "../tracing.js";
 import type { SelectionOptions, WorkloadRequest } from "./workload/contract.js";
@@ -207,7 +208,7 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
             );
             const timer = setTimeout(
               () => req.destroy(new Error("owner IPC deadline")),
-              operationName === "sdk-workload" ? 35_000 : 95_000,
+              operationName === "sdk-workload" ? 35_000 : activationReplyTimeout,
             );
             req.once("close", () => clearTimeout(timer));
             req.once("error", () =>

@@ -16,6 +16,11 @@ export interface DeploymentOptions<Services extends ServiceFacts> {
 }
 
 export type ServiceNames<Services extends ServiceFacts> = keyof Services & string;
+// several protocols expose structurally identical streams. an adapter can
+// narrow the service it accepts without changing custom client callbacks.
+export type ServiceDriver<Protocol, Connection, Client> = TnlClientOptions<Connection, Client> & {
+  readonly protocol?: Protocol;
+};
 export type HTTPNames<Services extends ServiceFacts> = string extends keyof Services
   ? string
   : keyof Services extends never
@@ -53,7 +58,11 @@ export type DriverClient<Registry> = <
 >(
   owner: Deployment<Services, Registry>,
   name: Name,
-  driver: TnlClientOptions<Registry[Services[Name]["protocol"] & keyof Registry], Client>,
+  driver: ServiceDriver<
+    Services[Name]["protocol"],
+    Registry[Services[Name]["protocol"] & keyof Registry],
+    Client
+  >,
   options?: ConnectOptions,
 ) => TnlClientFactory<Client>;
 

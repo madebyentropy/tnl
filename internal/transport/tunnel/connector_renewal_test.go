@@ -373,6 +373,10 @@ func TestConnectorLegRenewalUsesExistingControlAndRejectsSubstitution(t *testing
 			if !errors.As(err, &unavailable) || unavailable.Code != tunnelv1.Unavailable || client.ConnectorLegRenewalDenied(err) {
 				t.Fatal("temporary error lost its synchronized retry boundary", err)
 			}
+			if !client.ConnectorLegRenewalRetryOnly(err) || server.ConnectorLegRenewalRetryOnly(err) ||
+				client.ConnectorLegRenewalRetryOnly(unavailable) || client.ConnectorLegRenewalRetryOnly(errors.Join(err, context.DeadlineExceeded)) {
+				t.Fatal("renewal confused a matched retry with a foreign, local or mixed failure", err)
+			}
 		} else if err != nil || receipt.SourceIP != initial.SourceIP || !receipt.ExpiresAt.After(initial.ExpiresAt) {
 			t.Fatal("checked renewal failed", err)
 		}

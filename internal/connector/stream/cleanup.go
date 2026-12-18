@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -21,11 +22,36 @@ import (
 // independent transport/cleanup error. it remains a serving failure after join.
 type connectorReceivedLegDenial struct {
 	owner *connectorConnection
+	slot  int
 	err   error
 }
 
-func (e *connectorReceivedLegDenial) Error() string { return e.err.Error() }
+func (e *connectorReceivedLegDenial) Error() string {
+	return fmt.Sprintf("maintain connector leg %d: %s", e.slot, e.err)
+}
 func (e *connectorReceivedLegDenial) Unwrap() error { return e.err }
+
+// IsRelayRenewalDenial identifies one received serving decision, including
+// a concurrent retry reply from the other leg. callers must check joined
+// results separately; a cleanup error is never a serving decision.
+func IsRelayRenewalDenial(err error) bool {
+	denied, ok := err.(*connectorReceivedLegDenial)
+	return ok && denied != nil && denied.owner != nil
+}
+
+// only the other leg's denial can turn a synchronized retry into part of
+// that serving result. keep both replies, including the original denial.
+func (p *connectorConnection) legResultAfterStop(slot int, session *tunnel.Session, err error) error {
+	stop, ok := context.Cause(p.ctx).(*connectorServingStop)
+	if !ok || stop.owner != p || !session.ConnectorLegRenewalRetryOnly(err) {
+		return err
+	}
+	denied, ok := stop.err.(*connectorReceivedLegDenial)
+	if !ok || denied.owner != p || denied.slot == slot {
+		return err
+	}
+	return &connectorReceivedLegDenial{owner: p, slot: denied.slot, err: errors.Join(denied.err, err)}
+}
 
 // a current authority decision fences new terminal work as well as serving.
 // it cannot complete an exchange that entered earlier or erase its failure.

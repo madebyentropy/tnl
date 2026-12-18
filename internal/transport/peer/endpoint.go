@@ -731,14 +731,17 @@ func (e *Endpoint) receiveProbe(index int, p *path, frame *ForwardDatagram, revi
 	}
 	reply := tunnelv1.PeerPacket{BindingGeneration: packet.BindingGeneration, Kind: tunnelv1.PeerProbeReply, Sequence: e.seq.Add(1), Total: packet.Total, Payload: packet.Payload}
 	queued := e.enqueueLocked(index, reply, revision)
-	// the publisher's opening probe can precede connector registration.
+	// the publisher's opening probe can precede registration or the
+	// first authenticated frame on a passive WSS stream.
 	// on the first ordinary probe, send one fresh challenge after the reply.
 	// only its authenticated round trip can make this path healthy.
 	if queued && packet.Total == 16 && index < relayPathCount && e.config.Role == 1 &&
 		e.config.PathSelection == pathselection.Auto && e.bindingActive && p.ack.IsZero() &&
-		!p.quality.peerProbed && revision.datagrams() != nil {
-		p.quality.peerProbed = true
-		e.probeLocked(index, time.Now())
+		!p.quality.peerProbed {
+		if _, installed := revision.packetCarrier(index); installed {
+			p.quality.peerProbed = true
+			e.probeLocked(index, time.Now())
+		}
 	}
 	depth := p.queue.count
 	e.mu.Unlock()
@@ -866,7 +869,7 @@ func (e *Endpoint) publishInput(index int, p *path, packets []queuedPacket) {
 			if carrier, ok := input.revision.packetCarrier(index); ok {
 				// the input queue rejected the complete inner packet, even
 				// when the last fragment was only a short tail.
-				observe(PacketEvent{carrier, ReceiveDropped, tunnelv1.PeerData, len(input.data)})
+				observe(PacketEvent{carrier, uint8(index), ReceiveDropped, tunnelv1.PeerData, len(input.data)})
 			}
 		}
 	}

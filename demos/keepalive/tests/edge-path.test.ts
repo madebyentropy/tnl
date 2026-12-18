@@ -104,30 +104,23 @@ const measurement = (): IngressMeasurement => ({
 
 test("attaches only a fresh matching ingress process and run", () => {
   const sample = measurement();
+  const now = Date.parse(sample.measuredAt);
   const path = observePath(new Headers(), "", "", "");
   const matching = { ...path, ingressId: sample.ingressId, ingressRunId: sample.ingressRunId };
-  expect(matchingIngressTiming(matching, sample)).toEqual({
+  expect(matchingIngressTiming(matching, sample, now)).toEqual({
     ingressRTTMs: 21.25,
     ingressRTTObservedAt: sample.measuredAt,
-    ingressRTTExpiresAt: new Date(Date.parse(sample.measuredAt) + 15_000).toISOString(),
+    ingressRTTExpiresAt: new Date(now + 15_000).toISOString(),
   });
-  expect(matchingIngressTiming(path, sample)).toEqual({});
-  expect(matchingIngressTiming({ ...matching, ingressId: "other" }, sample)).toEqual({});
+  expect(matchingIngressTiming(path, sample, now)).toEqual({});
+  expect(matchingIngressTiming({ ...matching, ingressId: "other" }, sample, now)).toEqual({});
   expect(
-    matchingIngressTiming({ ...matching, ingressRunId: `ir_${"b".repeat(22)}` }, sample),
+    matchingIngressTiming({ ...matching, ingressRunId: `ir_${"b".repeat(22)}` }, sample, now),
   ).toEqual({});
-  expect(
-    matchingIngressTiming(matching, {
-      ...sample,
-      measuredAt: new Date(Date.now() - 15_001).toISOString(),
-    }),
-  ).toEqual({});
-  expect(
-    matchingIngressTiming(matching, {
-      ...sample,
-      measuredAt: new Date(Date.now() + 5_001).toISOString(),
-    }),
-  ).toEqual({});
+  expect(matchingIngressTiming(matching, sample, now + 14_999).ingressRTTMs).toBe(21.25);
+  expect(matchingIngressTiming(matching, sample, now + 15_000)).toEqual({});
+  expect(matchingIngressTiming(matching, sample, now - 5_000).ingressRTTMs).toBe(21.25);
+  expect(matchingIngressTiming(matching, sample, now - 5_001)).toEqual({});
 });
 
 test("shares completed samples but not request-owned probes", async () => {

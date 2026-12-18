@@ -180,7 +180,7 @@ func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, err
 			frame.buffer = nil
 			if observe := c.endpoint.config.ObservePacket; observe != nil {
 				r.observe = observe
-				r.event = PacketEvent{DirectUDP, Attempted, inner.Kind, len(frame.data) - tunnelv1.PeerPacketOverhead}
+				r.event = PacketEvent{DirectUDP, Direct, Attempted, inner.Kind, len(frame.data) - tunnelv1.PeerPacketOverhead}
 				observe(r.event)
 			}
 			count++

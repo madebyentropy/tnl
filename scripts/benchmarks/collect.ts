@@ -542,11 +542,19 @@ const packetCounts = z.object({
   ProbeSent: count,
   ProbeReceived: count,
 });
+const relaySlots = ["slot0", "slot1"] as const;
+const packetFields = z.keyof(packetCounts).options;
 const peerResource = resource.extend({
   ThrottledUsec: count,
   AllocatedBytes: count,
   Allocations: count,
-  Packets: z.object({ direct: packetCounts, udp: packetCounts, wss: packetCounts }),
+  Packets: z.object({
+    direct: packetCounts,
+    udp: packetCounts,
+    wss: packetCounts,
+    slot0: packetCounts,
+    slot1: packetCounts,
+  }),
   Direct: z.boolean(),
   DirectAvailable: z.boolean(),
 });
@@ -603,6 +611,7 @@ async function peerInterval(
     return { a, b };
   }
   function leg(names: string[], expected: PeerProfile["first"], tx: number, rx: number) {
+    const slots = { slot0: { sent: 0, received: 0 }, slot1: { sent: 0, received: 0 } };
     let sent = 0,
       received = 0,
       relaySent = 0,
@@ -614,11 +623,10 @@ async function peerInterval(
     for (const name of names) {
       const { a, b } = interval(name);
       let active = false;
-      for (const carrier of ["direct", "udp", "wss"] as const) {
+      for (const carrier of ["direct", "udp", "wss", ...relaySlots] as const) {
         const start = a.Packets[carrier],
           end = b.Packets[carrier];
-        for (const field of Object.keys(packetCounts.shape)) {
-          const key = z.keyof(packetCounts).parse(field);
+        for (const key of packetFields) {
           if (end[key] < start[key])
             throw new Error(`reset ${carrier} counter in ${phase} ${name}`);
         }
@@ -626,6 +634,11 @@ async function peerInterval(
           throw new Error(`impossible ${carrier} submissions in ${phase} ${name}`);
         const out = end.Submitted - start.Submitted,
           incoming = end.Received - start.Received;
+        if (carrier === "slot0" || carrier === "slot1") {
+          slots[carrier].sent += out;
+          slots[carrier].received += incoming;
+          continue;
+        }
         const dropped = end.SendDropped - start.SendDropped,
           rejected = end.ReceiveDropped - start.ReceiveDropped;
         const attempted = end.Attempted - start.Attempted;
@@ -650,6 +663,12 @@ async function peerInterval(
           }
         }
       }
+      for (const p of [a.Packets, b.Packets]) {
+        for (const key of packetFields) {
+          if (p.slot0[key] + p.slot1[key] !== p.udp[key] + p.wss[key])
+            throw new Error(`inconsistent relay ${key} in ${phase} ${name}`);
+        }
+      }
       if (
         active &&
         (expected === "auto"
@@ -670,12 +689,12 @@ async function peerInterval(
       (!directProbesOut || !directProbesIn)
     )
       throw new Error(`missing bidirectional direct probes: ${phase} ${names.join("/")}`);
-    return { sent, received, relaySent, relayReceived };
+    return { sent, received, relaySent, relayReceived, slots };
   }
   const observed = leg(first, profile.first, upload, download);
   const publisher = leg(["publishers"], profile.last, download, upload);
-  // a direct packet cannot arrive over a relay. intersect the sender,
-  // receiver and independent connector socket observations per direction.
+  // a relay can change carrier between its two legs, but never the signed
+  // slot. match each direction on that slot before adding up the coverage.
   const wire =
     ingress || profile.path === "udp"
       ? undefined
@@ -695,8 +714,11 @@ async function peerInterval(
     relay = Infinity,
     direct = Infinity,
   ) {
+    let relayed = 0;
+    for (const slot of relaySlots)
+      relayed += Math.min(sent.slots[slot].sent, read.slots[slot].received);
     return (
-      Math.min(sent.relaySent, read.relayReceived, relay) +
+      Math.min(relayed, relay) +
       Math.min(sent.sent - sent.relaySent, read.received - read.relayReceived, direct)
     );
   }

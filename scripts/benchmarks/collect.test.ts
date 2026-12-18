@@ -358,6 +358,17 @@ async function resources(
       Received: 150_000_000,
     };
     const mixed = carrier === "mixed";
+    const outgoing = name === "publishers" ? "slot1" : "slot0";
+    const slot = (key: string) => ({
+      ...idle,
+      ...(carrier === "direct"
+        ? {}
+        : key === outgoing
+          ? { Attempted: active.Attempted, Submitted: active.Submitted }
+          : { Received: active.Received }),
+      ProbeSent: 10,
+      ProbeReceived: 10,
+    });
     const base = {
       At: new Date(epoch).toISOString(),
       ProcessRunID: name,
@@ -373,7 +384,7 @@ async function resources(
       ThrottledUsec: 0,
       Direct: carrier === "direct",
       DirectAvailable: carrier === "direct" || mixed,
-      Packets: { direct: idle, udp: idle, wss: idle },
+      Packets: { direct: idle, udp: idle, wss: idle, slot0: idle, slot1: idle },
     };
     before[name] = base;
     after[name] = {
@@ -387,6 +398,8 @@ async function resources(
         name === "ingress-b"
           ? base.Packets
           : {
+              slot0: slot("slot0"),
+              slot1: slot("slot1"),
               direct:
                 carrier === "direct" || mixed
                   ? {
@@ -658,7 +671,15 @@ test("ingress requires the named carrier and authenticated return data on both l
   await resources(path, 2, "stream-b-16-udp", "udp", "wss");
   const name = "stream-b-16-udp-after";
   const after = JSON.parse(await readFile(join(path, `${name}.json`), "utf8"));
-  after.Resources.publishers.Packets.wss.Received = 0;
+  const packets = after.Resources.publishers.Packets;
+  packets.slot0.Received = 0;
+  await json(path, name, after);
+  await expect(collectProfile(profile, path)).rejects.toThrow("inconsistent relay Received");
+  // aggregate traffic matches, but the upload arrived on the wrong slot.
+  packets.slot1.Received = packets.wss.Received;
+  await json(path, name, after);
+  await expect(collectProfile(profile, path)).rejects.toThrow("incomplete connector path evidence");
+  packets.slot1.Received = packets.wss.Received = 0;
   await json(path, name, after);
   await expect(collectProfile(profile, path)).rejects.toThrow("incomplete wss path evidence");
 });

@@ -49,6 +49,21 @@ func (s *Session) ConnectorLegRenewalDeniedOnly(err error) bool {
 	return false
 }
 
+type connectorLegRenewalRetry struct {
+	session *Session
+	err     *ProtocolError
+}
+
+func (e *connectorLegRenewalRetry) Error() string { return e.err.Error() }
+func (e *connectorLegRenewalRetry) Unwrap() error { return e.err }
+
+// ConnectorLegRenewalRetryOnly identifies a matched, retryable reply on this
+// control stream. a deadline or any joined failure loses that classification.
+func (s *Session) ConnectorLegRenewalRetryOnly(err error) bool {
+	retry, ok := err.(*connectorLegRenewalRetry)
+	return ok && retry != nil && retry.session == s
+}
+
 type connectorLegRenewalLocalClose struct {
 	session *Session
 	err     error
@@ -96,7 +111,9 @@ func (s *Session) RenewConnectorLeg(ctx context.Context, requestID string, proof
 				return
 			}
 		}
-		err = errors.Join(err, finishErr, closeErr)
+		if finishErr != nil || closeErr != nil {
+			err = errors.Join(err, finishErr, closeErr)
+		}
 	}()
 	if err := tunnelv1.WriteControl(s.control, tunnelv1.Message{Type: tunnelv1.ConnectorLegRenew, ProtocolVersion: tunnelv1.Version,
 		RequestID: requestID, Role: tunnelv1.Connector, ConnectorPairLegProof: &proof}); err != nil {
@@ -110,13 +127,14 @@ func (s *Session) RenewConnectorLeg(ctx context.Context, requestID string, proof
 		return receipt, errors.New("tunnel: connector renewal response does not match request")
 	}
 	if response.Type == tunnelv1.Error {
-		var closeErr error
-		if response.Code != tunnelv1.Unavailable {
-			if err := s.control.CloseWrite(); err != nil {
-				closeErr = &SessionCleanupError{Err: err}
-			}
-		}
 		synchronized = true
+		if response.Code == tunnelv1.Unavailable {
+			return receipt, &connectorLegRenewalRetry{session: s, err: &ProtocolError{Code: response.Code}}
+		}
+		var closeErr error
+		if err := s.control.CloseWrite(); err != nil {
+			closeErr = &SessionCleanupError{Err: err}
+		}
 		if response.Code == tunnelv1.Unauthenticated {
 			return receipt, errors.Join(&connectorLegRenewalDenial{session: s, err: &ProtocolError{Code: response.Code}}, closeErr)
 		}

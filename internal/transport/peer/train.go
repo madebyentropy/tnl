@@ -269,7 +269,7 @@ func (e *Endpoint) publishLocked(index int, frames []queuedFrame) int {
 		if observe := e.config.ObservePacket; observe != nil {
 			for _, frame := range frames[n:] {
 				if carrier, ok := frame.revision.packetCarrier(index); ok {
-					event := PacketEvent{carrier, Attempted, frame.kind, len(frame.data) - tunnelv1.PeerPacketOverhead}
+					event := PacketEvent{carrier, uint8(index), Attempted, frame.kind, len(frame.data) - tunnelv1.PeerPacketOverhead}
 					observe(event)
 					event.Stage = SendDropped
 					observe(event)

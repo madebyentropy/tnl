@@ -456,6 +456,9 @@ func deploymentDatabaseConnectorStop(err error) bool {
 	if _, cleanup := err.(*connectorstream.CleanupError); cleanup {
 		return false
 	}
+	if connectorstream.IsRelayRenewalDenial(err) {
+		return true
+	}
 	if err == context.Canceled || err == clientcontrol.ErrNotFound || err == connectorstream.ErrServiceConnection {
 		return true
 	}
@@ -499,6 +502,7 @@ func TestDeploymentDatabaseConnectorStopPreservesFailures(t *testing.T) {
 		{"relay cleanup denial", &connectorstream.CleanupError{Err: &tunnel.ProtocolError{Code: tunnelv1.Unauthenticated}}, false},
 		{"relay denial with physical failure", errors.Join(&tunnel.ProtocolError{Code: tunnelv1.Unauthenticated}, unrelated), false},
 		{"unavailable relay", &tunnel.ProtocolError{Code: tunnelv1.Unavailable}, false},
+		{"unrelated unavailable relay", errors.Join(&tunnel.ProtocolError{Code: tunnelv1.Unauthenticated}, &tunnel.ProtocolError{Code: tunnelv1.Unavailable}), false},
 		{"different denial", &clientcontrol.ProblemError{Status: http.StatusUnauthorized, Problem: controlv1.Problem{Code: controlv1.Forbidden}}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

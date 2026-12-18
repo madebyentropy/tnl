@@ -233,13 +233,15 @@ func (e *Endpoint) chooseAtLocked(now time.Time) {
 			current, mature = e.paths[e.active].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)
 		}
 		if !mature {
-			// before quality can decide, send the two directions through
-			// different healthy UDP relays. each direction still uses just
-			// one path. direct, mixed carriers and failure recovery keep
-			// their existing preference order.
-			if preferred == RelayA && e.config.Role == 1 && e.selectableLocked(RelayB, now) &&
-				e.paths[RelayA].revision.datagrams() != nil && e.paths[RelayB].revision.datagrams() != nil {
-				preferred = RelayB
+			// start the two directions apart when both healthy local
+			// registrations use the same carrier. the far end of a relay
+			// can use a different transport.
+			if preferred == RelayA && e.config.Role == 1 && e.selectableLocked(RelayB, now) {
+				a, okA := e.paths[RelayA].revision.packetCarrier(RelayA)
+				b, okB := e.paths[RelayB].revision.packetCarrier(RelayB)
+				if okA && okB && a == b {
+					preferred = RelayB
+				}
 			}
 			e.selectLocked(preferred, now)
 			return

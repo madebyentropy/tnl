@@ -38,6 +38,7 @@ func NewSocketSessionTransport(packets *Endpoint, socket *Socket) *SessionTransp
 		if socket != nil {
 			t.useSocket(socket)
 		}
+		t.configurePacketHandoff()
 	}
 	return t
 }

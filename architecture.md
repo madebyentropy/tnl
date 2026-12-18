@@ -137,6 +137,12 @@ project records, feedback, and locks. Feedback content stays with the local
 publisher; control checks access and authorship. A cached credential is not
 proof of current permission.
 
+The customer lab uses the same `client/state/certificatestore` transitions
+with one shared record per assignment and certificate plan. A protected
+directory or `client/state/s3certificates` provides conditional writes. Each
+process owns its runtime identity. Service TLS private keys stay in the
+customer's store.
+
 External ingress and relay processes enroll directly with private control using
 keys restricted to one role, region, and ingress pool or relay service. Control
 trusts key holders to supply process facts within that scope; no cloud identity

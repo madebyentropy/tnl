@@ -11,21 +11,22 @@ import (
 
 // connectorPeerPublisherAuthority checks current publisher authority without issuing
 // or extending anything. callers hold service admission and the exact run lock.
-func connectorPeerPublisherAuthority(ctx context.Context, tx pgx.Tx, run controlstatedb.ControlServiceRun, now time.Time) (time.Time, error) {
+func connectorPeerPublisherAuthority(ctx context.Context, tx pgx.Tx, run controlstatedb.ControlServiceRun, now time.Time) (time.Time, *time.Time, error) {
 	if _, err := controlstatedb.New(tx).GetServiceRunPublisherIdentity(ctx, controlstatedb.GetServiceRunPublisherIdentityParams{
 		ID: run.ID, ServiceID: run.ServiceID, RunNumber: run.RunNumber, PublisherIdentityID: run.PublisherIdentityID,
 		PublisherGrantID: run.PublisherGrantID, PublisherKeyID: run.PublisherKeyID, Now: timestamptz(now),
 	}); err != nil {
-		return time.Time{}, publisherLookupError(err, ErrServiceAccess)
+		return time.Time{}, nil, publisherLookupError(err, ErrServiceAccess)
 	}
 	until := run.ServingUntil.Time
 	if run.CertificateExpiresAt.Valid {
 		until = minTime(until, run.CertificateExpiresAt.Time)
 	}
 	var eligibility pgtype.Timestamptz
+	var drainUntil *time.Time
 	grantExpiry, err := serviceRunPublisherPermission(ctx, tx, run, now)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, nil, err
 	}
 	if grantExpiry.Valid {
 		until = minTime(until, grantExpiry.Time)
@@ -38,17 +39,21 @@ func connectorPeerPublisherAuthority(ctx context.Context, tx pgx.Tx, run control
 	        AND eligibility.team_id=connection.team_id AND eligibility.identity_id=member.identity_id
 	        WHERE connection.team_id=team.id AND connection.state='active' AND eligibility.connection_revision=connection.revision
 	        AND eligibility.eligible AND (member.identity_connection_id IS NULL OR member.identity_connection_id=connection.id)
-	        ORDER BY eligibility.valid_until LIMIT 1) END
+	        ORDER BY eligibility.valid_until LIMIT 1) END,
+	    (SELECT drain_until FROM control.service_run_withdrawals WHERE service_run_id=$2)
 	    FROM control.publisher_identities publisher JOIN control.teams team ON team.id=publisher.team_id
 	    LEFT JOIN control.team_memberships member ON member.id=publisher.owner_membership_id
-	    WHERE publisher.id=$1`, run.PublisherIdentityID).Scan(&eligibility); err != nil {
-		return time.Time{}, publisherLookupError(err, ErrServiceAccess)
+	    WHERE publisher.id=$1`, run.PublisherIdentityID, run.ID).Scan(&eligibility, &drainUntil); err != nil {
+		return time.Time{}, nil, publisherLookupError(err, ErrServiceAccess)
 	}
 	if eligibility.Valid {
 		until = minTime(until, eligibility.Time)
 	}
-	if !until.After(now) {
-		return time.Time{}, ErrServiceAccess
+	if drainUntil != nil {
+		until = minTime(until, *drainUntil)
 	}
-	return until, nil
+	if !until.After(now) {
+		return time.Time{}, nil, ErrServiceAccess
+	}
+	return until, drainUntil, nil
 }

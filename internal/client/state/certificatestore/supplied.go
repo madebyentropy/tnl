@@ -21,7 +21,7 @@ func (r *CertificateCache) CurrentSupplied(ctx context.Context, hostname string)
 // StageSupplied durably records publisher-held keys before acknowledgement. it
 // uses the same exact ownership, atomic storage and plan checkpoint as issuance.
 func (r *CertificateCache) StageSupplied(ctx context.Context, hostname string, chain, key []byte) (result Material, resultErr error) {
-	if !certificateidentity.Covers(r.plan.Identifiers, hostname) {
+	if r.shared != nil || !certificateidentity.Covers(r.plan.Identifiers, hostname) {
 		return result, ErrPublisherStateConflict
 	}
 	certificate, err := certificateidentity.LoadSupplied(chain, key, []string{hostname}, time.Now())
@@ -64,7 +64,7 @@ func (r *CertificateCache) StageSupplied(ctx context.Context, hostname string, c
 }
 
 func (r *CertificateCache) PromoteSupplied(ctx context.Context, hostname, fingerprint string) (result error) {
-	if !certificateidentity.Covers(r.plan.Identifiers, hostname) {
+	if r.shared != nil || !certificateidentity.Covers(r.plan.Identifiers, hostname) {
 		return ErrPublisherStateConflict
 	}
 	lock, err := r.files.Lock(ctx, certificateFilename(r.planJSON)+".lock")

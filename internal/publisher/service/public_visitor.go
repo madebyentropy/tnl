@@ -49,31 +49,69 @@ func (b *Bound) admitPublicVisitor(ctx context.Context, ref tunnelv1.ServicePubl
 			return nil, errors.Join(err, cleanup)
 		}
 		diagnostic.step = "ack_relay"
-		if err := delivery.accept(); err != nil {
-			diagnostic.finish(ctx, err)
-			return nil, errors.Join(err, visitor.http.retire())
-		}
-		return func() (cleanup error) {
+		serve := func() (cleanup error) {
 			defer func() { cleanup = visitor.http.retire() }()
 			diagnostic.step = "serve"
 			err := b.serveBody(visitor.http.ctx, ref, visitor, header, delivery.closeWrite, delivery.reserveCapacity, visitor)
 			diagnostic.finish(visitor.http.ctx, err)
 			return nil
-		}, nil
+		}
+		if b.protection != nil {
+			return b.protectedVisitor(visitor.http.ctx, ref, header, delivery, visitor.http.setupUntil, serve, visitor.http.retire), nil
+		}
+		if err := delivery.accept(); err != nil {
+			diagnostic.finish(ctx, err)
+			return nil, errors.Join(err, visitor.http.retire())
+		}
+		return serve, nil
 	}
 	release, available := b.reserveStream(ref)
 	if !available {
 		return nil, errors.Join(delivery.reject(tunnelv1.CapacityExceeded), delivery.connection.Close())
 	}
-	if err := delivery.accept(); err != nil {
-		cleanup := delivery.connection.Close()
-		release()
-		return nil, errors.Join(err, cleanup)
-	}
-	return func() (cleanup error) {
+	retire := func() error {
 		defer release()
-		defer func() { cleanup = delivery.connection.Close() }()
+		return delivery.connection.Close()
+	}
+	serve := func() (cleanup error) {
+		defer func() { cleanup = retire() }()
 		_ = b.serveBody(ctx, ref, delivery.connection, header, delivery.closeWrite, delivery.reserveCapacity, nil)
 		return nil
-	}, nil
+	}
+	if b.protection != nil {
+		until := time.Now().Add(10 * time.Second)
+		for _, deadline := range []time.Time{header.ExpiresAt, header.ServingUntil} {
+			if deadline.Before(until) {
+				until = deadline
+			}
+		}
+		return b.protectedVisitor(ctx, ref, header, delivery, until, serve, retire), nil
+	}
+	if err := delivery.accept(); err != nil {
+		return nil, errors.Join(err, retire())
+	}
+	return serve, nil
+}
+
+// the reserved visitor worker, never the shared relay reader, waits for
+// protection. recheck the run and its original deadline before acceptance.
+func (b *Bound) protectedVisitor(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, header tunnelv1.ServiceForwardingHeader, delivery publicVisitorDelivery, until time.Time, serve, retire func() error) func() error {
+	return func() error {
+		setup, cancel := context.WithDeadline(ctx, until)
+		defer cancel()
+		release, err := b.protection.Acquire(setup)
+		if err == nil {
+			defer release()
+		}
+		b.mu.Lock()
+		valid := err == nil && setup.Err() == nil && time.Now().Before(until) && b.drainUntil.IsZero() && b.currentAdmissionLocked(ref, peerHeaderID(header))
+		b.mu.Unlock()
+		if !valid {
+			return errors.Join(delivery.reject(tunnelv1.Unavailable), retire())
+		}
+		if err := delivery.accept(); err != nil {
+			return errors.Join(err, retire())
+		}
+		return serve()
+	}
 }

@@ -83,7 +83,7 @@ func (o *stdioOperation) serve(config Config) (result error) {
 	})
 }
 
-func (o *stdioOperation) forward(connection *connectorConnection) (result error) {
+func (o *stdioOperation) forward(connection *peerSet) (result error) {
 	defer func() { result = o.finish(result) }()
 	defer o.complete()
 	return connection.Forward(o.ctx, o.local)
@@ -178,6 +178,11 @@ func (o *stdioOperation) bindCleanup(parent *connectorCleanup) {
 	parent.mu.Lock()
 	authority, source := parent.authority, parent.source
 	parent.mu.Unlock()
+	if stdioOperationFor(parent.caller) == nil {
+		// an SDK caller can close one stream while the session and its
+		// other streams keep serving, including during a handoff.
+		source = func() context.Context { return parent.base }
+	}
 	cleanup := newConnectorCleanup(o.caller, source)
 	cleanup.observe(authority)
 	o.mu.Lock()

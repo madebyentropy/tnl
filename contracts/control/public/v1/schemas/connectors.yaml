@@ -304,6 +304,10 @@ schemas:
         type: string
         format: date-time
         description: The deadline for the selected service run's current serving permission.
+      drain_until:
+        type: string
+        format: date-time
+        description: When present, use another service run for new connections. Existing streams can continue on this pair until the publisher's drain deadline while their permissions remain current.
       protocol:
         $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       trust_revision:

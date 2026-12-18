@@ -176,7 +176,9 @@ func (h *handler) RenewServiceRun(w http.ResponseWriter, r *http.Request, servic
 	if !ok {
 		return
 	}
-	state, err := store.HeartbeatServiceRun(r.Context(), serviceID, runID, token, time.Now(), controlstate.ServiceRunHealth{Healthy: body.Healthy, StreamCapacity: body.StreamCapacity, ActiveStreams: body.ActiveStreams})
+	state, err := store.HeartbeatServiceRun(r.Context(), serviceID, runID, token, time.Now(), controlstate.ServiceRunHealth{
+		Healthy: body.Healthy, StreamCapacity: body.StreamCapacity, ActiveStreams: body.ActiveStreams, DrainUntil: body.DrainUntil,
+	})
 	if err != nil {
 		serviceRunProblem(r.Context(), w, "heartbeat service run", err)
 		return

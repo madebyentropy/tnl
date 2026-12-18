@@ -342,6 +342,8 @@ type Querier interface {
 	// eligibility may expire without changing a row or the grant's own deadline.
 	ListIngressServiceRuns(ctx context.Context, arg ListIngressServiceRunsParams) ([]ListIngressServiceRunsRow, error)
 	// heartbeat deadlines and signing input always come from the current snapshot.
+	// preserve the authority of existing visitors without advertising a path
+	// for new visitors on a withdrawn run.
 	ListLiveIngressRuns(ctx context.Context, arg ListLiveIngressRunsParams) ([]ListLiveIngressRunsRow, error)
 	ListMaintenanceControls(ctx context.Context) ([]ControlMaintenanceControl, error)
 	ListOperatorNameserverHostnames(ctx context.Context) ([]string, error)
@@ -671,6 +673,7 @@ type Querier interface {
 	VisitorFeedbackPolicy(ctx context.Context, id string) (string, error)
 	VisitorPermission(ctx context.Context, arg VisitorPermissionParams) (VisitorPermissionRow, error)
 	VisitorTokenVerificationKeys(ctx context.Context, now pgtype.Timestamptz) ([]VisitorTokenVerificationKeysRow, error)
+	WithdrawServiceRun(ctx context.Context, arg WithdrawServiceRunParams) error
 }
 
 var _ Querier = (*Queries)(nil)

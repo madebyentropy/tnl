@@ -81,17 +81,21 @@ type Config struct {
 	telemetry                       *clienttelemetry.Scope
 	Control                         Control
 	ServiceID, IdentityID, Protocol string
-	TrustRevision                   int64
-	Ready                           func() error
-	TransportTLS                    *tls.Config
-	MaxConnections                  int
-	Resources                       tunnel.ConnectorResources
-	PathSelection                   pathselection.Mode
-	Endpoint                        *controlv1.ServiceEndpoint
-	ServiceTLS                      *tls.Config            `json:"-"`
-	CleanupContext                  func() context.Context `json:"-"`
-	cleanup                         *connectorCleanup
-	RelayQUIC, RelayWebSocket       muxsession.Connector
+	// PublisherIdentityID pins this connection to one resolved publisher.
+	// losing it never causes another publisher to be selected.
+	PublisherIdentityID       string
+	TrustRevision             int64
+	Ready                     func() error
+	ObserveWithdrawal         func(time.Time)
+	TransportTLS              *tls.Config
+	MaxConnections            int
+	Resources                 tunnel.ConnectorResources
+	PathSelection             pathselection.Mode
+	Endpoint                  *controlv1.ServiceEndpoint
+	ServiceTLS                *tls.Config            `json:"-"`
+	CleanupContext            func() context.Context `json:"-"`
+	cleanup                   *connectorCleanup
+	RelayQUIC, RelayWebSocket muxsession.Connector
 	// WebSocketOnly disables outer QUIC and direct UDP before opening sockets.
 	WebSocketOnly bool
 	Connectivity  peer.ConnectivityOptions
@@ -139,7 +143,16 @@ func serveConnections(ctx context.Context, config Config, consume connectionCons
 		return err
 	}
 	config.cleanup = newConnectorCleanup(ctx, config.CleanupContext)
+	var peers *peerSet
 	defer func() {
+		if peers != nil {
+			operation, cleanup := peers.close(config)
+			result = errors.Join(result, operation)
+			if cleanup != nil {
+				result = errors.Join(result, &CleanupError{Err: cleanup})
+			}
+			return
+		}
 		defer config.cleanup.close()
 		err := config.Control.Close(config.cleanup.context())
 		if err != nil {
@@ -159,16 +172,10 @@ func serveConnections(ctx context.Context, config Config, consume connectionCons
 	if err != nil {
 		return err
 	}
-	defer func() {
-		operation, cleanup := p.close(config.cleanup.context())
-		result = errors.Join(result, operation)
-		if cleanup != nil {
-			result = errors.Join(result, &CleanupError{Err: cleanup})
-		}
-	}()
+	peers = newPeerSet(ctx, p, config)
 	finish(nil)
-	err = consume(p.ctx, p.Forward)
-	cause := context.Cause(p.ctx)
+	err = consume(peers.ctx, peers.Forward)
+	cause := context.Cause(peers.ctx)
 	if MetadataReloadOnly(cause) {
 		// this owner supplied the exact stop observed by its consumer. omit
 		// the derived generic failure only for that clean retirement; an
@@ -184,7 +191,7 @@ func serveConnections(ctx context.Context, config Config, consume connectionCons
 		}
 		return errors.Join(context.Cause(ctx), err)
 	}
-	if p.ctx.Err() != nil {
+	if peers.ctx.Err() != nil {
 		// retain the established connection's retirement boundary regardless of
 		// which authority or transport worker ends it first, plus its exact cause.
 		return errors.Join(ErrServiceConnection, cause, err)
@@ -193,6 +200,9 @@ func serveConnections(ctx context.Context, config Config, consume connectionCons
 }
 
 func validateConfig(config *Config) error {
+	if config.PublisherIdentityID != "" && !opaqueid.Valid(config.PublisherIdentityID, opaqueid.PublisherIdentityPrefix) {
+		return ErrServiceConnection
+	}
 	var err error
 	config.PathSelection, err = pathselection.Resolve(config.PathSelection, "", "")
 	if err != nil {

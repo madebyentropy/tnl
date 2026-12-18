@@ -55,6 +55,7 @@ type ConnectorPeerPair struct {
 	ExpiresAt                                        time.Time
 	ObservedAt, PublisherPreparedUntil               time.Time
 	RunValidUntil                                    time.Time
+	DrainUntil                                       *time.Time
 	Metadata                                         ServiceMetadata
 	VisitorPermission                                IssuedVisitorToken
 	SessionKey, OperationID, BindingChallenge        string
@@ -171,9 +172,12 @@ func (d *Database) authorizeConnectorPeerPair(ctx context.Context, r ConnectorPe
 		run.ClosedAt.Valid || !run.ServingUntil.Time.After(now) || !run.CertificateExpiresAt.Valid || !run.CertificateExpiresAt.Time.After(now) {
 		return result, ErrServiceAccess
 	}
-	publisherUntil, err := connectorPeerPublisherAuthority(ctx, tx, run, now)
+	publisherUntil, drainUntil, err := connectorPeerPublisherAuthority(ctx, tx, run, now)
 	if err != nil {
 		return result, err
+	}
+	if drainUntil != nil && r.Action != "renew" {
+		return result, ErrServiceAccess
 	}
 	deadline := minTime(publisherUntil, minTime(permission.ExpiresAt, authority.ConnectorUntil))
 	service, err := q.GetService(ctx, r.ServiceID)
@@ -414,6 +418,7 @@ func (d *Database) authorizeConnectorPeerPair(ctx context.Context, r ConnectorPe
 		// back with pair renewal if any final authority deadline is spent.
 		result.Metadata = metadata
 		result.RunValidUntil = publisherUntil
+		result.DrainUntil = drainUntil
 		permission.ExpiresAt = minTime(permission.ExpiresAt, result.ExpiresAt).Truncate(time.Second)
 		if !permission.ExpiresAt.After(checkedNow()) {
 			return ConnectorPeerPair{}, ErrServiceAccess

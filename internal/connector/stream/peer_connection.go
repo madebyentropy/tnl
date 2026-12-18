@@ -90,6 +90,8 @@ type connectorConnection struct {
 	openings        []preparedOpening
 	active          map[*connectorUse]struct{}
 	warm            *connectorUse
+	withdrawn       chan struct{}
+	drainUntil      time.Time
 	changed         chan struct{}
 	refill          chan struct{}
 	recover         chan struct{}
@@ -403,7 +405,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	}
 	p := &connectorConnection{ctx: life, packetCtx: packetLife, packetCancel: cancelPackets, cleanup: config.cleanup,
 		config: config, signer: signer, changed: make(chan struct{}), refill: make(chan struct{}, 1), recover: make(chan struct{}, 1),
-		active: make(map[*connectorUse]struct{}), parentDone: make(chan struct{}), packetStopDone: make(chan struct{})}
+		active: make(map[*connectorUse]struct{}), withdrawn: make(chan struct{}), parentDone: make(chan struct{}), packetStopDone: make(chan struct{})}
 	cancel := func(cause error) {
 		p.cleanup.begin()
 		cancelServing(cause)
@@ -648,6 +650,9 @@ func awaitConnectorPaths(ctx context.Context, endpoint *peer.Endpoint) error {
 }
 
 func validateConnectorRun(config Config, run Run) error {
+	if config.PublisherIdentityID != "" && (run.PairReady == nil || run.PairReady.PublisherIdentityId != config.PublisherIdentityID) {
+		return ErrServiceConnection
+	}
 	if run.ServiceID != config.ServiceID || !opaqueid.Valid(run.ServiceRunID, opaqueid.ServiceRunPrefix) || run.RunNumber == 0 || !run.ValidUntil.After(time.Now()) || run.PairReady != nil && len(run.PairReady.Relays) != 2 ||
 		run.Endpoint == nil || !serviceendpoint.Valid(run.Protocol, run.Endpoint.Hostname, run.Endpoint.Port, run.Endpoint.Public) {
 		return ErrServiceConnection
@@ -713,7 +718,7 @@ func connectorOpening(signer Signer, entry tunnelv1.ConnectorPeerVisitorEntry, t
 
 func (p *connectorConnection) fillOpenings(ctx context.Context) error {
 	p.mu.Lock()
-	if p.recoveryState == connectorRebinding {
+	if p.recoveryState == connectorRebinding || !p.drainUntil.IsZero() {
 		p.mu.Unlock()
 		return nil
 	}
@@ -733,7 +738,7 @@ func (p *connectorConnection) fillOpenings(ctx context.Context) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.currentLocked() || p.permission.VisitorToken != permission.VisitorToken || p.pair.DeliveryGeneration != pair.DeliveryGeneration || p.source != source {
+	if !p.currentLocked() || !p.drainUntil.IsZero() || p.permission.VisitorToken != permission.VisitorToken || p.pair.DeliveryGeneration != pair.DeliveryGeneration || p.source != source {
 		return nil // a newer background refresh owns the next pool.
 	}
 	p.openings = append(p.openings, entries[:min(len(entries), p.config.MaxConnections-len(p.openings))]...)
@@ -936,7 +941,10 @@ func (p *connectorConnection) refreshAuthority() error {
 	// keep the previous ready pool behind its original authority fence while
 	// background signing prepares the replacement. arrivals never see an empty
 	// refresh gap and never perform this control or signing work themselves.
-	openings, err := p.prepareOpenings(call, next, pair, permission, p.source, p.config.MaxConnections)
+	var openings []preparedOpening
+	if renewal.DrainUntil == nil {
+		openings, err = p.prepareOpenings(call, next, pair, permission, p.source, p.config.MaxConnections)
+	}
 	if err == nil {
 		err = p.openingContextStop(call)
 	}
@@ -976,6 +984,15 @@ func (p *connectorConnection) refreshAuthority() error {
 	// current, independently reported installation deadline on this owner.
 	p.preparedUntil, p.reportedUntil = preparedUntil, reportedUntil
 	p.run, p.pair, p.until, p.permission = next, pair, bound, permission
+	if renewal.DrainUntil != nil && p.drainUntil.IsZero() {
+		// renewal was validated against this exact pair and run. mark it
+		// under the same lock as use entry before notifying the listener.
+		p.drainUntil = bound.Add(renewal.DrainUntil.Sub(pair.ExpiresAt))
+		p.cleanup.mu.Lock()
+		p.cleanup.source = func() context.Context { return p.cleanup.base }
+		p.cleanup.mu.Unlock()
+		close(p.withdrawn)
+	}
 	p.cleanup.observe(earliestConnectorDeadline(bound, next.ValidUntil, permission.ExpiresAt))
 	if !paused {
 		p.openings = openings
@@ -1353,10 +1370,11 @@ func connectorReconnectError(err error) reconnectDisposition {
 }
 
 func (p *connectorConnection) Forward(ctx context.Context, local net.Conn) (result error) {
-	if operation := stdioOperationFor(ctx); operation != nil {
-		operation.bindCleanup(p.cleanup)
-	}
 	p.mu.Lock()
+	if !p.drainUntil.IsZero() {
+		p.mu.Unlock()
+		return errWithdrawn
+	}
 	if !p.currentLocked() || ctx.Err() != nil || len(p.active) >= p.config.MaxConnections && p.warm == nil {
 		p.mu.Unlock()
 		return ErrServiceConnection
@@ -1385,6 +1403,9 @@ func (p *connectorConnection) Forward(ctx context.Context, local net.Conn) (resu
 	p.mu.Unlock()
 	defer p.uses.Done()
 	defer func() { p.mu.Lock(); delete(p.active, use); p.mu.Unlock() }()
+	if operation := stdioOperationFor(ctx); operation != nil {
+		operation.bindCleanup(p.cleanup)
+	}
 	select {
 	case p.refill <- struct{}{}:
 	default:

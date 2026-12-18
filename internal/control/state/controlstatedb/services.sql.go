@@ -2068,30 +2068,32 @@ func (q *Queries) ReadyServiceRun(ctx context.Context, arg ReadyServiceRunParams
 }
 
 const renewServiceRun = `-- name: RenewServiceRun :one
-UPDATE control.service_runs run SET publisher_expires_at = LEAST($1,service.expires_at,publisher_grant.expires_at),
+UPDATE control.service_runs run SET publisher_expires_at = LEAST($1,service.expires_at,publisher_grant.expires_at,withdrawal.drain_until),
     healthy=$2,stream_capacity=$3,reported_streams=$4,
     serving_observed_at=GREATEST(run.serving_observed_at,$5),
     serving_until=LEAST(CASE
         WHEN $5<run.serving_observed_at THEN run.serving_until
         WHEN $5=run.serving_observed_at THEN LEAST(run.serving_until,$6)
         ELSE $6 END,
-        service.expires_at,publisher_grant.expires_at,run.certificate_expires_at)
-FROM control.services service, control.publisher_grants publisher_grant, control.publisher_identities publisher
+        service.expires_at,publisher_grant.expires_at,run.certificate_expires_at,withdrawal.drain_until)
+FROM control.services service LEFT JOIN control.service_run_withdrawals withdrawal ON withdrawal.service_run_id=$7,
+    control.publisher_grants publisher_grant, control.publisher_identities publisher
 WHERE run.id = $7 AND run.run_number = $8
-    AND run.service_id = $9
-    AND run.run_token_digest = $10
-    AND run.closed_at IS NULL AND run.serving_until > $11
-    AND $1::timestamptz > $11
+    AND (withdrawal.drain_until IS NULL OR withdrawal.drain_until>GREATEST($9,run.serving_observed_at))
+    AND run.service_id = $10
+    AND run.run_token_digest = $11
+    AND run.closed_at IS NULL AND run.serving_until > $9
+    AND $1::timestamptz > $9
     AND service.id = run.service_id AND service.enabled AND service.deleted_at IS NULL
-    AND (service.expires_at IS NULL OR service.expires_at>$11)
+    AND (service.expires_at IS NULL OR service.expires_at>$9)
     AND publisher_grant.id = run.publisher_grant_id AND publisher_grant.publisher_identity_id=run.publisher_identity_id
     AND publisher_grant.revoked_at IS NULL
-    AND (publisher_grant.expires_at IS NULL OR publisher_grant.expires_at > $11)
+    AND (publisher_grant.expires_at IS NULL OR publisher_grant.expires_at > $9)
     AND publisher.id = run.publisher_identity_id AND publisher.team_id IS NOT DISTINCT FROM service.team_id
     AND publisher.guest_id IS NOT DISTINCT FROM service.guest_id
     AND publisher.revoked_at IS NULL
-    AND control.active_publisher(publisher.id,$11)
-    AND EXISTS(SELECT 1 FROM control.publisher_service_permission(run.publisher_identity_id,run.publisher_grant_id,run.service_id,$11))
+    AND control.active_publisher(publisher.id,$9)
+    AND EXISTS(SELECT 1 FROM control.publisher_service_permission(run.publisher_identity_id,run.publisher_grant_id,run.service_id,$9))
     AND EXISTS(SELECT 1 FROM control.publisher_identity_keys signing WHERE signing.id=run.publisher_key_id
         AND signing.publisher_identity_id=run.publisher_identity_id AND (publisher_grant.kind='service' OR signing.retired_at IS NULL))
 RETURNING run.preferred_regions, run.traffic_limits, run.id, run.service_id, run.team_id, run.guest_id, run.protocol, run.run_number, run.publisher_identity_id, run.publisher_grant_id, run.publisher_key_id, run.idempotency_key, run.request_digest, run.preparation_expires_at, run.assignment_seed_ciphertext, run.assignment_seed_storage_key_id, run.run_token_digest, run.started_at, run.state, run.healthy, run.stream_capacity, run.reported_streams, run.certificate_cache_key, run.certificate_scope, run.certificate_identifiers, run.certificate_domain_id, run.certificate_hostname, run.certificate_namespace, run.run_hostname, run.run_alias_parent, run.require_post_quantum, run.certificate_issuance_id, run.supplied_certificate_sha256, run.certificate_expires_at, run.created_at, run.publisher_expires_at, run.serving_observed_at, run.serving_until, run.ready_at, run.closed_at, run.assignments_open
@@ -2106,9 +2108,9 @@ type RenewServiceRunParams struct {
 	ServingUntil       pgtype.Timestamptz
 	ID                 string
 	RunNumber          int64
+	Now                pgtype.Timestamptz
 	ServiceID          string
 	RunTokenDigest     []byte
-	Now                pgtype.Timestamptz
 }
 
 func (q *Queries) RenewServiceRun(ctx context.Context, arg RenewServiceRunParams) (ControlServiceRun, error) {
@@ -2121,9 +2123,9 @@ func (q *Queries) RenewServiceRun(ctx context.Context, arg RenewServiceRunParams
 		arg.ServingUntil,
 		arg.ID,
 		arg.RunNumber,
+		arg.Now,
 		arg.ServiceID,
 		arg.RunTokenDigest,
-		arg.Now,
 	)
 	var i ControlServiceRun
 	err := row.Scan(
@@ -2366,4 +2368,20 @@ func (q *Queries) SetServiceEnabled(ctx context.Context, arg SetServiceEnabledPa
 		&i.TargetSecurity,
 	)
 	return i, err
+}
+
+const withdrawServiceRun = `-- name: WithdrawServiceRun :exec
+INSERT INTO control.service_run_withdrawals(service_run_id,withdrawn_at,drain_until)
+VALUES ($1,$2,$3) ON CONFLICT (service_run_id) DO NOTHING
+`
+
+type WithdrawServiceRunParams struct {
+	ServiceRunID string
+	WithdrawnAt  pgtype.Timestamptz
+	DrainUntil   pgtype.Timestamptz
+}
+
+func (q *Queries) WithdrawServiceRun(ctx context.Context, arg WithdrawServiceRunParams) error {
+	_, err := q.db.Exec(ctx, withdrawServiceRun, arg.ServiceRunID, arg.WithdrawnAt, arg.DrainUntil)
+	return err
 }

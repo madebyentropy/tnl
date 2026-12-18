@@ -16,6 +16,40 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
+func TestIntegrationIngressWithdrawalRetainsOnlyExistingAuthority(t *testing.T) {
+	f := newPublicServiceHTTPAdmissionFixture(t)
+	ctx := t.Context()
+	lease := registerServiceHTTPAdmissionIngress(t, ctx, f, "withdrawal")
+	read := func(at time.Time) IngressServices {
+		t.Helper()
+		snapshot, err := f.database.ReadIngressServices(ctx, lease.IngressLeaseIdentity, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	if before := read(f.now); len(before.Runs) != 1 || len(before.Runs[0].Relays) != 2 {
+		t.Fatal("expected both relays before withdrawal")
+	}
+	at := f.now.Add(time.Second)
+	until := at.Add(10 * time.Second).Truncate(time.Microsecond)
+	if _, err := f.database.HeartbeatServiceRun(ctx, f.service.ID, f.run.RunID, f.run.Token, at,
+		ServiceRunHealth{Healthy: true, ActiveStreams: 1, StreamCapacity: 64, DrainUntil: &until}); err != nil {
+		t.Fatal(err)
+	}
+	after := read(at)
+	if len(after.Runs) != 0 || len(after.UnavailableRuns) != 1 {
+		t.Fatal("withdrawn run still selected or existing visitors lost authority")
+	}
+	run := after.UnavailableRuns[0]
+	if run.RunID != f.run.RunID || len(run.Relays) != 0 || len(run.SourceAuthority) == 0 || !run.ValidUntil.Equal(until) {
+		t.Fatal("withdrawal did not preserve only bounded existing visitor authority")
+	}
+	if expired := read(until); len(expired.Runs)+len(expired.UnavailableRuns) != 0 {
+		t.Fatal("withdrawn run outlived its drain deadline")
+	}
+}
+
 func TestIntegrationIngressServicesReadsReadyRunsWithoutVisitorWrites(t *testing.T) {
 	f := newPublicServiceHTTPAdmissionFixture(t)
 	ctx := t.Context()

@@ -52,7 +52,7 @@ func (d *Database) connectorPeerSessionAuthority(ctx context.Context, tx pgx.Tx,
 	if !service.Enabled || service.DeletedAt.Valid || service.TrustRevision != pair.TrustRevision {
 		return VisitorSubject{}, nil, time.Time{}, ErrServiceAccess
 	}
-	publisherUntil, err := connectorPeerPublisherAuthority(ctx, tx, run, now)
+	publisherUntil, _, err := connectorPeerPublisherAuthority(ctx, tx, run, now)
 	if err != nil {
 		return VisitorSubject{}, nil, time.Time{}, err
 	}

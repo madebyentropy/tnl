@@ -83,7 +83,68 @@ func TestServiceRunActiveHTTPFailureFixtureDrainsCompleteResponse(t *testing.T) 
 	}
 }
 
+func TestServiceRunPlannedWithdrawalRenewsUntilLastResponse(t *testing.T) {
+	withdraw := make(chan time.Time, 1)
+	renewals := make(chan controlv1.ServiceRunHeartbeat, 8)
+	f := newActiveHTTPFailureFixture(t, activeHTTPFailureOptions{withdraw: withdraw, renewals: renewals})
+	response := f.startVisitor()
+	until := time.Now().Add(time.Hour)
+	withdraw <- until
+	activeHTTPFailureAwait(t, f.ctx, f.draining)
+	f.assertAdmissionRejected()
+	for range 3 {
+		heartbeat := activeHTTPFailureAwait(t, f.ctx, renewals)
+		if heartbeat.DrainUntil == nil || !heartbeat.DrainUntil.Equal(until) || !heartbeat.Healthy || heartbeat.ActiveStreams != 1 {
+			t.Fatal("withdrawal lost its original bound or an admitted visitor", heartbeat)
+		}
+	}
+	f.unblock()
+	if err := activeHTTPFailureAwait(t, f.ctx, response); err != nil {
+		t.Fatal("lost the accepted response across renewals", err)
+	}
+	if err := activeHTTPFailureAwait(t, f.ctx, f.published); err != nil {
+		t.Fatal("withdrawal did not finish when the last visitor closed", err)
+	}
+	f.assertJoined()
+}
+
+func TestServiceRunPlannedWithdrawalInterruptsAtCutoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		withdraw := make(chan time.Time, 1)
+		f := newActiveHTTPFailureFixture(t, activeHTTPFailureOptions{withdraw: withdraw, simulated: true})
+		response := f.startVisitor()
+		until := time.Now().Add(500 * time.Millisecond)
+		withdraw <- until
+		activeHTTPFailureAwait(t, f.ctx, f.draining)
+		if err := activeHTTPFailureAwait(t, f.ctx, response); err == nil || !time.Now().Equal(until) {
+			t.Fatal("blocked response was not interrupted at the deadline", err)
+		}
+		if err := activeHTTPFailureAwait(t, f.ctx, f.published); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("forced withdrawal did not report the deadline", err)
+		}
+		f.assertJoined()
+	})
+}
+
+func TestServiceRunRevocationInterruptsPlannedWithdrawal(t *testing.T) {
+	withdraw := make(chan time.Time, 1)
+	f := newActiveHTTPFailureFixture(t, activeHTTPFailureOptions{withdraw: withdraw, heartbeat: clientcontrol.ErrUnauthenticated})
+	response := f.startVisitor()
+	withdraw <- time.Now().Add(time.Hour)
+	activeHTTPFailureAwait(t, f.ctx, f.draining)
+	f.control.failHeartbeat.Store(true)
+	if err := activeHTTPFailureAwait(t, f.ctx, response); err == nil {
+		t.Fatal("revoked run completed a response")
+	}
+	if err := activeHTTPFailureAwait(t, f.ctx, f.published); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("withdrawal lost revocation", err)
+	}
+	f.assertJoined()
+}
+
 type activeHTTPFailureOptions struct {
+	withdraw                <-chan time.Time
+	renewals                chan<- controlv1.ServiceRunHeartbeat
 	heartbeat               error
 	expire, drain           bool
 	cancelHeartbeat         bool
@@ -163,6 +224,12 @@ func (c *activeHTTPFailureControl) ReadPublisherVisitorPolicy(ctx context.Contex
 
 func (c *activeHTTPFailureControl) HeartbeatServiceRun(ctx context.Context, service, run string, token credentials.ServiceRunToken, heartbeat controlv1.ServiceRunHeartbeat) (controlv1.ServiceRunState, error) {
 	state, err := c.lifecycleControl.HeartbeatServiceRun(ctx, service, run, token, heartbeat)
+	if heartbeat.DrainUntil != nil {
+		select {
+		case c.options.renewals <- heartbeat:
+		default:
+		}
+	}
 	if err != nil || !c.failHeartbeat.Load() {
 		return state, err
 	}
@@ -293,6 +360,7 @@ func newActiveHTTPFailureFixture(t *testing.T, options activeHTTPFailureOptions)
 		cfg.Target = upstream.Listener.Addr().String()
 	}
 	cfg.HeartbeatInterval, cfg.DrainTime = 20*time.Millisecond, 5*time.Second
+	cfg.Withdraw = options.withdraw
 	cfg.Connectivity.DisableDirect = true
 	// only the dial location and failure injection are test-owned. Publish owns
 	// real certificates, ConnectSlot claims, dispatchers, visitors, and cleanup.

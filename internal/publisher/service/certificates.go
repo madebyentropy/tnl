@@ -146,6 +146,9 @@ func (r Certificates) Maintain(ctx context.Context) error {
 }
 
 func managedCertificateRetryable(err error) bool {
+	if errors.Is(err, certificatestore.ErrRecordChanged) {
+		return true
+	}
 	if errors.Is(err, clientcontrol.ErrUnavailable) || errors.Is(err, clientcontrol.ErrRateLimited) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}

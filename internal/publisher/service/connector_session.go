@@ -671,6 +671,7 @@ func (e *connectorOpeningProofRefusal) Unwrap() error { return e.err }
 
 func (a *connectorAdmission) forwardPeer() (result error) {
 	p, b := a.peer, a.peer.bound
+	var releaseTask func()
 	binding := p.bindingSnapshot()
 	visitorID, err := opaqueid.New(opaqueid.VisitorConnectionPrefix)
 	if err != nil {
@@ -725,6 +726,9 @@ func (a *connectorAdmission) forwardPeer() (result error) {
 			}
 		}
 		serviceaudit.Emit(b.audit, audit)
+		if releaseTask != nil {
+			releaseTask()
+		}
 		b.mu.Lock()
 		a.joinedOutcome = connectorAdmissionJoin{err: result, completionConsumed: a.completionConsumed, abortRequested: a.abortRequested}
 		close(a.joined)
@@ -785,6 +789,14 @@ func (a *connectorAdmission) forwardPeer() (result error) {
 	}
 	if err := a.guard.AllowRenewal(); err != nil {
 		return err
+	}
+	if b.protection != nil {
+		setup, cancel := context.WithDeadline(a.ctx, a.setupUntil)
+		releaseTask, err = b.protection.Acquire(setup)
+		cancel()
+		if err != nil {
+			return ErrPrivateStream
+		}
 	}
 	b.mu.Lock()
 	valid := !a.retiringLocked() && a.ctx.Err() == nil && a.caller.Err() == nil && p.deliveryCurrentLocked() && p.network == binding.peerNetworkBinding &&

@@ -1042,5 +1042,9 @@ schemas:
         format: int32
         minimum: 0
         description: Number of visitor streams currently in use.
+      drain_until:
+        type: string
+        format: date-time
+        description: Withdraw this run from new connections. The publisher lets existing connections finish until this deadline and keeps renewing its authority. The first deadline is final. Omitting it on a later heartbeat does not reopen the run.
     description: The publisher's health and current stream capacity and usage.
     title: Service Run Heartbeat

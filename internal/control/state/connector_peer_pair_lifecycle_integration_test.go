@@ -60,6 +60,46 @@ func (f connectorPairFixture) report(t *testing.T, pair ConnectorPeerPair, until
 	}
 }
 
+func TestIntegrationConnectorPeerPairWithdrawal(t *testing.T) {
+	f := newConnectorPairFixture(t)
+	pair := f.create(t)
+	until := f.now.Add(time.Hour).Truncate(time.Microsecond)
+	if _, err := f.d.HeartbeatServiceRun(t.Context(), pair.ServiceID, pair.ServiceRunID, f.run.Token, f.now.Add(10*time.Second),
+		ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 1, DrainUntil: &until}); err != nil {
+		t.Fatal(err)
+	}
+	request := f.request
+	request.RequestedAt = f.now.Add(11 * time.Second)
+	request.Action, request.PreviousPairID, request.PreviousGeneration = "replace", pair.ID, pair.DeliveryGeneration
+	f.sign(t, &request)
+	if _, err := f.d.PrepareConnectorPeerPair(f.visitor, request, request.RequestedAt); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("withdrawn run accepted a new pair", err)
+	}
+	request.Action = "renew"
+	f.sign(t, &request)
+	next, err := f.d.RenewConnectorPeerPair(f.visitor, testVisitorIssuer, request, request.RequestedAt)
+	if err != nil || next.ID != pair.ID || !next.ExpiresAt.After(pair.ExpiresAt) || next.DrainUntil == nil || !next.DrainUntil.Equal(until) {
+		t.Fatal("retained peer lost authority or did not learn about withdrawal", err)
+	}
+}
+
+func TestIntegrationWithdrawalCutsOffRenewal(t *testing.T) {
+	f := newConnectorPairFixture(t)
+	pair := f.create(t)
+	until := f.now.Add(5 * time.Second).Truncate(time.Microsecond)
+	for i, untilReport := range []*time.Time{&until, nil, new(until.Add(time.Hour))} {
+		next, err := f.d.HeartbeatServiceRun(t.Context(), pair.ServiceID, pair.ServiceRunID, f.run.Token, f.now.Add(time.Duration(i+1)*time.Second),
+			ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 1, DrainUntil: untilReport})
+		if err != nil || !next.ServingUntil.Equal(until) || !next.ExpiresAt.Equal(until) {
+			t.Fatal("renewal extended the fixed withdrawal", next.ServingUntil, next.ExpiresAt, err)
+		}
+	}
+	if _, err := f.d.HeartbeatServiceRun(t.Context(), pair.ServiceID, pair.ServiceRunID, f.run.Token, until,
+		ServiceRunHealth{Healthy: true, StreamCapacity: 64}); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("renewed after the drain deadline", err)
+	}
+}
+
 func TestIntegrationConnectorPeerPairStableReplacementLifecycle(t *testing.T) {
 	f := newConnectorPairFixture(t)
 	pair := f.create(t)

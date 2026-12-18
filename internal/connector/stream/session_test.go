@@ -193,7 +193,7 @@ func TestPreparedSessionAbortKeepsIndependentOperationAndCleanup(t *testing.T) {
 			connection := &connectorConnection{ctx: t.Context(), until: until, preparedUntil: until,
 				run: Run{ValidUntil: until}, permission: controlv1.VisitorTokenResponse{ExpiresAt: until},
 				config: Config{MaxConnections: 1}, warm: use, active: map[*connectorUse]struct{}{use: {}}, refill: make(chan struct{}, 1)}
-			session := &Session{connection: connection}
+			session := &Session{peerSet: &peerSet{ctx: t.Context(), connection: connection}}
 			app, local := net.Pipe()
 			defer app.Close()
 			ctx, cancel := context.WithCancel(t.Context())

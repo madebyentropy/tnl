@@ -99,7 +99,7 @@ func (e *Endpoint) planLocked(size, count int) packetPlan {
 	p := e.paths[index]
 	plan := packetPlan{index: index, revision: p.revision, epoch: e.bindingEpoch,
 		generation: uint64(e.binding.Generation), stride: tunnelv1.PeerFragmentBytes, sign: e.signerLocked()}
-	if size > plan.stride {
+	if size > plan.stride || size == plan.stride && e.sizing.reduced() {
 		if index < relayPathCount && p.pacer == nil && p.revision.available() {
 			p.pacer = newPacketPacer()
 			if d := p.revision.datagrams(); d != nil {
@@ -107,11 +107,16 @@ func (e *Endpoint) planLocked(size, count int) packetPlan {
 				plan.discover = true
 			}
 		}
+		// a packet built to the smaller budget still drives discovery.
+		// only a live proof can change how a larger packet is submitted.
+		proved := false
 		if p.size != nil {
 			p.size.needed = true
-			if p.size.proved(time.Now()) {
-				plan.stride = tunnelv1.MaxPeerPacketBytes
-			}
+			proved = p.size.proved(time.Now())
+		}
+		e.sizing.preferSmall(index < relayPathCount && !proved)
+		if size > plan.stride && proved {
+			plan.stride = tunnelv1.MaxPeerPacketBytes
 		}
 	}
 	limit := directBurst
@@ -119,7 +124,7 @@ func (e *Endpoint) planLocked(size, count int) packetPlan {
 		limit = trainFrames
 	}
 	if plan.discover || !e.drainUntil.IsZero() {
-		// start size discovery immediately after the first fragmented packet.
+		// start size discovery immediately after the first data packet.
 		count = 1
 	}
 	plan.count = min(count, limit/((size+plan.stride-1)/plan.stride))

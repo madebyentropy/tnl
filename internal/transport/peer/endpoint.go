@@ -163,6 +163,7 @@ type PathStats struct {
 // key-bound round trips validate delivery, not target access.
 type Endpoint struct {
 	config    Config
+	sizing    packetSizing
 	signer    *tunnelv1.PeerPacketAuth
 	ctx       context.Context
 	cancel    context.CancelFunc

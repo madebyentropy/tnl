@@ -73,7 +73,7 @@ func (t *SessionTransport) Dial(ctx context.Context, trust *tls.Config, config *
 	if err != nil {
 		return nil, nil, err
 	}
-	connection, err := t.transport.Dial(ctx, t.remote, trust, sessionQUICConfig(config))
+	connection, err := t.transport.Dial(ctx, t.remote, trust, t.packets.sessionQUICConfig(config))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -96,7 +96,7 @@ func (t *SessionTransport) Listen(trust *tls.Config, config *quic.Config) (*Sess
 	if err != nil {
 		return nil, err
 	}
-	listener, err := t.transport.Listen(trust, sessionQUICConfig(config))
+	listener, err := t.transport.Listen(trust, t.packets.sessionQUICConfig(config))
 	if err != nil {
 		return nil, err
 	}
@@ -126,8 +126,9 @@ func adoptSession(ctx context.Context, connection *quic.Conn, observations bool,
 	return session, connection, nil
 }
 
-func sessionQUICConfig(config *quic.Config) *quic.Config {
+func (e *Endpoint) sessionQUICConfig(config *quic.Config) *quic.Config {
 	config = config.Clone()
+	e.sizing.configure(config)
 	config.Allow0RTT = false
 	config.InitialPacketSize = tunnelv1.MaxPeerPacketBytes
 	config.DisablePathMTUDiscovery = true

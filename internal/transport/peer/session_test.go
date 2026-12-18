@@ -440,7 +440,8 @@ func TestPeerSessionConfigDoesNotMutateCallerTrustOrLimits(t *testing.T) {
 	}
 	source.Allow0RTT = true
 	source.InitialPacketSize = 1400
-	selected := sessionQUICConfig(source)
+	e := new(Endpoint)
+	selected := e.sessionQUICConfig(source)
 	if selected == source || !source.Allow0RTT || source.DisablePathMTUDiscovery || source.InitialPacketSize != 1400 ||
 		selected.Allow0RTT || !selected.DisablePathMTUDiscovery || selected.InitialPacketSize != tunnelv1.MaxPeerPacketBytes ||
 		source.KeepAlivePeriod != 0 || selected.KeepAlivePeriod != peerKeepAlivePeriod ||
@@ -449,7 +450,7 @@ func TestPeerSessionConfigDoesNotMutateCallerTrustOrLimits(t *testing.T) {
 		t.Fatal("peer setup changed caller limits or enabled early data", selected)
 	}
 	source.KeepAlivePeriod = time.Second
-	if selected := sessionQUICConfig(source); selected.KeepAlivePeriod != source.KeepAlivePeriod {
+	if selected := e.sessionQUICConfig(source); selected.KeepAlivePeriod != source.KeepAlivePeriod {
 		t.Fatal("peer setup replaced an explicit keepalive period", selected)
 	}
 }

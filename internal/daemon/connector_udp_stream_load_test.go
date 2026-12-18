@@ -157,6 +157,7 @@ func connectorDirectBatch(t *testing.T, packets [2]*connectorDirectPacketConn, l
 func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connectorDirectPacketConn, legs *[2]referencePacketCounts, want [2]uint64, batch bool, work func()) {
 	t.Helper()
 	sent, read, whole := relay.payload.sent.Load(), relay.payload.received.Load(), relay.whole.Load()
+	txRecords, rxRecords := relay.sent.Load(), relay.received.Load()
 	var sentPath, readPath [2]uint64
 	for i := range relay.byPath {
 		sentPath[i], readPath[i] = relay.byPath[i].sent.Load(), relay.byPath[i].received.Load()
@@ -171,6 +172,7 @@ func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connec
 	tx, rx := relay.payload.sent.Load()-sent, relay.payload.received.Load()-read
 	whole = relay.whole.Load() - whole
 	t.Logf("relay payload sent=%d received=%d sessions=%d whole=%d", tx, rx, relay.sessions.Load(), whole)
+	t.Logf("relay records sent=%d received=%d", relay.sent.Load()-txRecords, relay.received.Load()-rxRecords)
 	if packets[0].smallRelayPath && whole != 0 {
 		t.Error("whole data bypassed the small relay path")
 	}

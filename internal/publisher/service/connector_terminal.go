@@ -389,9 +389,6 @@ func (a *connectorAdmission) serveTerminal(phase *connectorTerminalPhase) {
 		b.mu.Unlock()
 	}()
 	if phase.request.Purpose == tunnelv1.ConnectorTerminalAbort {
-		if a.abortOwnsStop && a.abort != nil {
-			a.abort(errConnectorAdmissionAbort)
-		}
 		a.stopAndClose()
 	}
 	// a spent deadline is not a joined socket/callback. never abandon entered

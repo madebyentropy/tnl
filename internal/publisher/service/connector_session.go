@@ -484,7 +484,14 @@ func (a *connectorAdmission) Stop() {
 	b := a.peer.bound
 	b.mu.Lock()
 	a.retireLocked()
+	// TLS can observe retirement and call Stop before the terminal worker
+	// runs. whichever worker cancels first must use the claimed cause.
+	abort := a.abortOwnsStop
 	b.mu.Unlock()
+	if abort && a.abort != nil {
+		a.abort(errConnectorAdmissionAbort)
+		return
+	}
 	a.cancel()
 }
 

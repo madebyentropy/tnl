@@ -1047,7 +1047,7 @@ func (b *Bound) fenceDrain(until time.Time) func() error {
 		for _, admission := range pending {
 			// an unused opening has no response to drain. keep its permit
 			// until this physical close and its actual owner have joined.
-			admission.cancel()
+			admission.Stop()
 			result = errors.Join(result, admission.closeStream())
 		}
 		return result

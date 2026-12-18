@@ -266,8 +266,9 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 	var headers [directBurst]tunnelv1.PeerPacket
 	var sources [directBurst]*ForwardDatagram
 	var ends [directBurst]int
+	var original [directBurst]int
 	count, used := 0, 0
-	for _, frame := range frames {
+	for index, frame := range frames {
 		packet, valid := frame.envelope.parse(frame.data)
 		if !valid || !p.binding.matches(packet, p.binding.Role) || len(frames) > 1 && packet.Kind != tunnelv1.PeerData {
 			return 0, tunnelv1.ErrPeerPacket
@@ -281,6 +282,7 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 		}
 		used += size
 		ends[count] = used
+		original[count] = index
 		events[count] = PacketEvent{RelayWSS, packet.Path, Attempted, packet.Kind, len(packet.Payload)}
 		packet.Payload = nil
 		headers[count] = packet
@@ -318,7 +320,7 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 		if !turn.until.IsZero() && !time.Now().Before(turn.until) {
 			return context.DeadlineExceeded
 		}
-		n, err := c.Conn.Write(b[:used:used])
+		n, err := writeRecords(c.Conn, b[:used:used], frames, original[:count], ends[:count])
 		written = n
 		if err == nil && n != used {
 			return io.ErrShortWrite

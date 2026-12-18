@@ -64,11 +64,22 @@ func (q *frameQueue) take(limit int) []queuedFrame {
 	if q.count > 0 {
 		q.ready <- struct{}{}
 	}
+	q.notifySpace()
+	return frames[:n:n]
+}
+
+func (q *frameQueue) waitSpace() <-chan struct{} {
+	if q.space == nil {
+		q.space = make(chan struct{})
+	}
+	return q.space
+}
+
+func (q *frameQueue) notifySpace() {
 	if q.space != nil {
 		close(q.space)
 		q.space = nil
 	}
-	return frames[:n:n]
 }
 
 func releaseFrames(frames []queuedFrame) {
@@ -174,6 +185,10 @@ func (p packetPlan) prepare(dst []queuedFrame, role uint8, data []byte, size int
 // writePackets is the sole data producer. a short tail has its own total
 // and sequence. accepted prefixes include local drops (QUIC owns recovery).
 func (e *Endpoint) writePackets(data []byte, size int) (int, error) {
+	return e.writeBatch(data, size, packetWrite{})
+}
+
+func (e *Endpoint) writeBatch(data []byte, size int, write packetWrite) (int, error) {
 	var storage [trainFrames]queuedFrame
 	sent := 0
 	for sent < len(data) {
@@ -195,9 +210,11 @@ func (e *Endpoint) writePackets(data []byte, size int) (int, error) {
 			return sent, err
 		}
 		frames := storage[:n]
+		write.track(plan, frames)
 		e.mu.Lock()
 		p := e.paths[plan.index]
 		p.refreshRevisionLocked()
+		write.waitLocked(e, p, plan, n)
 		if err := e.writeErrorLocked(); err != nil {
 			e.mu.Unlock()
 			releaseFrames(frames)

@@ -519,6 +519,9 @@ func (m *socketICEMux) writeOne(burst *iceWriteBurst, i int) {
 func (b *iceWriteBurst) finish(i int, result iceSocketWriteResult) {
 	r := &b.requests[i]
 	r.observeResult(result.n)
+	if result.n == len(r.data) {
+		r.buffer.submitted()
+	}
 	r.buffer.release()
 	r.result = result
 	b.completed.Store(int32(i + 1))

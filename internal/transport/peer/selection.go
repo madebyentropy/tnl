@@ -293,6 +293,9 @@ func (e *Endpoint) chooseAtLocked(now time.Time) {
 
 func (e *Endpoint) selectLocked(index int, now time.Time) {
 	if e.active != index {
+		if p := e.paths[e.active]; p != nil {
+			p.queue.notifySpace()
+		}
 		e.active, e.selectedAt = index, now
 	}
 	e.challenger = -1

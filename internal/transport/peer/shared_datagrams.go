@@ -195,7 +195,8 @@ func (src *PairBinding) opposite(dst PairBinding) bool {
 // each accepted envelope belongs to its queue until the writer takes it.
 // retirement can release queued entries, never the writer's in-flight entry.
 type deliveryDatagram struct {
-	data [tunnelv1.MaxWholeRelayBytes]byte
+	submission frameSubmission
+	data       [tunnelv1.MaxWholeRelayBytes]byte
 	// a relay can move a verified input record straight to its output
 	// scheduler. it still writes a fresh protected record on the other leg.
 	forwarded muxsession.OwnedDatagram
@@ -234,6 +235,7 @@ var deliveryDatagrams = sync.Pool{New: func() any { return new(deliveryDatagram)
 
 func (d *deliveryDatagram) release() {
 	if d != nil {
+		d.submission.discarded()
 		if d.forwarded.Buffer != nil {
 			d.forwarded.Buffer.Release()
 			d.forwarded = muxsession.OwnedDatagram{}

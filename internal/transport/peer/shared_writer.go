@@ -196,6 +196,7 @@ func (s *SharedDatagrams) submit(t *deliveryTurn, ctx context.Context, check mux
 	for i, d := range t.frames[:ready] {
 		switch {
 		case i < sent:
+			d.submitted()
 			d.observe(d.peer, Submitted)
 			d.release()
 		case resume && t.size > 1 && d.peer != t.refused && d.peer.ctx.Err() == nil:

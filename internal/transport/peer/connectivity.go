@@ -287,7 +287,7 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		first, second = remote, local
 	}
 	attemptKey := connectivityPacketKey(c.packets.config.Key, binding, first, second)
-	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth(attemptKey).WithWholeDirect(), generation: uint64(binding.Revision.Generation), attempt: attempt, role: c.packets.config.Role}
+	key := connectivityPacketBinding{auth: attemptAuth(attemptKey).WithWholeDirect(), generation: uint64(binding.Revision.Generation), attempt: attempt, role: c.packets.config.Role}
 	c.observe(ConnectivityChecking)
 	lost := make(chan struct{})
 	var once sync.Once
@@ -321,7 +321,7 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 	// the physical reader and the endpoint writer can authenticate a burst
 	// concurrently. each owns its digest for this nomination only.
 	receiveKey := key
-	receiveKey.auth = tunnelv1.NewConnectorPeerDirectAuth(attemptKey).WithWholeDirect()
+	receiveKey.auth = attemptAuth(attemptKey).WithWholeDirect()
 	open := func(packet []byte) ([]byte, bool) {
 		if !live() {
 			return nil, false

@@ -30,6 +30,7 @@ func (d ConnectorPeerDirect) Seal(frame []byte, key [32]byte) ([]byte, error) {
 type ConnectorPeerDirectAuth struct {
 	mac         peerMAC
 	wholeDirect bool
+	jointOnly   bool
 }
 
 func NewConnectorPeerDirectAuth(key [32]byte) ConnectorPeerDirectAuth {
@@ -81,6 +82,9 @@ func OpenConnectorPeerDirect(packet []byte, key [32]byte) (ConnectorPeerDirect, 
 }
 
 func (a ConnectorPeerDirectAuth) Open(packet []byte) (ConnectorPeerDirect, []byte, error) {
+	if a.jointOnly {
+		return ConnectorPeerDirect{}, nil, ErrPeerPacket
+	}
 	d, frame, _, err := a.openPacket(packet)
 	return d, frame, err
 }

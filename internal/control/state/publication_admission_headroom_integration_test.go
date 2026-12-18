@@ -16,7 +16,7 @@ import (
 )
 
 func TestIntegrationPublicationAdmissionBoundsAuditMutationRenewalChain(t *testing.T) {
-	for _, mutation := range []string{"enrollment", "previous-revocation", "revocation"} {
+	for _, mutation := range []string{"create", "previous-revocation", "revocation"} {
 		for _, completion := range []string{"cancel", "commit"} {
 			t.Run(mutation+"/"+completion, func(t *testing.T) {
 				testPublicationAdmissionLockChain(t, mutation, completion)
@@ -33,9 +33,11 @@ func TestIntegrationPublicationAdmissionEnrollmentBurstLeavesOtherTeamLive(t *te
 	request := appliedProjectRequest(t, db, now)
 	request.TeamID, request.ActorID = f.service.TeamID, f.actor(t)
 	request = selectedProjectRequest(request, "production")
-	if _, err := db.ApplyProjectConfiguration(t.Context(), request); err != nil {
+	host := pairPublicationHost(t, db, &request)
+	if _, err := db.PushEnvironment(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
+	proof, _ := testPublisherProof(t, host.installation, host.integration.ID, "retry", now)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	caller, err := Open(ctx, db.pool.Config().ConnString(), testStorageKey, "", db.managedURLMode)
@@ -57,33 +59,29 @@ func TestIntegrationPublicationAdmissionEnrollmentBurstLeavesOtherTeamLive(t *te
 	workers := newIntegrationWorkers(t, cancel)
 	defer workers.stop()
 	done := make(chan error, 6)
-	for i := range cap(done) {
+	for range cap(done) {
 		workers.Go(func() {
-			_, err := caller.CreateDeploymentPublisherEnrollment(calls, CreateDeploymentPublisherEnrollmentRequest{
-				DeploymentScope: DeploymentScope{TeamID: request.TeamID, ProjectKey: request.ProjectKey, ActorID: request.ActorID},
-				Selector:        "production", IdempotencyKey: fmt.Sprintf("burst-%d", i), Services: []string{"web"},
-				MaxMembers: 1, Lifetime: time.Minute, Now: now,
-			})
+			_, err := caller.RegisterIntegrationPublisher(calls, proof, now)
 			done <- err
 		})
 	}
 	waitForPostgresBlock(t, ctx, db, int32(gate.Conn().PgConn().PID()), done)
 	waitForPublicationAdmissionPending(t, ctx, caller.publicationAdmission, cap(done)-1)
 	if count := caller.pool.Stat().AcquireCount() - before; count != 1 {
-		t.Fatal("same-deployment enrollment waiters acquired connections", count)
+		t.Fatal("registration retries acquired connections", count)
 	}
 	if _, err := caller.HeartbeatServiceRun(ctx, other.service.ID, other.run.RunID, other.run.Token, now,
 		ServiceRunHealth{Healthy: true, StreamCapacity: 64}); err != nil {
-		t.Fatal("one team's queued enrollments excluded another team's renewal", err)
+		t.Fatal("one team's queued registrations excluded another team's renewal", err)
 	}
 	if err := caller.AuthorizeConnectorPeerWatch(ctx, other.service.ID, other.run.RunID, other.run.RunNumber,
 		other.run.Token, now); err != nil {
-		t.Fatal("one team's queued enrollments excluded another team's watch", err)
+		t.Fatal("one team's queued registrations excluded another team's watch", err)
 	}
 	stop()
 	for range cap(done) {
 		if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, context.Canceled) {
-			t.Fatal("canceled enrollment burst changed its result", err)
+			t.Fatal("canceled registration burst changed its result", err)
 		}
 	}
 	workers.Wait()
@@ -93,30 +91,26 @@ func TestIntegrationPublicationAdmissionEnrollmentBurstLeavesOtherTeamLive(t *te
 	for caller.pool.Stat().AcquiredConns() != 0 {
 		select {
 		case <-ctx.Done():
-			t.Fatal("canceled enrollment burst retained connections", ctx.Err())
+			t.Fatal("canceled registration burst retained connections", ctx.Err())
 		case <-tick.C:
 		}
 	}
 	var count int
-	if err := db.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_enrollments
-		WHERE idempotency_key LIKE 'burst-%'`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("canceled enrollment burst created durable credentials", count, err)
+	if err := db.pool.QueryRow(ctx, `SELECT count(*) FROM control.integration_publishers
+		WHERE integration_id=$1`, host.integration.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatal("canceled registration burst created durable credentials", count, err)
 	}
 	if err := gate.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := caller.CreateDeploymentPublisherEnrollment(ctx, CreateDeploymentPublisherEnrollmentRequest{
-		DeploymentScope: DeploymentScope{TeamID: request.TeamID, ProjectKey: request.ProjectKey, ActorID: request.ActorID},
-		Selector:        "production", IdempotencyKey: "after-cancellation", Services: []string{"web"},
-		MaxMembers: 1, Lifetime: time.Minute, Now: now,
-	}); err != nil {
-		t.Fatal("canceled enrollment burst leaked admission", err)
+	if _, err := caller.RegisterIntegrationPublisher(ctx, proof, now); err != nil {
+		t.Fatal("canceled registration burst leaked admission", err)
 	}
 }
 
 // previous revocation writers retain exclusive team authority, so admission
 // still bounds their queue of sibling renewals. current direct revocation and
-// enrollment share team authority: they may wait, but unrelated siblings renew.
+// environment creation share team authority: they may wait, but unrelated siblings renew.
 func testPublicationAdmissionLockChain(t *testing.T, mutation, completion string) {
 	t.Helper()
 	f := newServicePublicationFixture(t)
@@ -124,18 +118,18 @@ func testPublicationAdmissionLockChain(t *testing.T, mutation, completion string
 	installPrivateTestCertificate(t, db, f.prepared, run, now)
 	f.readyConnections(t, now)
 	actor := f.actor(t)
-	var enrollment CreateDeploymentPublisherEnrollmentRequest
-	if mutation == "enrollment" {
+	var create CreateDeploymentRequest
+	if mutation == "create" {
 		request := appliedProjectRequest(t, db, now)
 		request.TeamID, request.ActorID = f.service.TeamID, actor
 		request = selectedProjectRequest(request, "production")
 		if _, err := db.ApplyProjectConfiguration(t.Context(), request); err != nil {
 			t.Fatal(err)
 		}
-		enrollment = CreateDeploymentPublisherEnrollmentRequest{
+		create = CreateDeploymentRequest{
 			DeploymentScope: DeploymentScope{TeamID: request.TeamID, ProjectKey: request.ProjectKey, ActorID: actor},
-			Selector:        "production", IdempotencyKey: "queued-enrollment", Services: []string{"web"},
-			MaxMembers: 1, Lifetime: 3 * time.Minute, Now: now,
+			Name:            "queued", IdempotencyKey: "queued-environment", Now: now,
+			Targets: map[string]DeploymentTarget{"web": {Address: "http://web.internal:3000"}},
 		}
 	}
 	siblings := make([]servicePublicationFixture, 6)
@@ -194,8 +188,8 @@ func testPublicationAdmissionLockChain(t *testing.T, mutation, completion string
 	defer stopWriter()
 	writerDone := make(chan error, 1)
 	workers.Go(func() {
-		if mutation == "enrollment" {
-			_, err := caller.CreateDeploymentPublisherEnrollment(writerContext, enrollment)
+		if mutation == "create" {
+			_, err := caller.CreateDeployment(writerContext, create)
 			writerDone <- err
 		} else if mutation == "previous-revocation" {
 			writerDone <- func() (retErr error) {
@@ -216,8 +210,8 @@ func testPublicationAdmissionLockChain(t *testing.T, mutation, completion string
 		}
 	})
 	var writerPID int32
-	if mutation == "enrollment" {
-		writerPID = waitForEnrollmentAuditWrite(t, ctx, db, int32(blocker.Conn().PgConn().PID()), auditPID, writerDone)
+	if mutation == "create" {
+		writerPID = waitForEnvironmentAuditWrite(t, ctx, db, int32(blocker.Conn().PgConn().PID()), auditPID, writerDone)
 	} else {
 		writerPID = waitForPostgresBlock(t, ctx, db, auditPID, writerDone)
 	}
@@ -305,19 +299,19 @@ func testPublicationAdmissionLockChain(t *testing.T, mutation, completion string
 		Scan(&stored); err != nil || stored != 1 {
 		t.Fatal("audit was lost or duplicated across the lock queue", stored, err)
 	}
-	if mutation == "enrollment" {
+	if mutation == "create" {
 		want := 1
 		if completion == "cancel" {
 			want = 0
 		}
-		if err := caller.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_enrollments
-			WHERE idempotency_key=$1`, enrollment.IdempotencyKey).Scan(&stored); err != nil || stored != want {
-			t.Fatal("enrollment did not retain its commit or rollback outcome", stored, want, err)
+		if err := caller.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployments
+			WHERE create_idempotency_key=$1`, create.IdempotencyKey).Scan(&stored); err != nil || stored != want {
+			t.Fatal("environment creation did not retain its commit or rollback outcome", stored, want, err)
 		}
 	}
 }
 
-func waitForEnrollmentAuditWrite(t *testing.T, ctx context.Context, observer *Database, gate, audit int32, done <-chan error) int32 {
+func waitForEnvironmentAuditWrite(t *testing.T, ctx context.Context, observer *Database, gate, audit int32, done <-chan error) int32 {
 	t.Helper()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
@@ -333,9 +327,9 @@ func waitForEnrollmentAuditWrite(t *testing.T, ctx context.Context, observer *Da
 		}
 		select {
 		case err := <-done:
-			t.Fatal("enrollment ended before reaching its audit persistence wait", err)
+			t.Fatal("environment creation ended before reaching its audit persistence wait", err)
 		case <-ctx.Done():
-			t.Fatal("enrollment queued behind team authority instead of sharing it", ctx.Err())
+			t.Fatal("environment creation queued behind team authority instead of sharing it", ctx.Err())
 		case <-tick.C:
 		}
 	}

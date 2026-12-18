@@ -129,7 +129,7 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 		return
 	}
 	proof := state.VerifiedPublisher{IntegrationID: p.IntegrationID, ResourceID: p.ResourceID, RuntimeIdentity: p.RuntimeIdentity,
-		Compute: p.Compute, PublicKey: key}
+		Compute: p.Compute, PublicKey: key, Renewal: p.RegisteredComputeID != ""}
 	switch p.Provider {
 	case "host":
 		proof.ComputeID, proof.VerifiedAt, err = integrationproof.VerifyHostPublisher(origin, body, key, p.ResourceID, time.Now())

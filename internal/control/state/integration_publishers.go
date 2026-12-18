@@ -11,6 +11,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -29,6 +30,7 @@ type DeploymentPublisherServiceAssignment struct {
 type VerifiedPublisher struct {
 	IntegrationID, ResourceID, RuntimeIdentity string
 	Compute, ComputeID                         string
+	Renewal                                    bool
 	App                                        *controlv1.IntegrationAppSelection
 	PublicKey                                  publisherproof.PublicKey
 	VerifiedAt, ExpiresAt                      time.Time
@@ -214,6 +216,12 @@ func (d *Database) PublisherInstallation(ctx context.Context, reference string, 
 // cannot take over the task, and an expired process cannot resume its lease.
 func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof VerifiedPublisher, now time.Time) (result IntegrationPublisher, retErr error) {
 	clock := newAuthorizationClock(now)
+	op := observability.OpRegisterIntegrationPublisher
+	if proof.Renewal {
+		op = observability.OpRenewIntegrationPublisher
+	}
+	ctx, finish := d.observeOperation(ctx, op)
+	defer func() { finish(retErr) }()
 	// compare repeat attestations at the precision stored by PostgreSQL.
 	proof.VerifiedAt = proof.VerifiedAt.Truncate(time.Microsecond)
 	proof.ExpiresAt = proof.ExpiresAt.Truncate(time.Microsecond)
@@ -230,6 +238,16 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 			!naming.ValidServiceName(selection.Environment) || selection.Environment == "local" {
 			return result, ErrPublisherIdentity
 		}
+	}
+	// coalesce retries for one new process before borrowing a connection.
+	// the installation lookup identifies renewals by key. they bypass the
+	// new-work queue and cannot create a process if the original is gone.
+	if !proof.Renewal {
+		release, err := d.admitPublication(ctx, observability.ControlAdmissionRegister, "integration-publisher", proof.IntegrationID+"/"+proof.ComputeID)
+		if err != nil {
+			return result, err
+		}
+		defer release()
 	}
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -362,6 +380,9 @@ func saveIntegrationPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return p, err
+	}
+	if proof.Renewal {
+		return p, ErrPublisherIdentity
 	}
 	reused, err := q.PublisherPublicKeyExists(ctx, proof.PublicKey)
 	if err != nil {

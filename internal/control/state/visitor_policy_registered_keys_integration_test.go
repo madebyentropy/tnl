@@ -74,14 +74,14 @@ func TestIntegrationVisitorPolicyRegisteredKeyCandidates(t *testing.T) {
 		}
 	}
 
-	manage, _ := managementRegistration(t, f.setup.DeploymentScope, f.now)
+	manage, _ := managementRegistration(t, f.setup, f.now)
 	if _, err := f.d.RegisterDeploymentCredential(ctx, manage); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("no connect grants", func(t *testing.T) { check(t, f.now, false, 0) })
 	var first DeploymentCredential
 	for i := range 256 {
-		request, _ := managementRegistration(t, f.setup.DeploymentScope, f.now)
+		request, _ := managementRegistration(t, f.setup, f.now)
 		request.Name = fmt.Sprintf("policy-key-%d", i)
 		request.IdempotencyKey = request.Name
 		request.Permissions = map[string][]string{"connect": {"db"}}

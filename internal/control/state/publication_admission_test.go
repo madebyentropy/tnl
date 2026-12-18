@@ -213,6 +213,10 @@ func TestPublicationAdmissionRefusesBeforePoolAcquisition(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
+	public, _, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, call := range map[string]func() error{
 		"prepare": func() error {
 			_, err := d.PrepareServiceRun(t.Context(), service, publisher, "request", now, ServiceRunRequest{})
@@ -223,17 +227,11 @@ func TestPublicationAdmissionRefusesBeforePoolAcquisition(t *testing.T) {
 			return err
 		},
 		"close": func() error { return d.CloseServiceRun(t.Context(), service, run, token.String(), now) },
-		"enrollment": func() error {
-			_, err := d.RedeemDeploymentPublisherEnrollment(t.Context(),
-				mustOpaqueID(t, opaqueid.PublisherEnrollmentPrefix)+".secret", make(publisherproof.PublicKey, publisherproof.PublicKeySize), now)
-			return err
-		},
-		"enrollment_create": func() error {
-			_, err := d.CreateDeploymentPublisherEnrollment(t.Context(), CreateDeploymentPublisherEnrollmentRequest{
-				DeploymentScope: DeploymentScope{TeamID: "team", ProjectKey: "project", ActorID: "actor"},
-				Selector:        "production", Services: []string{"web"}, MaxMembers: 1, Lifetime: time.Minute,
-				IdempotencyKey: "create", Now: now,
-			})
+		"register": func() error {
+			_, err := d.RegisterIntegrationPublisher(t.Context(), VerifiedPublisher{
+				IntegrationID: mustOpaqueID(t, opaqueid.IntegrationPrefix), ComputeID: "process",
+				PublicKey: public, VerifiedAt: now, ExpiresAt: now.Add(2 * time.Minute),
+			}, now)
 			return err
 		},
 		"renew": func() error {
@@ -246,10 +244,6 @@ func TestPublicationAdmissionRefusesBeforePoolAcquisition(t *testing.T) {
 		},
 		"revoke_grant": func() error {
 			return d.RevokePublisherGrant(t.Context(), "team", publisher.ID, publisher.GrantID, "actor", now)
-		},
-		"revoke_deployment": func() error {
-			return d.RevokeDeploymentPublisher(t.Context(),
-				DeploymentScope{TeamID: "team", ProjectKey: "project", ActorID: "actor"}, "production", publisher.ID, now)
 		},
 		"audit": func() error {
 			_, err := d.IngestServiceRunObservations(t.Context(), service, run, token.String(), 1,
@@ -269,8 +263,8 @@ func TestPublicationAdmissionRefusesBeforePoolAcquisition(t *testing.T) {
 	}
 	families := exportedDurationMetrics(t, metrics)
 	for kind, count := range map[string]uint64{
-		"prepare": 1, "start": 1, "close": 1, "enrollment": 1, "audit": 1,
-		"renew": 1, "enrollment_create": 1, "revoke": 3,
+		"prepare": 1, "start": 1, "close": 1, "register": 1, "audit": 1,
+		"renew": 1, "revoke": 2,
 	} {
 		assertDurationCount(t, families, "tnl_control_publication_admission_duration_seconds", kind, "rejected", count)
 	}

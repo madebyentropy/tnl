@@ -2,13 +2,11 @@ package state
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublicationAdmissionLeavesPoolForLiveWork(t *testing.T) {
@@ -63,19 +61,13 @@ func TestIntegrationPublicationAdmissionLeavesPoolForLiveWork(t *testing.T) {
 }
 
 func TestIntegrationEnrollmentAdmissionPreservesEntryDeadline(t *testing.T) {
-	d, now, _, _ := newPublishRunPrerequisites(t)
-	_, request := deploymentPublisherRequest(t, d, now)
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newDeploymentPublicationFixture(t)
+	d, now := f.d, f.now
+	proof, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "queued", now)
+	proof.ExpiresAt = now.Add(100 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	hold, err := d.admitPublication(ctx, observability.ControlAdmissionEnrollment, "deployment-enrollment", enrollment.ID)
+	hold, err := d.admitPublication(ctx, observability.ControlAdmissionRegister, "integration-publisher", proof.IntegrationID+"/"+proof.ComputeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,28 +75,54 @@ func TestIntegrationEnrollmentAdmissionPreservesEntryDeadline(t *testing.T) {
 	workers := newIntegrationWorkers(t, cancel)
 	defer workers.stop()
 	done := make(chan error, 1)
-	// enter with 100 ms left on the original credential. the explicit timer
-	// below crosses that deadline only after the queue observation proves entry.
+	before := d.pool.Stat().AcquireCount()
 	workers.Go(func() {
-		_, err := d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, public, enrollment.ExpiresAt.Add(-100*time.Millisecond))
+		_, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 		done <- err
 	})
 	waitForPublicationAdmissionPending(t, ctx, d.publicationAdmission, 1)
-	timer := time.NewTimer(150 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	if d.pool.Stat().AcquireCount() != before {
+		t.Fatal("queued registration consumed a database connection")
 	}
+	waitPastAdmissionDeadline(t, ctx)
 	hold()
-	if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("admission reset the enrollment's original deadline", err)
+	if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("admission reset the proof's original deadline", err)
 	}
 	var count int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_members WHERE enrollment_id=$1`,
-		enrollment.ID).Scan(&count); err != nil || count != 0 {
-		t.Fatal("expired queued redemption consumed a durable enrollment slot", count, err)
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.integration_publishers WHERE integration_id=$1`,
+		proof.IntegrationID).Scan(&count); err != nil || count != 0 {
+		t.Fatal("expired queued registration consumed a project slot", count, err)
+	}
+}
+
+func TestIntegrationPublisherRenewalBypassesFullRegistrationQueue(t *testing.T) {
+	f := newDeploymentPublicationFixture(t)
+	d, now, ctx := f.d, f.now, t.Context()
+	proof, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "serving", now)
+	live, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.publicationAdmission.capacity = 1
+	release, err := d.admitPublication(ctx, observability.ControlAdmissionRegister, "integration-publisher", "queued")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	next, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "new", now)
+	if _, err := d.RegisterIntegrationPublisher(ctx, next, now); !errors.Is(err, ErrPublicationAdmissionFull) {
+		t.Fatal("new process bypassed the full registration queue", err)
+	}
+	next.Renewal = true
+	if _, err := d.RegisterIntegrationPublisher(ctx, next, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("renewal created a new process", err)
+	}
+	proof.Renewal = true
+	proof.VerifiedAt, proof.ExpiresAt = now.Add(time.Second), proof.ExpiresAt.Add(time.Second)
+	renewed, err := d.RegisterIntegrationPublisher(ctx, proof, proof.VerifiedAt)
+	if err != nil || renewed.ID != live.ID || !renewed.ExpiresAt.After(live.ExpiresAt) {
+		t.Fatal("new registrations stalled a live process lease", err)
 	}
 }
 
@@ -143,16 +161,17 @@ func TestIntegrationRenewalAdmissionPreservesEntryDeadline(t *testing.T) {
 }
 
 func TestIntegrationEnrollmentCreationAdmissionPreservesEntryDeadline(t *testing.T) {
-	d, now, _, _ := newPublishRunPrerequisites(t)
-	_, request := deploymentPublisherRequest(t, d, now)
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), request)
+	f := newDeploymentPublicationFixture(t)
+	d, now := f.d, f.now
+	proof, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "retry", now)
+	proof.ExpiresAt = now.Add(100 * time.Millisecond)
+	original, err := d.RegisterIntegrationPublisher(t.Context(), proof, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	hold, err := d.admitPublication(ctx, observability.ControlAdmissionEnrollmentCreate, "deployment-setup",
-		request.TeamID+"\x00"+request.ProjectKey+"\x00"+request.Selector)
+	hold, err := d.admitPublication(ctx, observability.ControlAdmissionRegister, "integration-publisher", proof.IntegrationID+"/"+proof.ComputeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,78 +179,72 @@ func TestIntegrationEnrollmentCreationAdmissionPreservesEntryDeadline(t *testing
 	workers := newIntegrationWorkers(t, cancel)
 	defer workers.stop()
 	done := make(chan error, 1)
-	request.Now = enrollment.ExpiresAt.Add(-100 * time.Millisecond)
+	proof.VerifiedAt, proof.ExpiresAt = now.Add(time.Millisecond), now.Add(time.Minute)
 	workers.Go(func() {
-		_, err := d.CreateDeploymentPublisherEnrollment(ctx, request)
+		_, err := d.RegisterIntegrationPublisher(ctx, proof, proof.VerifiedAt)
 		done <- err
 	})
 	waitForPublicationAdmissionPending(t, ctx, d.publicationAdmission, 1)
 	waitPastAdmissionDeadline(t, ctx)
 	hold()
-	if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrPublisherEnrollment) {
-		t.Fatal("admission recovered an expired enrollment secret", err)
+	if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("queued retry extended an expired process lease", err)
 	}
-	var count int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_enrollments
-		WHERE deployment_id=$1`, enrollment.DeploymentID).Scan(&count); err != nil || count != 1 {
-		t.Fatal("expired recovery replaced the original enrollment", count, err)
+	var unchanged bool
+	if err := d.pool.QueryRow(ctx, `SELECT lease_expires_at=$2 FROM control.integration_publishers
+		WHERE publisher_identity_id=$1`, original.ID, original.ExpiresAt).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatal("retry changed the original lease", err)
 	}
 }
 
 func TestIntegrationPublicationAdmissionPreservesManagementCredentialDeadline(t *testing.T) {
-	for _, operation := range []string{"enrollment", "revocation"} {
+	for _, operation := range []string{"create", "delete"} {
 		t.Run(operation, func(t *testing.T) {
-			d, now, _, _ := newPublishRunPrerequisites(t)
-			_, setup := deploymentPublisherRequest(t, d, now)
-			enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), setup)
-			if err != nil {
-				t.Fatal(err)
-			}
-			publisher, _ := historicalDeploymentMember(t, d, enrollment, now)
-			registration, private := managementRegistration(t, setup.DeploymentScope, now)
+			f := newDeploymentRevocationRunFixture(t, false)
+			d, now := f.database, f.now
+			registration, private := managementRegistration(t, f.scope, now)
 			credential, err := d.RegisterDeploymentCredential(t.Context(), registration)
 			if err != nil {
 				t.Fatal(err)
 			}
 			access := managementAccess(t, d, credential, private, now)
-			setup.AccessToken, setup.ActorID = access.Token, ""
-			setup.Now = access.Until.Add(-100 * time.Millisecond)
-			setup.IdempotencyKey = "queued-creation"
+			scope := f.scope
+			scope.AccessToken, scope.ActorID = access.Token, ""
+			at := access.Until.Add(-100 * time.Millisecond)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			scope, key := "deployment-setup", setup.TeamID+"\x00"+setup.ProjectKey+"\x00"+setup.Selector
-			if operation == "revocation" {
-				scope, key = "publisher", publisher.PublisherIdentityID
-			}
-			hold, err := d.admitPublication(ctx, observability.ControlAdmissionEnrollmentCreate, scope, key)
+			before := snapshotDeploymentRevocation(t, ctx, d, f.replica.ID)
+			gate, err := d.pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer hold()
+			defer rollbackTestTransaction(t, gate)
+			if _, err := gate.Exec(ctx, `SELECT project_key FROM control.applied_projects
+				WHERE team_id=$1 AND project_key=$2 FOR UPDATE`, scope.TeamID, scope.ProjectKey); err != nil {
+				t.Fatal(err)
+			}
 			workers := newIntegrationWorkers(t, cancel)
 			defer workers.stop()
 			done := make(chan error, 1)
 			workers.Go(func() {
-				if operation == "enrollment" {
-					_, err := d.CreateDeploymentPublisherEnrollment(ctx, setup)
+				if operation == "create" {
+					_, err := d.CreateDeployment(ctx, CreateDeploymentRequest{DeploymentScope: scope, Name: "queued",
+						IdempotencyKey: "queued", Targets: map[string]DeploymentTarget{"db": {Address: "db.internal:5432"}}, Now: at})
 					done <- err
 				} else {
-					done <- d.RevokeDeploymentPublisher(ctx, setup.DeploymentScope, setup.Selector,
-						publisher.PublisherIdentityID, setup.Now)
+					done <- d.DeleteDeployment(ctx, scope, f.replica.EnvironmentID, f.replica.Revision, at)
 				}
 			})
-			waitForPublicationAdmissionPending(t, ctx, d.publicationAdmission, 1)
+			waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
 			waitPastAdmissionDeadline(t, ctx)
-			hold()
+			if err := gate.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
 			if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrPublisherIdentity) {
 				t.Fatal("admission extended management credential authority", err)
 			}
-			var unchanged bool
-			if err := d.pool.QueryRow(ctx, `SELECT revoked_at IS NULL AND
-				(SELECT count(*)=1 FROM control.deployment_publisher_enrollments WHERE deployment_id=$2)
-				FROM control.publisher_identities WHERE id=$1`, publisher.PublisherIdentityID, enrollment.DeploymentID).
-				Scan(&unchanged); err != nil || !unchanged {
-				t.Fatal("expired queued management call changed durable state", unchanged, err)
+			if _, err := d.GetDeployment(ctx, f.scope, "queued"); !errors.Is(err, ErrDeploymentNotFound) || snapshotDeploymentRevocation(t, ctx, d, f.replica.ID) != before {
+				t.Fatal("expired queued management call changed durable state", err)
 			}
 		})
 	}

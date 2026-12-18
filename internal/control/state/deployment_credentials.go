@@ -230,7 +230,6 @@ type deploymentAccess struct {
 	services                      map[string]string
 	deployments                   []string
 	allDeployments                bool
-	expiresAt                     time.Time
 }
 
 // mutations start their clock before waiting for a database connection.
@@ -266,11 +265,6 @@ func (d *Database) lockDeploymentAccess(ctx context.Context, tx pgx.Tx, scope De
 		return access, project, ErrDeploymentAccess
 	}
 	access.actorID, access.principalID, access.grantID = identity.CreatorID, identity.ID, identity.GrantID
-	grant, err := q.ReadPublisherGrant(ctx, controlstatedb.ReadPublisherGrantParams{ID: identity.GrantID, PublisherIdentityID: identity.ID})
-	if err != nil {
-		return access, project, err
-	}
-	access.expiresAt = grant.ExpiresAt.Time
 	access.allDeployments = approval.AllDeployments
 	var permissions map[string]map[string]string
 	permissions, access.deployments, err = deploymentCredentialSelection(ctx, q, identity.GrantID)

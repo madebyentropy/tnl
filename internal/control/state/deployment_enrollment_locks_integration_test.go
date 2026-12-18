@@ -56,8 +56,8 @@ func TestIntegrationDeploymentEnrollmentRechecksCredentialAfterAuditWait(t *test
 	for _, boundary := range []string{"token", "grant"} {
 		t.Run(boundary, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "enrollment_audit_"+boundary)
-			_, setup := deploymentPublisherRequest(t, d, now)
-			request, private := managementRegistration(t, setup.DeploymentScope, now)
+			_, scope := stagedEnvironments(t, d, now)
+			request, private := managementRegistration(t, scope, now)
 			credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
@@ -70,7 +70,9 @@ func TestIntegrationDeploymentEnrollmentRechecksCredentialAfterAuditWait(t *test
 			if boundary == "token" {
 				at = access.Until.Add(-time.Second)
 			}
-			setup.ActorID, setup.AccessToken, setup.Now = "", access.Token, at
+			scope.ActorID, scope.AccessToken = "", access.Token
+			setup := CreateDeploymentRequest{DeploymentScope: scope, Name: "queued", IdempotencyKey: "new-environment",
+				Targets: map[string]DeploymentTarget{"db": {Address: "db.internal:5432"}}, Now: at}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			var before int
@@ -89,7 +91,7 @@ func TestIntegrationDeploymentEnrollmentRechecksCredentialAfterAuditWait(t *test
 			defer workers.stop()
 			done := make(chan error, 1)
 			workers.Go(func() {
-				_, err := d.CreateDeploymentPublisherEnrollment(ctx, setup)
+				_, err := d.CreateDeployment(ctx, setup)
 				done <- err
 			})
 			waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
@@ -105,23 +107,23 @@ func TestIntegrationDeploymentEnrollmentRechecksCredentialAfterAuditWait(t *test
 				t.Fatal(err)
 			}
 			if err := awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrPublisherIdentity) {
-				t.Fatal("audit publication extended enrollment authority", err)
+				t.Fatal("audit publication extended management authority", err)
 			}
-			var enrollments, after int
+			var created, after int
 			if err := d.pool.QueryRow(ctx, `SELECT
-				(SELECT count(*) FROM control.deployment_publisher_enrollments e
-				 JOIN control.deployments d ON d.id=e.deployment_id WHERE d.team_id=$1),
-				(SELECT count(*) FROM control.service_audit_events WHERE team_id=$1)`, setup.TeamID).
-				Scan(&enrollments, &after); err != nil || enrollments != 0 || after != before {
-				t.Fatal("expired enrollment committed state or its audit", enrollments, before, after, err)
+				(SELECT count(*) FROM control.deployments WHERE team_id=$1 AND name=$2),
+				(SELECT count(*) FROM control.service_audit_events WHERE team_id=$1)`, setup.TeamID, setup.Name).
+				Scan(&created, &after); err != nil || created != 0 || after != before {
+				t.Fatal("expired manager committed state or its audit", created, before, after, err)
 			}
 		})
 	}
 }
 
 func TestIntegrationDeploymentEnrollmentKeepsProjectSharedWhileWaiting(t *testing.T) {
-	d, now := newControlStateIntegrationDatabase(t, "enrollment_shared_project")
-	project, request := deploymentPublisherRequest(t, d, now)
+	f := newDeploymentPublicationFixture(t)
+	d, now, project := f.d, f.now, f.project
+	proof, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "waiting", now)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	held, err := d.pool.Begin(ctx)
@@ -136,32 +138,32 @@ func TestIntegrationDeploymentEnrollmentKeepsProjectSharedWhileWaiting(t *testin
 	if _, err := q.ObserveAppliedProject(ctx, controlstatedb.ObserveAppliedProjectParams{TeamID: project.TeamID, ProjectKey: project.ProjectKey}); err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := q.LockDeployment(ctx, controlstatedb.LockDeploymentParams{TeamID: project.TeamID, ProjectKey: project.ProjectKey, Selector: request.Selector})
-	if err != nil {
+	if _, err := held.Exec(ctx, `SELECT id FROM control.integration_assignments
+		WHERE environment_id=$1 AND revoked_at IS NULL FOR UPDATE`, f.production.ID); err != nil {
 		t.Fatal(err)
 	}
 	workers := newIntegrationWorkers(t, cancel)
 	defer workers.stop()
 	done := make(chan error, 1)
 	workers.Go(func() {
-		_, err := d.CreateDeploymentPublisherEnrollment(ctx, request)
+		_, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 		done <- err
 	})
 	waitForPostgresBlock(t, ctx, d, int32(held.Conn().PgConn().PID()), done)
-	// an enrollment waiting for its exact deployment must not exclude a read
-	// of another deployment in the same project.
+	// a registration waiting for one assignment must not exclude a read
+	// of another environment in the same project.
 	read, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
 	scope := DeploymentScope{TeamID: project.TeamID, ProjectKey: project.ProjectKey, ActorID: project.ActorID}
 	got, err := d.GetDeployment(read, scope, "staging")
-	if err != nil || got.ID == deployment.ID {
-		t.Fatal("queued enrollment excluded another deployment's reader", err)
+	if err != nil || got.ID != f.staging.ID {
+		t.Fatal("queued registration excluded another environment's reader", err)
 	}
 	if err := held.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := awaitIntegrationResult(t, ctx, done); err != nil {
-		t.Fatal("enrollment failed after its exact deployment lock was released", err)
+		t.Fatal("registration failed after the assignment lock was released", err)
 	}
 }
 
@@ -169,7 +171,9 @@ func TestIntegrationDeploymentEnrollmentWaitsForExclusiveAuthority(t *testing.T)
 	for _, completion := range []string{"commit", "rollback"} {
 		t.Run(completion, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "enrollment_authority_"+completion)
-			project, request := deploymentPublisherRequest(t, d, now)
+			project, scope := stagedEnvironments(t, d, now)
+			request := CreateDeploymentRequest{DeploymentScope: scope, Name: "queued", IdempotencyKey: "new-environment",
+				Targets: map[string]DeploymentTarget{"db": {Address: "db.internal:5432"}}, Now: now}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			gate, err := d.pool.Begin(ctx)
@@ -189,7 +193,7 @@ func TestIntegrationDeploymentEnrollmentWaitsForExclusiveAuthority(t *testing.T)
 			defer workers.stop()
 			done := make(chan error, 1)
 			workers.Go(func() {
-				_, err := d.CreateDeploymentPublisherEnrollment(ctx, request)
+				_, err := d.CreateDeployment(ctx, request)
 				done <- err
 			})
 			waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
@@ -206,15 +210,15 @@ func TestIntegrationDeploymentEnrollmentWaitsForExclusiveAuthority(t *testing.T)
 			if completion == "commit" {
 				want = 0
 				if !errors.Is(err, ErrServiceAccess) {
-					t.Fatal("enrollment bypassed committed authority revocation", err)
+					t.Fatal("environment creation bypassed committed authority revocation", err)
 				}
 			} else if err != nil {
-				t.Fatal("rolled-back authority change denied enrollment", err)
+				t.Fatal("rolled-back authority change denied environment creation", err)
 			}
 			var count int
-			if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_enrollments
-				WHERE idempotency_key=$1`, request.IdempotencyKey).Scan(&count); err != nil || count != want {
-				t.Fatal("enrollment lost the authority transaction outcome", count, want, err)
+			if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployments
+				WHERE create_idempotency_key=$1`, request.IdempotencyKey).Scan(&count); err != nil || count != want {
+				t.Fatal("environment creation lost the authority transaction outcome", count, want, err)
 			}
 		})
 	}

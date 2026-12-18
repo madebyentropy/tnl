@@ -23,7 +23,7 @@ type deploymentConnectFixture struct {
 	d           *Database
 	now         time.Time
 	project     ApplyProjectConfigurationRequest
-	setup       CreateDeploymentPublisherEnrollmentRequest
+	setup       DeploymentScope
 	deployment  Deployment
 	run         ServiceRunState
 	publisherID string
@@ -34,12 +34,12 @@ func TestIntegrationDeploymentConnectAuthorityAfterLockWait(t *testing.T) {
 	for _, boundary := range []string{"identity", "grant", "key", "declaration", "deadline"} {
 		t.Run(boundary, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "deployment_connect_wait_"+boundary)
-			_, setup := deploymentPublisherRequest(t, d, now)
-			deployment, err := d.GetDeployment(t.Context(), setup.DeploymentScope, "production")
+			_, setup := stagedEnvironments(t, d, now)
+			deployment, err := d.GetDeployment(t.Context(), setup, "production")
 			if err != nil {
 				t.Fatal(err)
 			}
-			request, private := managementRegistration(t, setup.DeploymentScope, now)
+			request, private := managementRegistration(t, setup, now)
 			request.Permissions = map[string][]string{"connect": {"db"}}
 			credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 			if err != nil {
@@ -110,12 +110,12 @@ func TestIntegrationDeploymentConnectAuthorityAfterLockWait(t *testing.T) {
 func newDeploymentConnectFixture(t *testing.T) deploymentConnectFixture {
 	t.Helper()
 	d, now, _, leases := newConnectorPairPrerequisites(t)
-	project, setup := deploymentPublisherRequest(t, d, now)
+	project, setup := stagedEnvironments(t, d, now)
 	host := pairPublicationHost(t, d, &project)
 	if _, err := d.PushEnvironment(t.Context(), project); err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := d.GetDeployment(t.Context(), setup.DeploymentScope, "production")
+	deployment, err := d.GetDeployment(t.Context(), setup, "production")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func newDeploymentConnectFixture(t *testing.T) deploymentConnectFixture {
 func TestIntegrationDeploymentConnectIndependentCapabilities(t *testing.T) {
 	f := newDeploymentConnectFixture(t)
 	d, now, ctx := f.d, f.now, t.Context()
-	request, private := managementRegistration(t, f.setup.DeploymentScope, now)
+	request, private := managementRegistration(t, f.setup, now)
 	request.AllDeployments, request.DeploymentIDs = false, []string{f.deployment.ID}
 	service := f.deployment.Services["db"].ID
 	scope := visitorscope.Scope{Kind: visitorscope.Service, ID: service}
@@ -182,14 +182,11 @@ func TestIntegrationDeploymentConnectIndependentCapabilities(t *testing.T) {
 				if !errors.Is(managementErr, ErrDeploymentAccess) {
 					t.Fatal("connect implied management", managementErr)
 				}
-				setup := f.setup
-				setup.DeploymentScope = management
-				denied, err := d.CreateDeploymentPublisherEnrollment(ctx, setup)
-				if !errors.Is(err, ErrDeploymentAccess) || denied.Key != "" {
-					t.Fatal("connect created publisher authority or returned a secret", err)
-				}
 			} else if managementErr != nil || len(read.Services) != 1 || capability == "combined" && read.Services["web"].ID == "" {
 				t.Fatal("management did not retain its own allowlist", managementErr)
+			}
+			if denied, err := d.AssignedEnvironment(ctx, access.Token, now); !errors.Is(err, ErrPublisherIdentity) || len(denied.Services) != 0 {
+				t.Fatal("registered key inherited the publisher's targets", err)
 			}
 			source := RegisteredKeyTokenSource{Credential: access.Token}
 			issued, connectErr := d.IssueVisitorToken(ctx, testVisitorIssuer, scope, source, now)
@@ -229,12 +226,12 @@ func TestIntegrationDeploymentConnectIndependentCapabilities(t *testing.T) {
 
 func TestIntegrationDeploymentConnectExplicitFutureDeploymentApproval(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "deployment_connect_future")
-	_, setup := deploymentPublisherRequest(t, d, now)
-	production, err := d.GetDeployment(t.Context(), setup.DeploymentScope, "production")
+	_, setup := stagedEnvironments(t, d, now)
+	production, err := d.GetDeployment(t.Context(), setup, "production")
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, private := managementRegistration(t, setup.DeploymentScope, now)
+	request, private := managementRegistration(t, setup, now)
 	request.Permissions = map[string][]string{"manage": {"db"}, "connect": {"db"}}
 	broad, err := d.RegisterDeploymentCredential(t.Context(), request)
 	if err != nil {
@@ -278,7 +275,7 @@ func TestIntegrationDeploymentConnectExplicitFutureDeploymentApproval(t *testing
 func TestIntegrationDeploymentConnectRetainedOwnerAndRevocation(t *testing.T) {
 	f := newDeploymentConnectFixture(t)
 	d, now, ctx := f.d, f.now, t.Context()
-	request, private := managementRegistration(t, f.setup.DeploymentScope, now)
+	request, private := managementRegistration(t, f.setup, now)
 	request.Permissions = map[string][]string{"manage": {"db"}, "connect": {"db"}}
 	credential, err := d.RegisterDeploymentCredential(ctx, request)
 	if err != nil {
@@ -405,6 +402,6 @@ func TestIntegrationDeploymentConnectRetainedOwnerAndRevocation(t *testing.T) {
 		t.Fatal("policy refresh did not close retained registered-key stream", err)
 	}
 	if _, err = d.HeartbeatServiceRun(ctx, service, f.run.RunID, f.run.Token, at, ServiceRunHealth{Healthy: true, StreamCapacity: 64}); err != nil {
-		t.Fatal("backend revocation revoked independently enrolled publisher", err)
+		t.Fatal("backend revocation revoked the shared publisher", err)
 	}
 }

@@ -1021,6 +1021,7 @@ func TestIntegrationAssignmentAuthorityWaits(t *testing.T) {
 	if _, err := gate.Exec(ctx, "SELECT id FROM control.publisher_grants WHERE id=$1 FOR UPDATE", pub.Assignments[0].GrantID); err != nil {
 		t.Fatal(err)
 	}
+	proof.Renewal = true
 	proof.VerifiedAt = pub.ExpiresAt.Add(-100 * time.Millisecond)
 	proof.ExpiresAt = proof.VerifiedAt.Add(2 * time.Minute)
 	renewed := make(chan error, 1)

@@ -1,14 +1,13 @@
 package state
 
 import (
-	"crypto/rand"
 	"testing"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublicationGuardMetrics(t *testing.T) {
@@ -55,33 +54,30 @@ func TestIntegrationPublicationGuardMetrics(t *testing.T) {
 }
 
 func TestIntegrationDeploymentLifecycleMetrics(t *testing.T) {
-	d, now, _, _ := newPublishRunPrerequisites(t)
-	_, request := deploymentPublisherRequest(t, d, now)
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newDeploymentPublicationFixture(t)
+	d, now := f.d, f.now
+	proof, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "metrics", now)
 	metrics := observability.New("control")
 	d.Instrument(metrics)
-	member, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, now)
+	member, err := d.RegisterIntegrationPublisher(t.Context(), proof, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), request.DeploymentScope, enrollment.DeploymentID, member.PublisherIdentityID, now); err != nil {
+	proof.Renewal = true
+	proof.VerifiedAt, proof.ExpiresAt = now.Add(time.Second), proof.ExpiresAt.Add(time.Second)
+	if _, err := d.RegisterIntegrationPublisher(t.Context(), proof, proof.VerifiedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.RevokePublisherIdentity(t.Context(), f.project.TeamID, member.ID, f.project.ActorID, proof.VerifiedAt); err != nil {
 		t.Fatal(err)
 	}
 	families := exportedDurationMetrics(t, metrics)
-	for _, operation := range []string{"RedeemDeploymentPublisherEnrollment", "RevokeDeploymentPublisher"} {
+	for _, operation := range []string{"RegisterIntegrationPublisher", "RenewIntegrationPublisher", "RevokePublisherIdentity"} {
 		assertDurationCount(t, families, "tnl_control_operation_duration_seconds", operation, "success", 1)
 		assertDurationCount(t, families, "tnl_database_transaction_duration_seconds", operation, "success", 1)
 	}
-	// enrollment redemption and revocation each share team authority.
-	assertDurationCount(t, families, "tnl_database_guard_held_duration_seconds", "LockLocalTeamForSession", "success", 2)
-	assertDurationCount(t, families, "tnl_database_guard_held_duration_seconds", "LockDeploymentPublisherEnrollment", "success", 1)
+	assertDurationCount(t, families, "tnl_control_publication_admission_duration_seconds", "register", "success", 1)
+	assertDurationCount(t, families, "tnl_database_guard_held_duration_seconds", "LockLocalTeamForSession", "success", 1)
 	for _, family := range families {
 		if family.GetName() != "tnl_database_guard_held_duration_seconds" {
 			continue
@@ -89,7 +85,7 @@ func TestIntegrationDeploymentLifecycleMetrics(t *testing.T) {
 		for _, metric := range family.Metric {
 			for _, label := range metric.Label {
 				if label.GetName() == "tnl_operation" && label.GetValue() == "LockLocalTeamForMutation" {
-					t.Fatal("deployment enrollment or revocation took exclusive team authority")
+					t.Fatal("publisher registration or revocation took exclusive team authority")
 				}
 			}
 		}

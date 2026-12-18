@@ -334,7 +334,7 @@ export const createDeployment = <ThrowOnError extends boolean = false>(
 /**
  * Retire a deployment
  *
- * Retire the deployment's services, enrollments, and publishers. Requires the latest strong `ETag` and management permission for the deployment and every service being removed. Permission to read a filtered deployment is not enough to delete its other services.
+ * Retire the environment's services and remove its integration assignment. Publishers can continue serving other environments. Requires the latest strong `ETag` and management permission for the environment and every service being removed. Permission to read a filtered environment is not enough to delete its other services.
  *
  * Other deployments and the project's service declarations are kept.
  */

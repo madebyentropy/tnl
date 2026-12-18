@@ -10,16 +10,15 @@ type ControlAdmissionKind uint8
 const (
 	ControlAdmissionPrepare ControlAdmissionKind = iota + 1
 	ControlAdmissionStart
-	ControlAdmissionEnrollment
+	ControlAdmissionRegister
 	ControlAdmissionClose
 	ControlAdmissionAudit
 	ControlAdmissionRenew
-	ControlAdmissionEnrollmentCreate
 	ControlAdmissionRevoke
 )
 
 func (kind ControlAdmissionKind) operation() operationName {
-	return operationName(enumString([]string{"", "prepare", "start", "enrollment", "close", "audit", "renew", "enrollment_create", "revoke"}, int(kind)))
+	return operationName(enumString([]string{"", "prepare", "start", "register", "close", "audit", "renew", "revoke"}, int(kind)))
 }
 
 type ControlAdmissionOutcome uint8

@@ -43,8 +43,7 @@ func managementAccess(t *testing.T, d *Database, credential DeploymentCredential
 
 func TestIntegrationDeploymentManagementScopeAndRecovery(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "management_scope")
-	_, setup := deploymentPublisherRequest(t, d, now)
-	manager := setup.DeploymentScope
+	_, manager := stagedEnvironments(t, d, now)
 	production, err := d.GetDeployment(t.Context(), manager, "production")
 	if err != nil {
 		t.Fatal(err)
@@ -229,23 +228,17 @@ func TestIntegrationManagementCannotRedirectAssignedTargets(t *testing.T) {
 }
 
 func TestIntegrationDeploymentManagementPublisherIsolation(t *testing.T) {
-	d, now := newControlStateIntegrationDatabase(t, "management_publishers")
-	r, setup := deploymentPublisherRequest(t, d, now)
-	request, private := managementRegistration(t, setup.DeploymentScope, now)
+	f := newDeploymentPublicationFixture(t)
+	d, now, r := f.d, f.now, f.project
+	worker, env := f.host.assigned(t, d, r, false)
+	request, private := managementRegistration(t, DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, now)
 	credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	access := managementAccess(t, d, credential, private, now)
-	runtime := setup
-	runtime.DeploymentScope = DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, AccessToken: access.Token}
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recovered, err := d.CreateDeploymentPublisherEnrollment(t.Context(), runtime)
-	if err != nil || !reflect.DeepEqual(enrollment, recovered) || enrollment.ExpiresAt.After(credential.ExpiresAt) {
-		t.Fatal("setup recovery changed original authority or deadline", err)
+	if _, err := d.AssignedEnvironment(t.Context(), access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("management inherited publisher access", err)
 	}
 	// another credential issued by the same person has its own request-key space.
 	request.IdempotencyKey = "second-credential"
@@ -254,9 +247,7 @@ func TestIntegrationDeploymentManagementPublisherIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	secondAccess := managementAccess(t, d, second, private, now)
-	firstScope := runtime.DeploymentScope
-	secondScope := firstScope
-	secondScope.AccessToken = secondAccess.Token
+	firstScope, secondScope := f.scope(access), f.scope(secondAccess)
 	firstCreated, err := d.CreateDeployment(t.Context(), CreateDeploymentRequest{DeploymentScope: firstScope, Name: "first-customer", IdempotencyKey: "same-create-key", Targets: map[string]DeploymentTarget{"db": {Address: "first.internal:5432"}}, Now: now})
 	if err != nil {
 		t.Fatal(err)
@@ -265,44 +256,24 @@ func TestIntegrationDeploymentManagementPublisherIsolation(t *testing.T) {
 	if err != nil || firstCreated.ID == secondCreated.ID {
 		t.Fatal("credentials from one issuer shared deployment recovery authority", err)
 	}
-	runtime.AccessToken = secondAccess.Token
-	other, err := d.CreateDeploymentPublisherEnrollment(t.Context(), runtime)
-	if err != nil || other.ID == enrollment.ID || other.Key == enrollment.Key {
-		t.Fatal("another machine recovered the first machine's setup secret", err)
+	if _, err := d.ListIntegrationPublishers(t.Context(), r.TeamID, access.ID, f.host.integration.ID, "", now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("management inherited the administrator's publisher inventory", err)
 	}
-	runtime.AccessToken = access.Token
-	dbPublisher, _ := historicalDeploymentMember(t, d, enrollment, now)
-	setup.IdempotencyKey, setup.Services = "broader", []string{"db", "web"}
-	wideEnrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), setup)
-	if err != nil {
-		t.Fatal(err)
+	if err := d.RevokePublisherIdentity(t.Context(), r.TeamID, worker.ID, access.ID, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("management revoked a shared publisher", err)
 	}
-	widePublisher, _ := historicalDeploymentMember(t, d, wideEnrollment, now)
-	listed, err := d.ListDeploymentPublishers(t.Context(), runtime.DeploymentScope, "production", "", 1)
-	if err != nil || len(listed) != 1 || listed[0].PublisherIdentityID != dbPublisher.PublisherIdentityID {
-		t.Fatal("publisher page included broader approval", listed, err)
-	}
-	if _, err = d.GetDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", widePublisher.PublisherIdentityID); !errors.Is(err, ErrDeploymentPublisherNotFound) {
-		t.Fatal("read exposed broader publisher", err)
-	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", widePublisher.PublisherIdentityID, now); !errors.Is(err, ErrDeploymentPublisherNotFound) {
-		t.Fatal("revoked broader publisher", err)
-	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), runtime.DeploymentScope, "production", dbPublisher.PublisherIdentityID, now); err != nil {
-		t.Fatal(err)
-	}
-	if wide, err := d.GetDeploymentPublisher(t.Context(), setup.DeploymentScope, "production", widePublisher.PublisherIdentityID); err != nil || wide.RevokedAt != nil {
-		t.Fatal("narrow revocation disturbed sibling", err)
-	}
-	// revoking the backend leaves separately enrolled publisher identities alone.
+	// revoking one backend must leave the shared publisher and other backend live.
 	if err = d.RevokePublisherIdentity(t.Context(), r.TeamID, credential.ClientID, r.ActorID, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.GetDeployment(t.Context(), runtime.DeploymentScope, "production"); !errors.Is(err, ErrPublisherIdentity) {
+	if _, err = d.GetDeployment(t.Context(), firstScope, "production"); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("revoked backend retained management access", err)
 	}
-	if wide, err := d.GetDeploymentPublisher(t.Context(), setup.DeploymentScope, "production", widePublisher.PublisherIdentityID); err != nil || wide.RevokedAt != nil {
-		t.Fatal("backend revocation retired an installed publisher", err)
+	if after, err := d.AssignedEnvironment(t.Context(), worker.Token, now); err != nil || !reflect.DeepEqual(after, env) {
+		t.Fatal("backend revocation changed the publisher's assignments", err)
+	}
+	if after, err := d.GetDeployment(t.Context(), secondScope, secondCreated.ID); err != nil || !reflect.DeepEqual(after, secondCreated) {
+		t.Fatal("backend revocation changed an independent credential's access", err)
 	}
 	if _, err = d.RegisterDeploymentCredential(t.Context(), request); err != nil {
 		t.Fatal("independent credential lost registration", err)
@@ -317,8 +288,8 @@ func TestIntegrationDeploymentManagementApprovalRetirement(t *testing.T) {
 	for _, mutation := range []string{"protocol", "remove"} {
 		t.Run(mutation, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "management_retirement_"+mutation)
-			r, setup := deploymentPublisherRequest(t, d, now)
-			request, private := managementRegistration(t, setup.DeploymentScope, now)
+			r, scope := stagedEnvironments(t, d, now)
+			request, private := managementRegistration(t, scope, now)
 			credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
@@ -359,8 +330,8 @@ func TestIntegrationDeploymentManagementApprovalRetirement(t *testing.T) {
 
 func TestIntegrationDeploymentManagementSurvivesCreatorDeparture(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "management_departure")
-	_, setup := deploymentPublisherRequest(t, d, now)
-	request, private := managementRegistration(t, setup.DeploymentScope, now)
+	_, manager := stagedEnvironments(t, d, now)
+	request, private := managementRegistration(t, manager, now)
 	credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
@@ -374,9 +345,8 @@ func TestIntegrationDeploymentManagementSurvivesCreatorDeparture(t *testing.T) {
 	if err != nil {
 		t.Fatal("team-owned authority depended on its departed issuer", err)
 	}
-	setup.DeploymentScope, setup.Selector, setup.IdempotencyKey = scope, created.ID, "setup-after-departure"
-	if _, err = d.CreateDeploymentPublisherEnrollment(t.Context(), setup); err != nil {
-		t.Fatal("team-owned setup depended on departed manager", err)
+	if saved, err := d.GetDeployment(t.Context(), scope, created.ID); err != nil || !reflect.DeepEqual(saved, created) {
+		t.Fatal("team-owned read depended on departed manager", err)
 	}
 	if err = d.DeleteDeployment(t.Context(), scope, created.ID, created.Revision, now); err != nil {
 		t.Fatal("team-owned mutation depended on departed manager", err)
@@ -384,11 +354,11 @@ func TestIntegrationDeploymentManagementSurvivesCreatorDeparture(t *testing.T) {
 }
 
 func TestIntegrationDeploymentManagementRevocationDuringLockWait(t *testing.T) {
-	for _, operation := range []string{"create", "recover", "get", "list", "update", "delete", "setup", "setup-recover", "publisher-list", "publisher-get", "publisher-revoke"} {
+	for _, operation := range []string{"create", "recover", "get", "list", "update", "delete"} {
 		t.Run(operation, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "management_wait_"+operation)
-			r, setup := deploymentPublisherRequest(t, d, now)
-			request, private := managementRegistration(t, setup.DeploymentScope, now)
+			r, manager := stagedEnvironments(t, d, now)
+			request, private := managementRegistration(t, manager, now)
 			credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
@@ -400,12 +370,6 @@ func TestIntegrationDeploymentManagementRevocationDuringLockWait(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			setup.DeploymentScope, setup.Selector = scope, deployment.ID
-			enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), setup)
-			if err != nil {
-				t.Fatal(err)
-			}
-			replica, _ := historicalDeploymentMember(t, d, enrollment, now)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			workers := newIntegrationWorkers(t, cancel)
 			defer workers.stop()
@@ -434,17 +398,6 @@ func TestIntegrationDeploymentManagementRevocationDuringLockWait(t *testing.T) {
 					_, err = d.UpdateDeployment(ctx, UpdateDeploymentRequest{DeploymentScope: scope, Selector: deployment.ID, ExpectedRevision: deployment.Revision, Targets: map[string]DeploymentTarget{"db": {Address: "replacement.internal:5432"}}, Now: now})
 				case "delete":
 					err = d.DeleteDeployment(ctx, scope, deployment.ID, deployment.Revision, now)
-				case "setup":
-					setup.IdempotencyKey = "another"
-					_, err = d.CreateDeploymentPublisherEnrollment(ctx, setup)
-				case "setup-recover":
-					_, err = d.CreateDeploymentPublisherEnrollment(ctx, setup)
-				case "publisher-list":
-					_, err = d.ListDeploymentPublishers(ctx, scope, deployment.ID, "", 100)
-				case "publisher-get":
-					_, err = d.GetDeploymentPublisher(ctx, scope, deployment.ID, replica.PublisherIdentityID)
-				case "publisher-revoke":
-					err = d.RevokeDeploymentPublisher(ctx, scope, deployment.ID, replica.PublisherIdentityID, now)
 				}
 				done <- err
 			})
@@ -462,12 +415,8 @@ func TestIntegrationDeploymentManagementRevocationDuringLockWait(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(current, deployment) {
 				t.Fatal("denied mutation changed deployment", current, err)
 			}
-			var count int
-			if err = d.pool.QueryRow(ctx, `SELECT count(*) FROM control.deployment_publisher_enrollments WHERE deployment_id=$1`, deployment.ID).Scan(&count); err != nil || count != 1 {
-				t.Fatal("denied setup committed authority", count, err)
-			}
-			if sibling, err := d.GetDeploymentPublisher(ctx, request.DeploymentScope, deployment.ID, replica.PublisherIdentityID); err != nil || sibling.RevokedAt != nil {
-				t.Fatal("denied revocation changed installed publisher", err)
+			if _, err := d.GetDeployment(ctx, manager, "another"); !errors.Is(err, ErrDeploymentNotFound) {
+				t.Fatal("denied creation committed another environment", err)
 			}
 		})
 	}
@@ -477,8 +426,8 @@ func TestIntegrationDeploymentManagementDeadlinesDuringLockWait(t *testing.T) {
 	for _, boundary := range []string{"token", "grant", "assertion", "registration"} {
 		t.Run(boundary, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "management_deadline_"+boundary)
-			_, setup := deploymentPublisherRequest(t, d, now)
-			request, private := managementRegistration(t, setup.DeploymentScope, now)
+			_, manager := stagedEnvironments(t, d, now)
+			request, private := managementRegistration(t, manager, now)
 			credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
@@ -554,7 +503,7 @@ func TestIntegrationDeploymentManagementDeadlinesDuringLockWait(t *testing.T) {
 			if !errors.Is(err, want) {
 				t.Fatal("database wait renewed expired authority", boundary, err)
 			}
-			current, err := d.GetDeployment(ctx, setup.DeploymentScope, deployment.ID)
+			current, err := d.GetDeployment(ctx, manager, deployment.ID)
 			if err != nil || !reflect.DeepEqual(current, deployment) {
 				t.Fatal("expired authority committed a target update", current, err)
 			}
@@ -566,8 +515,8 @@ func TestIntegrationDeploymentManagementRegistrationRechecksManager(t *testing.T
 	for _, operation := range []string{"register", "recover"} {
 		t.Run(operation, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "management_registration_"+operation)
-			_, setup := deploymentPublisherRequest(t, d, now)
-			request, _ := managementRegistration(t, setup.DeploymentScope, now)
+			_, manager := stagedEnvironments(t, d, now)
+			request, _ := managementRegistration(t, manager, now)
 			if operation == "recover" {
 				if _, err := d.RegisterDeploymentCredential(t.Context(), request); err != nil {
 					t.Fatal(err)
@@ -606,8 +555,8 @@ func TestIntegrationDeploymentManagementRegistrationRechecksManager(t *testing.T
 
 func TestIntegrationDeploymentManagementCombinedIdentityLockOrder(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "management_combined_lock_order")
-	r, setup := deploymentPublisherRequest(t, d, now)
-	request, private := managementRegistration(t, setup.DeploymentScope, now)
+	r, manager := stagedEnvironments(t, d, now)
+	request, private := managementRegistration(t, manager, now)
 	credential, err := d.RegisterDeploymentCredential(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)

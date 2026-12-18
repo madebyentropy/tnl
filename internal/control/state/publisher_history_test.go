@@ -17,8 +17,7 @@ import (
 
 type publisherHistoryFixture struct {
 	database *Database
-	request  CreateDeploymentPublisherEnrollmentRequest
-	target   DeploymentPublisherEnrollment
+	target   historicalEnrollment
 	knownKey publisherproof.PublicKey
 	freshKey publisherproof.PublicKey
 }
@@ -31,42 +30,20 @@ func newPublisherHistoryFixture(t *testing.T, history int) publisherHistoryFixtu
 		t.Fatal("publisher lookup history must contain 1..100000 records")
 	}
 	d, now := newControlStateIntegrationDatabase(t, "publisher_lookup_history")
-	_, request := deploymentPublisherRequest(t, d, now)
-	target, err := d.CreateDeploymentPublisherEnrollment(t.Context(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	enroll := func(enrollment DeploymentPublisherEnrollment) (DeploymentPublisherIdentity, publisherproof.PublicKey) {
-		t.Helper()
-		public, _, err := publisherproof.GenerateKey(rand.Reader)
-		if err != nil {
+	_, scope := stagedEnvironments(t, d, now)
+	target := seedHistoricalEnrollment(t, d, scope, 2, now)
+	target.member(t, d, now)
+	retired, _ := target.member(t, d, now)
+	old := seedHistoricalEnrollment(t, d, scope, history, now)
+	seed, private := old.member(t, d, now)
+	public := private.Public().(publisherproof.PublicKey)
+	for _, id := range []string{retired.ID, seed.ID} {
+		if err := d.RevokePublisherIdentity(t.Context(), scope.TeamID, id, scope.ActorID, now); err != nil {
 			t.Fatal(err)
 		}
-		member, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, request.Now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return member, public
-	}
-	enroll(target)
-	retired, _ := enroll(target)
-	if err := d.RevokeDeploymentPublisher(t.Context(), request.DeploymentScope, request.Selector,
-		retired.PublisherIdentityID, request.Now); err != nil {
-		t.Fatal(err)
-	}
-	oldRequest := request
-	oldRequest.IdempotencyKey, oldRequest.MaxMembers = "unrelated-history", history
-	old, err := d.CreateDeploymentPublisherEnrollment(t.Context(), oldRequest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seed, public := enroll(old)
-	if err := d.RevokeDeploymentPublisher(t.Context(), request.DeploymentScope, request.Selector,
-		seed.PublisherIdentityID, request.Now); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := d.pool.Exec(t.Context(), `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`,
-		seed.KeyID, request.Now); err != nil {
+		seed.KeyID, now); err != nil {
 		t.Fatal(err)
 	}
 	// use bounded fixture inserts, preserving foreign keys, unique keys, row
@@ -99,7 +76,7 @@ func newPublisherHistoryFixture(t *testing.T, history int) publisherHistoryFixtu
 			(publisher_identity_id,deployment_id,enrollment_id,public_key,key_id)
 		SELECT keys.publisher_identity_id,seed.deployment_id,$3,keys.public_key,keys.id
 		FROM keys CROSS JOIN control.deployment_publisher_members seed WHERE seed.publisher_identity_id=$1`,
-			seed.PublisherIdentityID, seed.KeyID, old.ID, opaqueid.PublisherIdentityPrefix,
+			seed.ID, seed.KeyID, old.id, opaqueid.PublisherIdentityPrefix,
 			opaqueid.PublisherIdentityKeyPrefix, first, last)
 		if err != nil {
 			t.Fatal("populate synthetic retired publisher lookup history", first, err)
@@ -114,9 +91,7 @@ func newPublisherHistoryFixture(t *testing.T, history int) publisherHistoryFixtu
 			t.Fatal("read the last historical key", err)
 		}
 	}
-	var total int
-	if err := d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.deployment_publisher_members
-		WHERE enrollment_id=$1`, old.ID).Scan(&total); err != nil || total != history {
+	if total, err := historicalMemberCount(t.Context(), d.pool, old.id); err != nil || total != history {
 		t.Fatal("historical member count changed", total, err)
 	}
 	if _, err := d.pool.Exec(t.Context(), `VACUUM (ANALYZE) control.publisher_identity_keys`); err != nil {
@@ -129,13 +104,13 @@ func newPublisherHistoryFixture(t *testing.T, history int) publisherHistoryFixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	return publisherHistoryFixture{database: d, request: request, target: target, knownKey: public, freshKey: fresh}
+	return publisherHistoryFixture{database: d, target: target, knownKey: public, freshKey: fresh}
 }
 
 func TestIntegrationPublisherHistoryLookupFacts(t *testing.T) {
 	f := newPublisherHistoryFixture(t, 128)
 	q := controlstatedb.New(f.database.pool)
-	consumed, err := q.CountDeploymentPublisherEnrollmentMembers(t.Context(), f.target.ID)
+	consumed, err := historicalMemberCount(t.Context(), f.database.pool, f.target.id)
 	if err != nil || consumed != 2 {
 		t.Fatal("revocation refunded a consumed enrollment slot", consumed, err)
 	}
@@ -147,12 +122,10 @@ func TestIntegrationPublisherHistoryLookupFacts(t *testing.T) {
 	if err != nil || fresh {
 		t.Fatal("reuse lookup confused a fresh and historical key", fresh, err)
 	}
-	if _, err := f.database.RedeemDeploymentPublisherEnrollment(t.Context(), f.target.Key, f.freshKey,
-		f.request.Now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("full enrollment admitted a replacement for its revoked member", err)
-	}
-	if _, err := f.database.CreateDeploymentPublisherEnrollment(t.Context(), f.request); !errors.Is(err, ErrPublisherEnrollment) {
-		t.Fatal("full enrollment recovered another installation slot", err)
+	var full bool
+	if err := f.database.pool.QueryRow(t.Context(), `SELECT max_members=$2 FROM control.deployment_publisher_enrollments
+		WHERE id=$1`, f.target.id, consumed).Scan(&full); err != nil || !full {
+		t.Fatal("historical membership no longer matches its original budget", err)
 	}
 }
 
@@ -183,7 +156,7 @@ func TestLoadPublisherHistoryLookups(t *testing.T) {
 		call  func(context.Context) error
 	}{
 		{"enrollment_count", "deployment_publisher_members", func(ctx context.Context) error {
-			count, err := q.CountDeploymentPublisherEnrollmentMembers(ctx, f.target.ID)
+			count, err := historicalMemberCount(ctx, p, f.target.id)
 			if err != nil || count != 2 {
 				return errors.Join(errors.New("enrollment history count changed"), err)
 			}

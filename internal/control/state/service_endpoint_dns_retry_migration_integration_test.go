@@ -29,6 +29,10 @@ func TestIntegrationServiceRunWithdrawalMigration(t *testing.T) {
 	checkPopulatedDNSSchemaUpgrade(t, 22)
 }
 
+func TestIntegrationAssignmentMigration(t *testing.T) {
+	checkPopulatedDNSSchemaUpgrade(t, 23)
+}
+
 func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	t.Helper()
 	ctx := t.Context()
@@ -143,6 +147,12 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	}
 	if priorVersion >= 6 {
 		if _, err := sqlDB.ExecContext(ctx, `REVOKE ALL ON control.pending_change_publications FROM `+pgx.Identifier{cfg.Database + "_read_runtime"}.Sanitize()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if priorVersion >= 23 {
+		// the v23 serving role can insert a withdrawal but never change it.
+		if _, err := sqlDB.ExecContext(ctx, `REVOKE UPDATE,DELETE ON control.service_run_withdrawals FROM `+pgx.Identifier{cfg.Database + "_read_runtime"}.Sanitize()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -337,6 +347,30 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	defer reopened.Close()
 	if err := reopened.Readiness(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if priorVersion == 23 || priorVersion == 2 {
+		request, saved, subject := testOnDemandEnvironment(t, reopened, now, "example.test")
+		registerCertificatePlanRelays(t, reopened, now)
+		_, err := reopened.SelectVisitorServiceRun(ctx, saved.Services[0].ServiceID, subject, now)
+		var demand *MicroVMDemand
+		if !errors.As(err, &demand) || demand.LauncherARN == "" {
+			t.Fatal("pooled runtime failed to activate", err)
+		}
+		if err := reopened.RecordMicroVMLaunch(ctx, *demand, fixtureVM); err != nil {
+			t.Fatal(err)
+		}
+		access := checkMicroVMPublisher(t, reopened, request, demand, now)
+		if env, err := reopened.AssignedEnvironment(ctx, access.Token, now); err != nil || len(env.Services) != 1 || env.Services[0].ServiceID != saved.Services[0].ServiceID {
+			t.Fatal("pooled VM reconciled a service without demand", err)
+		}
+		var restricted bool
+		if err := runtime.QueryRow(ctx, `SELECT NOT has_table_privilege('control.integration_installations','UPDATE,DELETE,TRUNCATE')
+			AND NOT has_column_privilege('control.integration_assignments','integration_id','UPDATE')
+			AND NOT has_column_privilege('control.integration_publishers','key_id','UPDATE')
+			AND NOT has_table_privilege('control.integration_publisher_scopes','UPDATE,DELETE,TRUNCATE')
+			AND NOT has_column_privilege('control.microvm_activations','launch_before','UPDATE')`).Scan(&restricted); err != nil || !restricted {
+			t.Fatal("runtime can rewrite installation, assignment or activation identities", err)
+		}
 	}
 	// both a skipped upgrade and an adjacent upgrade must preserve runtime
 	// grants. even a role with broad default privileges cannot reopen a run.

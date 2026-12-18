@@ -99,7 +99,9 @@ SELECT EXISTS (
     WHERE p.id = sqlc.arg(publisher_identity_id) AND g.id = sqlc.arg(grant_id)
       AND (p.ownership <> 'member' OR control.active_membership(p.owner_membership_id, sqlc.arg(now)))
       AND (p.kind = 'guest' OR EXISTS (SELECT 1 FROM control.teams t WHERE t.id = p.team_id AND t.deleted_at IS NULL))
-      AND ((g.kind = 'deployment_credential' AND p.kind <> 'guest' AND EXISTS (
+      AND ((g.kind = 'deployment_credential' AND EXISTS (
+                SELECT 1 FROM control.integration_publisher_environment(p.id,g.id,sqlc.arg(now)))) OR
+           (g.kind = 'deployment_credential' AND p.kind <> 'guest' AND EXISTS (
                 SELECT 1 FROM control.deployment_management_grants approval
                 WHERE approval.grant_id=g.id AND approval.team_id=p.team_id
                 AND control.deployment_credential_available(g.id))) OR

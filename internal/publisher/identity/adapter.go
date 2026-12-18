@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	processidentity "github.com/madebyentropy/tnl/internal/publisher/processidentity"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
@@ -56,6 +57,19 @@ func NewNative(control NativeControl, authority AssertionExchanger, identity aut
 		return nil, err
 	}
 	return newNative(control, authority, scope, private)
+}
+
+// NewAssignedService binds one worker to a service selected by the current
+// assignment. control checks that same assignment on every run operation.
+func NewAssignedService(control ServiceControl, authority AssertionExchanger, private publisherproof.PrivateKey, team, publisher, key, grant, service string) (*Native, error) {
+	if !opaqueid.Valid(team, opaqueid.TeamPrefix) || !opaqueid.Valid(publisher, opaqueid.PublisherIdentityPrefix) ||
+		!opaqueid.Valid(key, opaqueid.PublisherIdentityKeyPrefix) || !opaqueid.Valid(grant, opaqueid.PublisherGrantPrefix) ||
+		!opaqueid.Valid(service, opaqueid.ServicePrefix) {
+		return nil, ErrScope
+	}
+	return newNative(NativeControl{Services: control}, authority, nativeScope{
+		teamID: team, clientID: publisher, keyID: key, grantID: grant, serviceID: service, kind: "assignment",
+	}, private)
 }
 
 func newNative(control NativeControl, authority AssertionExchanger, scope nativeScope, private publisherproof.PrivateKey) (*Native, error) {

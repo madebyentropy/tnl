@@ -1,18 +1,31 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: tnl customer lab - disposable publisher transport and storage probes
+Description: tnl AWS integration v1 - customer-owned publishers and certificate storage
 
 Parameters:
   Integration:
     Type: String
-    AllowedPattern: "[a-z][a-z0-9-]{0,47}"
+    AllowedPattern: "[a-z]([a-z0-9-]{0,30}[a-z0-9])?"
+  Team:
+    Type: String
+    Description: Team to review and approve this integration.
+    MinLength: 1
+  Registration:
+    Type: String
+    Description: Leave blank when deploying infrastructure first.
+    Default: ""
+    AllowedPattern: "(int_[A-Za-z0-9]{22})?"
   Compute:
     Type: String
-    Default: microvm
     AllowedValues: [microvm, ecs]
   Vpc:
     Type: AWS::EC2::VPC::Id
-  Subnet:
-    Type: AWS::EC2::Subnet::Id
+  Subnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  SecurityGroups:
+    Type: CommaDelimitedList
+    Description: Optional additional security groups for reaching your services.
+    Default: ""
+    AllowedPattern: "(sg-[a-f0-9]+)?"
   PublicEgress:
     Type: String
     AllowedValues: [None, ServiceManaged]
@@ -21,14 +34,18 @@ Parameters:
     Type: String
     Default: https://control.tnl.dev
     AllowedPattern: "https://[a-z0-9.-]+(:[0-9]+)?"
-  AllowClassicalControlTLS:
+  ControlRole:
     Type: String
-    Default: "false"
-    AllowedValues: ["true", "false"]
+    Description: For cross-account MicroVM launches, the exact IAM role that runs control.
+    Default: ""
+    AllowedPattern: "(arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@/-]+)?"
   Artifacts:
     Type: String
-    Default: ""
-    AllowedPattern: "[a-z0-9.-]*"
+    Description: Regional S3 bucket containing the pinned Lambda archives.
+    AllowedPattern: "[a-z0-9.-]+"
+  PairingDigest:
+    Type: String
+    AllowedPattern: "[a-f0-9]{64}"
   GuestDigest:
     Type: String
     Default: ""
@@ -39,16 +56,34 @@ Parameters:
     AllowedPattern: "([a-f0-9]{64})?"
   Repository:
     Type: String
-    Default: tnl-integration-lab
-    AllowedPattern: "[a-z0-9-]+"
+    Default: tnl-publisher
+    AllowedPattern: "[a-z0-9_./-]+"
+  RepositoryAccount:
+    Type: String
+    Description: ECR account that shares the publisher image. Leave blank for your own account.
+    AllowedPattern: "([0-9]{12})?"
+    Default: ""
   ImageDigest:
     Type: String
     Default: ""
     AllowedPattern: "([a-f0-9]{64})?"
-  HoldSeconds:
+  IdleSeconds:
     Type: Number
-    Default: 0
-    MinValue: 0
+    Default: 300
+    MinValue: 60
+    MaxValue: 3600
+  MinTasks:
+    Type: Number
+    Default: 1
+    MinValue: 1
+  MaxTasks:
+    Type: Number
+    Default: 2
+    MinValue: 1
+  DrainSeconds:
+    Type: Number
+    Default: 3600
+    MinValue: 60
     MaxValue: 3600
 
 Rules:
@@ -67,6 +102,11 @@ Conditions:
   AllocateAddresses: !Equals [!Ref PublicEgress, ServiceManaged]
   MicroVM: !Equals [!Ref Compute, microvm]
   ECS: !Equals [!Ref Compute, ecs]
+  SharedRepository: !Not [!Equals [!Ref RepositoryAccount, ""]]
+  CrossAccount: !And
+    - !Condition MicroVM
+    - !Not [!Equals [!Ref ControlRole, ""]]
+  AdditionalGroups: !Not [!Equals [!Join ["", !Ref SecurityGroups], ""]]
 
 Resources:
   Certificates:
@@ -103,8 +143,8 @@ Resources:
   Logs:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub "/tnl/lab/${Integration}"
-      RetentionInDays: 3
+      LogGroupName: !Sub "/tnl/integrations/${Integration}"
+      RetentionInDays: 14
   EgressOnly:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -137,9 +177,18 @@ Resources:
               - Effect: Allow
                 Action: ec2:CreateNetworkInterface
                 Resource:
-                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${Subnet}"
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*"
                   - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${EgressOnly}"
                   - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
+              - !If
+                - AdditionalGroups
+                - Effect: Allow
+                  Action: ec2:CreateNetworkInterface
+                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*"
+                  Condition:
+                    ArnEquals:
+                      ec2:Vpc: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${Vpc}"
+                - !Ref AWS::NoValue
               - Effect: Allow
                 Action: ec2:CreateTags
                 Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
@@ -176,8 +225,11 @@ Resources:
       OperatorRole: !GetAtt OperatorRole.Arn
       Configuration:
         VpcEgressConfiguration:
-          SubnetIds: [!Ref Subnet]
-          SecurityGroupIds: [!Ref EgressOnly]
+          SubnetIds: !Ref Subnets
+          SecurityGroupIds: !If
+            - AdditionalGroups
+            - !Split [",", !Join [",", [!Ref EgressOnly, !Join [",", !Ref SecurityGroups]]]]
+            - [!Ref EgressOnly]
           NetworkProtocol: IPv4
           AssociatedComputeResourceTypes: [MicroVm]
           ElasticIpConfiguration:
@@ -211,7 +263,7 @@ Resources:
       BaseImageArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:aws:microvm-image:al2023-1"
       BaseImageVersion: "4"
       BuildRoleArn: !GetAtt BuildRole.Arn
-      Description: tnl customer lab
+      Description: tnl on-demand publisher
       CodeArtifact:
         Uri: !Sub "s3://${Artifacts}/${GuestDigest}.zip"
       Logging:
@@ -236,12 +288,14 @@ Resources:
       EnvironmentVariables:
         - Key: REGION
           Value: !Ref AWS::Region
+        - Key: COMPUTE
+          Value: !Ref Compute
+        - Key: IDLE_TIMEOUT
+          Value: !Sub "${IdleSeconds}s"
         - Key: CERTIFICATE_BUCKET
           Value: !Ref Certificates
         - Key: CONTROL_URL
           Value: !Ref ControlUrl
-        - Key: ALLOW_CLASSICAL_CONTROL_TLS
-          Value: !Ref AllowClassicalControlTLS
   ExecutionRole:
     Type: AWS::IAM::Role
     Properties:
@@ -257,14 +311,35 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Effect: Allow
+                Action: rds:DescribeDBInstances
+                Resource: !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
+              - Effect: Allow
+                Action: rds:DescribeDBClusters
+                Resource: !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
+              - Effect: Allow
+                Action: eks:DescribeCluster
+                Resource: !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/*"
+              - !If
+                - MicroVM
+                - Effect: Allow
+                  Action: lambda:TerminateMicrovm
+                  Resource: !GetAtt Image.ImageArn
+                - !Ref AWS::NoValue
               - !If
                 - MicroVM
                 - Effect: Allow
                   Action: [logs:CreateLogStream, logs:PutLogEvents]
                   Resource: !GetAtt Logs.Arn
                 - Effect: Allow
-                  Action: [ecs:GetTaskProtection, ecs:UpdateTaskProtection]
+                  Action: [ecs:GetTaskProtection, ecs:UpdateTaskProtection, ecs:DescribeTasks]
                   Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${Cluster}/*"
+              - !If
+                - ECS
+                - Effect: Allow
+                  Action: [ecs:DescribeServices, ecs:ListServiceDeployments]
+                  Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/${Cluster}/${Integration}"
+                - !Ref AWS::NoValue
               # S3 returns AccessDenied for absent objects without ListBucket.
               - Effect: Allow
                 Action: s3:ListBucket
@@ -291,7 +366,7 @@ Resources:
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt Logs.Arn
               - Effect: Allow
-                Action: lambda:RunMicrovm
+                Action: [lambda:RunMicrovm, lambda:GetMicrovm]
                 Resource: !GetAtt Image.ImageArn
               - Effect: Allow
                 Action: lambda:PassNetworkConnector
@@ -326,9 +401,73 @@ Resources:
           IMAGE_VERSION: !GetAtt Image.LatestActiveImageVersion
           PUBLISHER_ROLE: !GetAtt ExecutionRole.Arn
           PUBLISHER_LOG_GROUP: !Ref Logs
-          MAX_SECONDS: "90"
+          MAX_SECONDS: "28800"
           NO_INGRESS: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:aws:network-connector:aws-network-connector:NO_INGRESS"
           VPC_EGRESS: !GetAtt Egress.LatestVersionArn
+
+  InvokeLauncher:
+    Type: AWS::Lambda::Permission
+    Condition: CrossAccount
+    Properties:
+      FunctionName: !Ref Launcher
+      Principal: !Ref ControlRole
+      Action: lambda:InvokeFunction
+
+  PairingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: Report
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: cloudformation:DescribeStackResources
+                Resource: !Ref AWS::StackId
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+  Pairing:
+    Type: AWS::Lambda::Function
+    Properties:
+      Architectures: [arm64]
+      Runtime: provided.al2023
+      Handler: bootstrap
+      Code:
+        S3Bucket: !Ref Artifacts
+        S3Key: !Sub "${PairingDigest}.zip"
+      Role: !GetAtt PairingRole.Arn
+      MemorySize: 256
+      Timeout: 45
+      LoggingConfig:
+        LogGroup: !Ref Logs
+      Environment:
+        Variables:
+          STACK_ARN: !Ref AWS::StackId
+          CONTROL_URL: !Ref ControlUrl
+          ACCOUNT: !Ref AWS::AccountId
+          TEAM: !Ref Team
+          REGISTRATION: !Ref Registration
+          INTEGRATION: !Ref Integration
+          COMPUTE: !Ref Compute
+          ROLE_ID: !GetAtt ExecutionRole.RoleId
+  Installation:
+    Type: Custom::TnlInstallation
+    Properties:
+      ServiceToken: !GetAtt Pairing.Arn
+      ServiceTimeout: 90
+      ComputeResource: !If [MicroVM, !GetAtt Launcher.Arn, !Ref Cluster]
+      RoleId: !GetAtt ExecutionRole.RoleId
+      Team: !Ref Team
+      Integration: !Ref Integration
+      Registration: !Ref Registration
+      ControlUrl: !Ref ControlUrl
 
   Cluster:
     Type: AWS::ECS::Cluster
@@ -356,7 +495,9 @@ Resources:
               - Effect: Allow
                 Action:
                   [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
-                Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${Repository}"
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Owner}:repository/${Repository}"
+                  - Owner: !If [SharedRepository, !Ref RepositoryAccount, !Ref AWS::AccountId]
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt Logs.Arn
@@ -376,25 +517,35 @@ Resources:
       TaskRoleArn: !GetAtt ExecutionRole.Arn
       ContainerDefinitions:
         - Name: publisher
-          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repository}@sha256:${ImageDigest}"
+          Image: !Sub
+            - "${Owner}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repository}@sha256:${ImageDigest}"
+            - Owner: !If [SharedRepository, !Ref RepositoryAccount, !Ref AWS::AccountId]
           Essential: true
           ReadonlyRootFilesystem: true
           StopTimeout: 120
           Environment:
             - Name: REGION
               Value: !Ref AWS::Region
+            - Name: ACCOUNT
+              Value: !Ref AWS::AccountId
+            - Name: COMPUTE
+              Value: !Ref Compute
+            - Name: INSTALLATION
+              Value: !Ref Installation
+            - Name: CLUSTER
+              Value: !Ref Cluster
+            - Name: SERVICE
+              Value: !Ref Integration
             - Name: CERTIFICATE_BUCKET
               Value: !Ref Certificates
             - Name: CONTROL_URL
               Value: !Ref ControlUrl
-            - Name: ALLOW_CLASSICAL_CONTROL_TLS
-              Value: !Ref AllowClassicalControlTLS
-            - Name: HOLD
-              Value: !Sub "${HoldSeconds}s"
+            - Name: DRAIN_TIMEOUT
+              Value: !Sub "${DrainSeconds}s"
           HealthCheck:
             Command: [CMD, /guest, health]
             Interval: 5
-            StartPeriod: 60
+            StartPeriod: 180
             Timeout: 3
             Retries: 3
           LogConfiguration:
@@ -414,8 +565,11 @@ Resources:
       NetworkConfiguration:
         AwsvpcConfiguration:
           AssignPublicIp: !If [AllocateAddresses, ENABLED, DISABLED]
-          SecurityGroups: [!Ref EgressOnly]
-          Subnets: [!Ref Subnet]
+          SecurityGroups: !If
+            - AdditionalGroups
+            - !Split [",", !Join [",", [!Ref EgressOnly, !Join [",", !Ref SecurityGroups]]]]
+            - [!Ref EgressOnly]
+          Subnets: !Ref Subnets
       DeploymentConfiguration:
         Strategy: ROLLING
         MinimumHealthyPercent: 100
@@ -431,8 +585,8 @@ Resources:
     Type: AWS::ApplicationAutoScaling::ScalableTarget
     Condition: ECS
     Properties:
-      MinCapacity: 1
-      MaxCapacity: 2
+      MinCapacity: !Ref MinTasks
+      MaxCapacity: !Ref MaxTasks
       ResourceId: !Sub "service/${Cluster}/${Service.Name}"
       ScalableDimension: ecs:service:DesiredCount
       ServiceNamespace: ecs
@@ -452,6 +606,12 @@ Resources:
         ScaleOutCooldown: 30
 
 Outputs:
+  SetupUrl:
+    Value: !GetAtt Installation.SetupUrl
+  Compute:
+    Value: !Ref Compute
+  PublisherSecurityGroup:
+    Value: !Ref EgressOnly
   Launcher:
     Condition: MicroVM
     Value: !Ref Launcher

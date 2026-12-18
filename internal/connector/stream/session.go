@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"sync"
-	"time"
 )
 
 // Session exposes the prepared connector engine without a machine-local listener.
@@ -36,7 +35,7 @@ func Prepare(lifetime, setup context.Context, config Config) (_ *Session, result
 			config.cleanup.close()
 		}
 	}()
-	setup, stop := context.WithTimeout(setup, 30*time.Second)
+	setup, stop := context.WithTimeout(setup, connectorSetupTimeout)
 	defer stop()
 	signer, err := config.Control.ConnectorSigner(setup, config.IdentityID)
 	if err != nil {

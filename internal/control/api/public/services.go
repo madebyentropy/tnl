@@ -633,6 +633,9 @@ func (h *handler) SelectServiceRun(w http.ResponseWriter, r *http.Request, id co
 	}
 	selected, err := store.SelectServiceRun(r.Context(), id, identity, body.DeviceId, time.Now())
 	if err != nil {
+		if h.publisherSelectionProblem(w, r, err) {
+			return
+		}
 		serviceVisitorError(r.Context(), w, "select service run", err)
 		return
 	}

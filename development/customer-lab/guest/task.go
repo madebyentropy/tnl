@@ -39,9 +39,6 @@ func task() (result error) {
 	if err != nil {
 		return err
 	}
-	if err := identity("ecs"); err != nil {
-		return err
-	}
 	protect, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan error, 1)
 	go func() { done <- p.Run(protect) }()
@@ -57,6 +54,9 @@ func task() (result error) {
 	}
 	defer release()
 	log.Printf("protection=confirmed hold=%s", hold)
+	if err := identity(ctx, "", ""); err != nil {
+		return err
+	}
 	if !probe(ctx, "ia_0123456789abcdefghijkl") {
 		return errors.New("publisher probe failed")
 	}

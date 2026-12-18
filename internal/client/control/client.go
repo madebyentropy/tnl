@@ -353,7 +353,13 @@ func responseError(status int, header http.Header, payload []byte) (result error
 			seconds = 1
 		}
 		return &RateLimitError{RetryAfter: time.Duration(min(seconds, 86400)) * time.Second}
-	case controlv1.Unavailable, controlv1.PlacementUnavailable:
+	case controlv1.PublisherStarting:
+		seconds, err := strconv.ParseInt(header.Get("Retry-After"), 10, 64)
+		if status == http.StatusServiceUnavailable && err == nil && seconds > 0 && seconds <= 60 {
+			return &publisherStarting{after: time.Duration(seconds) * time.Second}
+		}
+		return ErrUnavailable
+	case controlv1.Unavailable, controlv1.PlacementUnavailable, controlv1.PublisherCapacity, controlv1.PublisherUnavailable:
 		return ErrUnavailable
 	case controlv1.Internal:
 		return failure.Wrap("request control API", failure.ServerAPIInternal, &ProblemError{Status: status, Problem: problem})

@@ -17,22 +17,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambdamicrovms"
 	"github.com/aws/aws-sdk-go-v2/service/lambdamicrovms/types"
 	"github.com/aws/smithy-go"
-	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/transport/microvm"
 )
-
-type demand struct {
-	Activation string `json:"activation_id"`
-	Assignment string `json:"assignment_id"`
-	ExpiresAt  int64  `json:"expires_at"`
-}
-
-type result struct {
-	Status  string `json:"status"`
-	MicroVM string `json:"microvm_id,omitempty"`
-}
 
 type compute interface {
 	RunMicrovm(context.Context, *lambdamicrovms.RunMicrovmInput, ...func(*lambdamicrovms.Options)) (*lambdamicrovms.RunMicrovmOutput, error)
+	GetMicrovm(context.Context, *lambdamicrovms.GetMicrovmInput, ...func(*lambdamicrovms.Options)) (*lambdamicrovms.GetMicrovmOutput, error)
 }
 
 type launcher struct {
@@ -41,30 +31,39 @@ type launcher struct {
 	lifetime                                        int32
 }
 
-func (l launcher) handle(ctx context.Context, raw []byte) (result, error) {
-	var request demand
+func (l launcher) handle(ctx context.Context, raw []byte) (microvm.Result, error) {
+	var request microvm.Request
 	if json.Unmarshal(raw, &request, json.RejectUnknownMembers(true)) != nil ||
-		!opaqueid.Valid(request.Activation, opaqueid.ActivationPrefix) ||
-		!opaqueid.Valid(request.Assignment, opaqueid.IntegrationAssignmentPrefix) {
-		return result{}, errors.New("invalid activation")
+		!(request.Action == "start" && request.MicroVM == "" || request.Action == "observe" && microvm.ValidID(request.MicroVM)) {
+		return microvm.Result{}, errors.New("invalid activation")
 	}
-	now := time.Now()
-	until := time.Unix(request.ExpiresAt, 0)
-	if !until.After(now) || until.After(now.Add(5*time.Minute)) {
-		return result{Status: "expired"}, nil
+	if !request.Valid(time.Now()) {
+		return microvm.Result{Status: "expired"}, nil
 	}
-	ctx, cancel := context.WithDeadline(ctx, until)
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(request.ExpiresAt, 0))
 	defer cancel()
+	if request.Action == "observe" {
+		vm, err := l.client.GetMicrovm(ctx, &lambdamicrovms.GetMicrovmInput{MicrovmIdentifier: &request.MicroVM})
+		if err != nil || vm == nil || aws.ToString(vm.MicrovmId) != request.MicroVM ||
+			aws.ToString(vm.ImageArn) != l.image || aws.ToString(vm.ExecutionRoleArn) != l.role {
+			return microvm.Result{}, errors.New("publisher state unavailable")
+		}
+		status := "active"
+		if vm.State == types.MicrovmStateTerminated {
+			status = "terminated"
+		}
+		return microvm.Result{Status: status, MicroVM: request.MicroVM}, nil
+	}
 	// control reuses the same activation for the entire cold start, including
 	// concurrent requests for different services in the assigned environment.
-	payload, err := json.Marshal(request)
+	payload, err := json.Marshal(request.Activation)
 	if err != nil || ctx.Err() != nil {
-		return result{Status: "expired"}, nil
+		return microvm.Result{Status: "expired"}, nil
 	}
 	vm, err := l.client.RunMicrovm(ctx, &lambdamicrovms.RunMicrovmInput{
 		ImageIdentifier: &l.image, ImageVersion: &l.version, ExecutionRoleArn: &l.role,
 		IngressNetworkConnectors: []string{l.ingress}, EgressNetworkConnectors: []string{l.egress},
-		MaximumDurationInSeconds: &l.lifetime, ClientToken: &request.Activation, RunHookPayload: aws.String(string(payload)),
+		MaximumDurationInSeconds: &l.lifetime, ClientToken: &request.ID, RunHookPayload: aws.String(string(payload)),
 		Logging: &types.LoggingMemberCloudWatch{Value: types.CloudWatchLogging{LogGroup: &l.logGroup}},
 	})
 	if err != nil {
@@ -73,19 +72,19 @@ func (l launcher) handle(ctx context.Context, raw []byte) (result, error) {
 		if errors.As(err, &api) {
 			switch api.ErrorCode() {
 			case "AccessDeniedException":
-				return result{}, errors.New("publisher launch permission denied")
+				return microvm.Result{}, errors.New("publisher launch permission denied")
 			case "ValidationException":
-				return result{}, errors.New("invalid publisher infrastructure configuration")
+				return microvm.Result{}, errors.New("invalid publisher infrastructure configuration")
 			case "ThrottlingException", "ServiceQuotaExceededException":
-				return result{}, errors.New("publisher launch capacity unavailable")
+				return microvm.Result{}, errors.New("publisher launch capacity unavailable")
 			}
 		}
-		return result{}, errors.New("publisher launch unavailable")
+		return microvm.Result{}, errors.New("publisher launch unavailable")
 	}
-	if vm == nil || aws.ToString(vm.MicrovmId) == "" {
-		return result{}, errors.New("publisher launch unavailable")
+	if vm == nil || !microvm.ValidID(aws.ToString(vm.MicrovmId)) {
+		return microvm.Result{}, errors.New("publisher launch unavailable")
 	}
-	return result{Status: "starting", MicroVM: *vm.MicrovmId}, nil
+	return microvm.Result{Status: "starting", MicroVM: *vm.MicrovmId}, nil
 }
 
 func (l launcher) Invoke(ctx context.Context, raw []byte) ([]byte, error) {

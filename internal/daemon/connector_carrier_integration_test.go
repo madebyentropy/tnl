@@ -370,7 +370,7 @@ func serveRuntimeConnector(t *testing.T, service controlv1.Service, listener net
 	case err := <-done:
 		done <- err
 		t.Fatal("connector startup", err)
-	case <-time.After(35 * time.Second):
+	case <-time.After(95 * time.Second):
 		t.Fatal("connector never became ready")
 	}
 	return listener, stop

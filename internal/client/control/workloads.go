@@ -16,8 +16,10 @@ func (c *Client) CheckWorkloadService(ctx context.Context, credential, service s
 	})
 }
 func (c *Client) SelectWorkloadServiceRun(ctx context.Context, credential, service string) (controlv1.ServiceSelection, error) {
-	return request[controlv1.ServiceSelection](ctx, c, credential, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.SelectWorkloadServiceRun(ctx, service, editors...)
+	return awaitPublisher(ctx, func(ctx context.Context) (controlv1.ServiceSelection, error) {
+		return request[controlv1.ServiceSelection](ctx, c, credential, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
+			return c.api.SelectWorkloadServiceRun(ctx, service, editors...)
+		})
 	})
 }
 func (c *Client) IssueWorkloadServiceClientCertificate(ctx context.Context, credential, service string, csr []byte) (controlv1.ServiceClientCertificate, error) {

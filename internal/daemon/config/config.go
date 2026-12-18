@@ -73,6 +73,7 @@ type Config struct {
 	Role Role `name:"role" env:"TNLD_ROLE" default:"standalone" enum:"standalone,control,ingress,relay" help:"Process role: ${enum}."`
 
 	DatabaseURL                      string   `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
+	AWSIntegrationCatalogFile        string   `name:"aws-integration-catalog-file" env:"TNLD_AWS_INTEGRATION_CATALOG_FILE" type:"path" help:"Regional AWS template and publisher artifact pins for the integration setup page."`
 	AllowClassicalDatabaseTLS        bool     `name:"allow-classical-database-tls" env:"TNLD_ALLOW_CLASSICAL_DATABASE_TLS" default:"false" help:"Permit classical TLS 1.3 key agreement for control-state PostgreSQL. Hybrid remains preferred; certificate and hostname verification remain required."`
 	DisablePreparedStatements        bool     `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
 	MetricsListen                    string   `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	awsstack "github.com/madebyentropy/tnl/deploy/aws"
+	"github.com/madebyentropy/tnl/internal/control/activation"
 	controlauthority "github.com/madebyentropy/tnl/internal/control/api/authority"
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	"github.com/madebyentropy/tnl/internal/control/maintenance"
@@ -74,6 +76,11 @@ func newPublicAPIHandler(
 	route53Readiness func(context.Context) error,
 ) (http.Handler, error) {
 	controlConfig := controlAPIConfigFrom(cfg, httpClient)
+	catalog, err := awsstack.Load(cfg.AWSIntegrationCatalogFile)
+	if err != nil {
+		return nil, fmt.Errorf("load AWS integration catalog: %w", err)
+	}
+	controlConfig.AWSIntegrations = catalog
 	controlConfig.StartedAt = startedAt
 	controlConfig.Metrics = metrics
 	controlConfig.Route53CredentialsReadiness = route53Readiness
@@ -81,6 +88,7 @@ func newPublicAPIHandler(
 	controlConfig.AcceptingNewWork = func() bool { return !d.draining.Load() }
 	if database != nil {
 		controlConfig.PublisherWatch = controlpublic.NewPublisherWatch(database)
+		controlConfig.DispatchMicroVM = activation.New(database).Dispatch
 	}
 	if cfg.Role == daemonconfig.RoleStandalone {
 		controlConfig.IngressReadiness = func() error { return d.readyIngress(time.Now()) }

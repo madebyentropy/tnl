@@ -65,7 +65,7 @@ func (q *Queries) GetPrivateDNSChallengeContext(ctx context.Context, arg GetPriv
 const getServiceCertificateOrderByCSR = `-- name: GetServiceCertificateOrderByCSR :one
 SELECT issuance.id, issuance.created_revision, issuance.account_id, issuance.service_run_id, issuance.service_id, issuance.service_run_number, issuance.service_run_parent, issuance.service_parent, issuance.idempotency_key, issuance.request_digest, issuance.certificate_cache_key, issuance.certificate_scope, issuance.certificate_domain_id, issuance.certificate_identifiers, issuance.challenge_method, issuance.csr_der, issuance.csr_digest, issuance.state, issuance.order_revision, issuance.order_url, issuance.finalize_url, issuance.finalization_possible, issuance.certificate_url, issuance.certificate_pem, issuance.not_before, issuance.not_after, issuance.renew_at, issuance.installed_at, issuance.work_owner, issuance.work_epoch, issuance.work_expires_at, issuance.attempts, issuance.available_at, issuance.retry_not_before, issuance.last_error, issuance.created_at, issuance.updated_at FROM control.acme_orders issuance
 JOIN control.service_runs source ON source.id=issuance.service_run_id
-WHERE source.publisher_identity_id=$1
+WHERE (source.publisher_identity_id=$1 OR starts_with(issuance.certificate_cache_key,'assignment/'))
     AND issuance.account_id=$2 AND issuance.csr_digest=$3
     AND issuance.certificate_cache_key=$4 AND issuance.certificate_scope=$5
     AND issuance.certificate_identifiers=$6 AND issuance.certificate_domain_id=$7
@@ -82,6 +82,8 @@ type GetServiceCertificateOrderByCSRParams struct {
 	DomainID               pgtype.Text
 }
 
+// only assignment keys are shared between processes. the full key, plan,
+// domain and CSR must match, including the assignment captured at preparation.
 func (q *Queries) GetServiceCertificateOrderByCSR(ctx context.Context, arg GetServiceCertificateOrderByCSRParams) (ControlAcmeOrder, error) {
 	row := q.db.QueryRow(ctx, getServiceCertificateOrderByCSR,
 		arg.PublisherIdentityID,

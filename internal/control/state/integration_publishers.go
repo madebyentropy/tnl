@@ -1,0 +1,331 @@
+package state
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
+)
+
+// VerifiedPublisher binds a fresh signing key to a verified provider instance.
+// the verifier, not the publisher request, supplies the identity and deadlines.
+type VerifiedPublisher struct {
+	IntegrationID, ResourceID, RuntimeIdentity string
+	Compute, ComputeID, ActivationID           string
+	PublicKey                                  publisherproof.PublicKey
+	VerifiedAt, ExpiresAt                      time.Time
+}
+
+type IntegrationPublisher struct {
+	ID, KeyID, DisplayID, TeamID string
+	ExpiresAt                    time.Time
+	Assignments                  []PublisherAssignment
+}
+
+type PublisherAssignment struct {
+	ID, GrantID, EnvironmentID string
+}
+
+type PublisherInstallation struct {
+	IntegrationID, Provider, Compute, AccountID, Region         string
+	ResourceID, RuntimeIdentity, RuntimeRoleID, ComputeResource string
+	MicroVMID, RegisteredComputeID                              string
+	Pending                                                     bool
+}
+
+// read the immutable pairing before any provider I/O. registration rechecks
+// the integration, activation and original lease after verification.
+func (d *Database) PublisherInstallation(ctx context.Context, reference, activation string, key publisherproof.PublicKey) (p PublisherInstallation, err error) {
+	digest := sha256.Sum256(key)
+	err = d.pool.QueryRow(ctx, `SELECT i.id,i.provider,i.compute,i.account_id,i.region,
+		s.resource_id,s.runtime_identity,s.runtime_role_id,s.compute_resource,
+		COALESCE(v.microvm_id,''),COALESCE(p.compute_id,'')
+		FROM control.integrations i
+		JOIN control.integration_installations s ON s.id=i.installation_id
+		LEFT JOIN control.integration_publishers p ON p.integration_id=i.id AND p.key_digest=$3
+		LEFT JOIN control.microvm_activations v ON v.id=$2 AND v.terminated_at IS NULL AND v.draining_at IS NULL
+		WHERE i.installation_id=$1 AND i.removed_at IS NULL AND
+		((i.compute<>'microvm' AND $2='') OR (i.compute='microvm' AND v.microvm_id IS NOT NULL
+		 AND EXISTS(SELECT 1 FROM control.integration_assignments a WHERE a.id=v.assignment_id
+		 AND a.integration_id=i.id AND a.revoked_at IS NULL)))`, reference, activation, digest[:]).
+		Scan(&p.IntegrationID, &p.Provider, &p.Compute, &p.AccountID, &p.Region, &p.ResourceID, &p.RuntimeIdentity, &p.RuntimeRoleID, &p.ComputeResource, &p.MicroVMID, &p.RegisteredComputeID)
+	if errors.Is(err, pgx.ErrNoRows) && activation == "" {
+		// a new ECS service has to start before CloudFormation can return
+		// its setup URL. verify the task even while it has no authority.
+		err = d.pool.QueryRow(ctx, `SELECT s.provider,s.compute,s.account_id,s.region,
+			s.resource_id,s.runtime_identity,s.runtime_role_id,s.compute_resource
+			FROM control.integration_installations s JOIN control.teams t ON t.id=s.team_id
+			WHERE s.id=$1 AND t.deleted_at IS NULL AND s.approve_before>now()
+			AND NOT EXISTS(SELECT 1 FROM control.integrations i WHERE i.installation_id=s.id)
+			AND (s.requested_integration_id IS NULL OR EXISTS(SELECT 1 FROM control.integrations i
+				WHERE i.id=s.requested_integration_id AND i.name=s.requested_name
+				AND i.removed_at IS NULL AND i.installation_id IS NULL))`, reference).
+			Scan(&p.Provider, &p.Compute, &p.AccountID, &p.Region, &p.ResourceID, &p.RuntimeIdentity, &p.RuntimeRoleID, &p.ComputeResource)
+		p.Pending = err == nil
+	}
+	return p, publisherLookupError(err, ErrPublisherIdentity)
+}
+
+// a task can start before its first environment exists. subsequent attestations
+// renew the same process and reconcile its current assignments. a different key
+// cannot take over the task, and an expired process cannot resume its lease.
+func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof VerifiedPublisher, now time.Time) (result IntegrationPublisher, retErr error) {
+	clock := newAuthorizationClock(now)
+	// compare repeat attestations at the precision stored by PostgreSQL.
+	proof.VerifiedAt = proof.VerifiedAt.Truncate(time.Microsecond)
+	proof.ExpiresAt = proof.ExpiresAt.Truncate(time.Microsecond)
+	if _, err := publisherproof.NewPublicKey(proof.PublicKey); err != nil ||
+		!opaqueid.Valid(proof.IntegrationID, opaqueid.IntegrationPrefix) ||
+		proof.ComputeID == "" || len(proof.ComputeID) > 512 || proof.VerifiedAt.After(now) ||
+		!proof.ExpiresAt.After(now) || proof.ExpiresAt.Sub(proof.VerifiedAt) > 2*time.Minute ||
+		(proof.Compute == "microvm") != (proof.ActivationID != "") {
+		return result, ErrPublisherIdentity
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer rollback(ctx, tx, "register integration publisher", &retErr)()
+	var team, issuer string
+	err = tx.QueryRow(ctx, `SELECT i.team_id,i.approved_by FROM control.integrations i
+		JOIN control.integration_installations p ON p.id=i.installation_id
+		JOIN control.teams t ON t.id=i.team_id AND t.deleted_at IS NULL
+		WHERE i.id=$1 AND i.removed_at IS NULL AND p.resource_id=$2 AND p.runtime_identity=$3
+		AND i.compute=$4 FOR SHARE OF t,i`, proof.IntegrationID, proof.ResourceID, proof.RuntimeIdentity, proof.Compute).Scan(&team, &issuer)
+	if err != nil {
+		return result, publisherLookupError(err, ErrPublisherIdentity)
+	}
+	// take assignment before activation, as in cold selection. never acquire
+	// service or run locks after the process identity or credential locks.
+	rows, err := tx.Query(ctx, `SELECT a.id,a.environment_id FROM control.integration_assignments a
+		JOIN control.deployments e ON e.id=a.environment_id AND e.deleted_at IS NULL
+		WHERE a.integration_id=$1 AND a.revoked_at IS NULL AND ($2='' OR EXISTS(
+			SELECT 1 FROM control.microvm_activations v WHERE v.id=$2 AND v.assignment_id=a.id))
+		ORDER BY a.project_key,e.name FOR SHARE OF a`, proof.IntegrationID, proof.ActivationID)
+	if err != nil {
+		return result, err
+	}
+	assignments, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (PublisherAssignment, error) {
+		var a PublisherAssignment
+		err := row.Scan(&a.ID, &a.EnvironmentID)
+		return a, err
+	})
+	if err != nil {
+		return result, err
+	}
+	if proof.ActivationID != "" {
+		if len(assignments) != 1 {
+			return result, ErrPublisherIdentity
+		}
+		var hardLimit time.Time
+		err = tx.QueryRow(ctx, `SELECT launch_before+interval '8 hours' FROM control.microvm_activations
+			WHERE id=$1 AND assignment_id=$2 AND microvm_id=$3 AND terminated_at IS NULL
+			AND draining_at IS NULL FOR SHARE`, proof.ActivationID, assignments[0].ID, proof.ComputeID).Scan(&hardLimit)
+		if err != nil {
+			return result, publisherLookupError(err, ErrPublisherIdentity)
+		}
+		proof.ExpiresAt = minTime(proof.ExpiresAt, hardLimit)
+	}
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('tnl:integration-publisher:' || $1::text,0))`,
+		proof.IntegrationID+"/"+proof.ComputeID); err != nil {
+		return result, err
+	}
+	q := controlstatedb.New(tx)
+	deadline := minTime(proof.ExpiresAt, proof.VerifiedAt.Add(time.Minute))
+	result, err = saveIntegrationPublisher(ctx, tx, q, proof, team, issuer, clock, &deadline)
+	if err != nil {
+		return IntegrationPublisher{}, err
+	}
+	for idx := range assignments {
+		a := &assignments[idx]
+		var revoked bool
+		err = tx.QueryRow(ctx, `SELECT g.id,g.revoked_at IS NOT NULL
+			FROM control.integration_publisher_scopes s JOIN control.publisher_grants g ON g.id=s.grant_id
+			WHERE s.publisher_identity_id=$1 AND s.assignment_id=$2 FOR UPDATE OF g`,
+			result.ID, a.ID).Scan(&a.GrantID, &revoked)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// the existing expiring deployment credential row is the service-run
+			// foreign key. only the assignment grants authority to this publisher.
+			grant, err := insertPublisherGrant(ctx, q, result.ID, issuer, deploymentCredentialScope{team}, &result.ExpiresAt, now)
+			if err != nil {
+				return IntegrationPublisher{}, err
+			}
+			a.GrantID = grant.ID
+			_, err = tx.Exec(ctx, `INSERT INTO control.integration_publisher_scopes
+				(publisher_identity_id,integration_id,assignment_id,grant_id) VALUES ($1,$2,$3,$4)`,
+				result.ID, proof.IntegrationID, a.ID, a.GrantID)
+			if err != nil {
+				return IntegrationPublisher{}, err
+			}
+		case err != nil:
+			return IntegrationPublisher{}, err
+		case revoked:
+			return IntegrationPublisher{}, ErrPublisherIdentity
+		default:
+			if _, err = tx.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2
+				WHERE id=$1 AND expires_at<$2`, a.GrantID, result.ExpiresAt); err != nil {
+				return IntegrationPublisher{}, err
+			}
+		}
+	}
+	if !deadline.After(clock.current()) {
+		return IntegrationPublisher{}, ErrPublisherIdentity
+	}
+	result.TeamID, result.Assignments = team, assignments
+	return result, tx.Commit(ctx)
+}
+
+func saveIntegrationPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, proof VerifiedPublisher, team, issuer string, clock authorizationClock, deadline *time.Time) (p IntegrationPublisher, err error) {
+	digest := sha256.Sum256(proof.PublicKey)
+	var current bool
+	var verified time.Time
+	err = tx.QueryRow(ctx, `SELECT p.publisher_identity_id,p.key_id,p.display_id,p.verified_at,p.lease_expires_at,
+		p.key_digest=$3 AND p.activation_id IS NOT DISTINCT FROM $4 AND i.revoked_at IS NULL AND k.retired_at IS NULL
+		FROM control.integration_publishers p JOIN control.publisher_identities i ON i.id=p.publisher_identity_id
+		JOIN control.publisher_identity_keys k ON k.id=p.key_id
+		WHERE p.integration_id=$1 AND p.compute_id=$2 FOR SHARE OF i,k`,
+		proof.IntegrationID, proof.ComputeID, digest[:], nullableText(proof.ActivationID)).
+		Scan(&p.ID, &p.KeyID, &p.DisplayID, &verified, &p.ExpiresAt, &current)
+	if err == nil {
+		// waiting for a grant must not revive a process which expired during
+		// renewal. the original lease must still be valid at commit.
+		*deadline = minTime(*deadline, p.ExpiresAt)
+		if !current || !deadline.After(clock.current()) || proof.VerifiedAt.Before(verified) || proof.ExpiresAt.Before(p.ExpiresAt) {
+			return p, ErrPublisherIdentity
+		}
+		if !proof.VerifiedAt.After(verified) {
+			if !p.ExpiresAt.Equal(proof.ExpiresAt) {
+				return p, ErrPublisherIdentity
+			}
+			return p, nil
+		}
+		p.ExpiresAt = proof.ExpiresAt
+		_, err = tx.Exec(ctx, `UPDATE control.integration_publishers SET verified_at=$2,lease_expires_at=$3
+			WHERE publisher_identity_id=$1`, p.ID, proof.VerifiedAt, p.ExpiresAt)
+		return p, err
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return p, err
+	}
+	reused, err := q.PublisherPublicKeyExists(ctx, proof.PublicKey)
+	if err != nil {
+		return p, err
+	}
+	if reused || !proof.ExpiresAt.After(clock.current()) {
+		return p, ErrPublisherIdentity
+	}
+	p.ID, err = opaqueid.New(opaqueid.PublisherIdentityPrefix)
+	if err != nil {
+		return p, err
+	}
+	p.KeyID, err = opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
+	if err != nil {
+		return p, err
+	}
+	label, err := naming.RandomHostnameLabel()
+	if err != nil {
+		return p, err
+	}
+	p.DisplayID = "p-" + label[:12]
+	p.ExpiresAt = proof.ExpiresAt
+	_, err = q.InsertPublisherIdentity(ctx, controlstatedb.InsertPublisherIdentityParams{ID: p.ID, TeamID: text(team),
+		Name: p.DisplayID, Kind: "run", Ownership: "team", CreatedByIdentityID: text(issuer), CreatedAt: timestamptz(clock.entered)})
+	if err != nil {
+		return p, err
+	}
+	if err = q.InsertPublisherKey(ctx, controlstatedb.InsertPublisherKeyParams{ID: p.KeyID, PublisherIdentityID: p.ID,
+		PublicKey: proof.PublicKey, Revision: 1, CreatedAt: timestamptz(clock.entered)}); err != nil {
+		return p, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO control.integration_publishers
+		(publisher_identity_id,key_id,key_digest,display_id,integration_id,team_id,compute_id,activation_id,verified_at,lease_expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.ID, p.KeyID, digest[:], p.DisplayID, proof.IntegrationID, team,
+		proof.ComputeID, nullableText(proof.ActivationID), proof.VerifiedAt, p.ExpiresAt)
+	if errors.Is(projectConstraintError(err), ErrServiceConflict) {
+		return p, ErrPublisherIdentity
+	}
+	return p, err
+}
+
+type AssignedEnvironment struct {
+	AssignmentID  string                                 `json:"assignment_id"`
+	EnvironmentID string                                 `json:"environment_id"`
+	Project       string                                 `json:"project"`
+	Name          string                                 `json:"name"`
+	Revision      int64                                  `json:"revision,string"`
+	Services      []DeploymentPublisherServiceAssignment `json:"services"`
+}
+
+// the access token selects one immutable assignment. an ECS task can read
+// each of its environments independently. a VM only reconciles services
+// requested during this activation, including later arrivals on the same VM.
+func (d *Database) AssignedEnvironment(ctx context.Context, token string, now time.Time) (result AssignedEnvironment, retErr error) {
+	clock := newAuthorizationClock(now)
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer rollback(ctx, tx, "read assigned environment", &retErr)()
+	q := controlstatedb.New(tx)
+	p, err := d.authenticatePublisherAccess(ctx, q, token, "", clock.current(), false)
+	if err != nil {
+		return result, err
+	}
+	// lock the environment before the assignment, in the same order as
+	// push. lookup never relies on a mutable project or integration name.
+	err = tx.QueryRow(ctx, `SELECT a.id,a.environment_id
+		FROM control.integration_publisher_scopes s
+		JOIN control.integration_publishers p USING(publisher_identity_id)
+		JOIN control.integration_assignments a ON a.id=s.assignment_id
+		JOIN control.deployments e ON e.id=a.environment_id AND e.deleted_at IS NULL
+		WHERE s.grant_id=$1 AND p.publisher_identity_id=$2 AND p.key_id=$3 AND a.revoked_at IS NULL
+		FOR SHARE OF e`, p.GrantID, p.ID, p.KeyID).Scan(&result.AssignmentID, &result.EnvironmentID)
+	if err != nil {
+		return AssignedEnvironment{}, publisherLookupError(err, ErrPublisherIdentity)
+	}
+	env, err := q.ObserveDeploymentByID(ctx, result.EnvironmentID)
+	if err != nil {
+		return AssignedEnvironment{}, publisherLookupError(err, ErrPublisherIdentity)
+	}
+	config, err := d.openDeploymentConfiguration(env)
+	if err != nil {
+		return AssignedEnvironment{}, err
+	}
+	result.Project, result.Name, result.Revision = env.ProjectKey, env.Name, env.Revision
+	rows, err := tx.Query(ctx, `SELECT b.service,b.service_id,s.trust_revision
+		FROM control.applied_project_services b JOIN control.services s ON s.id=b.service_id
+		WHERE b.deployment_id=$1 AND EXISTS(SELECT 1 FROM control.publisher_service_permission($2,$3,s.id,$4))
+		ORDER BY b.service`, env.ID, p.ID, p.GrantID, clock.current())
+	if err != nil {
+		return AssignedEnvironment{}, err
+	}
+	result.Services, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (DeploymentPublisherServiceAssignment, error) {
+		var s DeploymentPublisherServiceAssignment
+		if err := row.Scan(&s.Service, &s.ServiceID, &s.TrustRevision); err != nil {
+			return s, err
+		}
+		binding, ok := config.Services[s.Service]
+		if !ok {
+			return s, ErrProjectConfigurationInvalid
+		}
+		s.GrantID = p.GrantID
+		s.PreferredRegions = slices.Clone(config.Settings.PreferredRegions)
+		s.Configuration = appliedPublicationConfiguration(binding)
+		return s, nil
+	})
+	if err != nil {
+		return AssignedEnvironment{}, err
+	}
+	if _, err := d.authenticatePublisherAccess(ctx, q, token, "", clock.current(), true); err != nil {
+		return AssignedEnvironment{}, err
+	}
+	return result, tx.Commit(ctx)
+}

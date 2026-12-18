@@ -9,6 +9,13 @@ export function control(options?: Config) {
   return createClient({ ...generatedClient.getConfig(), ...options });
 }
 export {
+  listIntegrations,
+  createIntegration,
+  renameIntegration,
+  removeIntegration,
+  setIntegrationUse,
+  getIntegrationSetup,
+  approveIntegration,
   createDeployment,
   deleteDeployment,
   getDeployment,

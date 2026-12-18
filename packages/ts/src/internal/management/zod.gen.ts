@@ -3,6 +3,61 @@
 import * as z from "zod";
 
 /**
+ * Integration settings
+ *
+ * Choose the infrastructure once for the team. Projects refer to it by name.
+ */
+export const integrationSpecSchema = z.strictObject({
+  name: z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
+  provider: z.enum(["aws", "host"]),
+  compute: z.enum(["microvm", "ecs", "host"]),
+  account_id: z
+    .string()
+    .regex(/^[0-9]{12}$/)
+    .optional(),
+  region: z.string().max(32).optional(),
+});
+
+/**
+ * Team integration
+ *
+ * One team's reusable infrastructure registration. Pairing and permission to use it are separate.
+ */
+export const integrationSchema = z.strictObject({
+  integration_id: z.string(),
+  team_id: z.string(),
+  spec: integrationSpecSchema,
+  paired: z.boolean(),
+  can_use: z.boolean(),
+});
+
+/**
+ * Team integrations
+ *
+ * Up to 100 visible integrations in name order.
+ */
+export const integrationPageSchema = z.strictObject({
+  integrations: z.array(integrationSchema),
+  next_cursor: z.string().optional(),
+});
+
+/**
+ * Verified installation
+ *
+ * Infrastructure details verified by control for a team administrator to review before approval.
+ */
+export const integrationSetupSchema = z.strictObject({
+  spec: integrationSpecSchema,
+  integration_id: z.string().optional(),
+  resource_id: z.string(),
+  runtime_identity: z.string(),
+  launcher_arn: z.string().optional(),
+  approve_before: z.iso.datetime({ offset: true }),
+  compute_resource: z.string().optional(),
+  runtime_role_id: z.string().optional(),
+});
+
+/**
  * Deployment Target TLS
  *
  * TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
@@ -32,7 +87,7 @@ export const createDeploymentPublisherEnrollmentRequestSchema = z.strictObject({
  */
 export const projectTargetDiscoverySchema = z.strictObject({
   type: z.enum(["eks", "rds"]),
-  region: z.string().max(64),
+  region: z.string().max(64).optional(),
   cluster: z.string().max(100).optional(),
   instance: z.string().max(100).optional(),
   endpoint: z.enum(["writer", "reader"]).optional(),
@@ -325,6 +380,9 @@ export const problemCodeSchema = z.enum([
   "policy_revision_stale",
   "dns_setup_pending",
   "placement_unavailable",
+  "publisher_starting",
+  "publisher_capacity",
+  "publisher_unavailable",
   "member_hostname_depth_exceeded",
   "issuance_retry",
 ]);
@@ -349,6 +407,41 @@ export const problemSchema = z.strictObject({
  * The stable ID of the team.
  */
 export const teamIdQuerySchema = resourceIdSchema;
+
+/**
+ * Verified infrastructure awaiting approval
+ */
+export const getIntegrationSetupResponseSchema = integrationSetupSchema;
+
+/**
+ * Paired integration
+ */
+export const approveIntegrationResponseSchema = integrationSchema;
+
+/**
+ * Visible integrations
+ */
+export const listIntegrationsResponseSchema = integrationPageSchema;
+
+/**
+ * Pending integration
+ */
+export const createIntegrationResponseSchema = integrationSchema;
+
+/**
+ * Integration removed
+ */
+export const removeIntegrationResponseSchema = z.void();
+
+/**
+ * Integration renamed
+ */
+export const renameIntegrationResponseSchema = z.void();
+
+/**
+ * Permission saved
+ */
+export const setIntegrationUseResponseSchema = z.void();
 
 /**
  * Authorized deployment page

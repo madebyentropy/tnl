@@ -7,6 +7,118 @@ from typing import Annotated, Any
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, RootModel
 
 
+class IntegrationSpecProvider(StrEnum):
+    """Where publishers run."""
+
+    AWS = "aws"
+    HOST = "host"
+
+
+class IntegrationSpecCompute(StrEnum):
+    """Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host."""
+
+    MICROVM = "microvm"
+    ECS = "ecs"
+    HOST = "host"
+
+
+class IntegrationSpec(BaseModel):
+    """Integration settings
+
+    Choose the infrastructure once for the team. Projects refer to it by name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, Field(pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")] = Field(
+        ..., description="A name unique among the team's active integrations."
+    )
+    provider: IntegrationSpecProvider = Field(..., description="Where publishers run.")
+    compute: IntegrationSpecCompute = Field(
+        ...,
+        description="Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.",
+    )
+    account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")] | None = Field(
+        default=None,
+        description="AWS account that owns the infrastructure. Required for AWS. Omit for a host.",
+    )
+    region: Annotated[str, Field(max_length=32)] | None = Field(
+        default=None,
+        description="AWS region of the infrastructure and its discovered targets. Required for AWS. Omit for a host.",
+    )
+
+
+class Integration(BaseModel):
+    """Team integration
+
+    One team's reusable infrastructure registration. Pairing and permission to use it are separate.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    integration_id: str = Field(
+        ...,
+        description="The stable identity of this registration. A new registration under the same name receives a different ID.",
+    )
+    team_id: str = Field(..., description="The team that owns the integration.")
+    spec: IntegrationSpec
+    paired: bool = Field(
+        ...,
+        description="Whether the team has approved a verified installation. This does not mean a publisher is running.",
+    )
+    can_use: bool = Field(
+        ...,
+        description="Whether the caller's current membership can assign this integration when pushing an environment.",
+    )
+
+
+class IntegrationPage(BaseModel):
+    """Team integrations
+
+    Up to 100 visible integrations in name order.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    integrations: list[Integration] = Field(..., description="Registrations visible to the caller.")
+    next_cursor: str | None = Field(
+        default=None,
+        description="Pass this value unchanged to read the next page. Omitted on the last page.",
+    )
+
+
+class IntegrationSetup(BaseModel):
+    """Verified installation
+
+    Infrastructure details verified by control for a team administrator to review before approval.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    spec: IntegrationSpec
+    integration_id: str | None = Field(
+        default=None,
+        description="The pending integration to pair. Omitted when the infrastructure was created first.",
+    )
+    resource_id: str = Field(
+        ..., description="The verified installation, such as a CloudFormation stack ARN."
+    )
+    runtime_identity: str = Field(
+        ..., description="The identity that can run publishers, such as an AWS execution role ARN."
+    )
+    launcher_arn: str | None = Field(
+        default=None,
+        description="The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.",
+    )
+    approve_before: datetime = Field(
+        ...,
+        description="Approval must finish before this time. After expiry the installation must verify again.",
+    )
+    compute_resource: str | None = Field(
+        default=None, description="AWS ECS service or MicroVM image ARN. Omitted for a host."
+    )
+    runtime_role_id: str | None = Field(
+        default=None,
+        description="Immutable AWS role ID. Recreating the role under the same name does not transfer approval.",
+    )
+
+
 class DeploymentTargetTls(BaseModel):
     """Deployment Target TLS
 
@@ -69,8 +181,9 @@ class ProjectTargetDiscovery(BaseModel):
     type: ProjectTargetDiscoveryType = Field(
         ..., description="Whether the publisher resolves an EKS cluster or an RDS database."
     )
-    region: Annotated[str, Field(max_length=64)] = Field(
-        ..., description="The region in which this resource is located."
+    region: Annotated[str, Field(max_length=64)] | None = Field(
+        default=None,
+        description="Defaults to the assigned AWS integration's region. If provided, it must match. Required without an integration.",
     )
     cluster: Annotated[str, Field(max_length=100)] | None = Field(
         default=None, description="The selected Kubernetes or database cluster name."
@@ -517,6 +630,9 @@ class ProblemCode(StrEnum):
     POLICY_REVISION_STALE = "policy_revision_stale"
     DNS_SETUP_PENDING = "dns_setup_pending"
     PLACEMENT_UNAVAILABLE = "placement_unavailable"
+    PUBLISHER_STARTING = "publisher_starting"
+    PUBLISHER_CAPACITY = "publisher_capacity"
+    PUBLISHER_UNAVAILABLE = "publisher_unavailable"
     MEMBER_HOSTNAME_DEPTH_EXCEEDED = "member_hostname_depth_exceeded"
     ISSUANCE_RETRY = "issuance_retry"
 
@@ -557,6 +673,129 @@ class TeamIdQuery(RootModel[ResourceId]):
     """The stable ID of the team."""
 
     root: ResourceId
+
+
+class GetIntegrationSetupPath(BaseModel):
+    reference: str = Field(
+        ..., description="The nonsecret reference returned after infrastructure verification."
+    )
+
+
+class GetIntegrationSetupQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+
+
+class GetIntegrationSetupResponse(RootModel[IntegrationSetup]):
+    """Verified infrastructure awaiting approval"""
+
+    root: IntegrationSetup
+
+
+class ApproveIntegrationPath(BaseModel):
+    reference: str = Field(..., description="The nonsecret reference of the verified installation.")
+
+
+class ApproveIntegrationQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+
+
+class ApproveIntegrationResponse(RootModel[Integration]):
+    """Paired integration"""
+
+    root: Integration
+
+
+class ListIntegrationsQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+    cursor: Annotated[str, Field(max_length=2048)] | None = Field(
+        default=None,
+        description="Resume the previous listing for this team and caller using its next_cursor.",
+    )
+
+
+class ListIntegrationsResponse(RootModel[IntegrationPage]):
+    """Visible integrations"""
+
+    root: IntegrationPage
+
+
+class CreateIntegrationBody(RootModel[IntegrationSpec]):
+    root: IntegrationSpec
+
+
+class CreateIntegrationQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+
+
+class CreateIntegrationResponse(RootModel[Integration]):
+    """Pending integration"""
+
+    root: Integration
+
+
+class RemoveIntegrationPath(BaseModel):
+    integration_id: str = Field(
+        ..., description="The stable ID returned when the integration was created."
+    )
+
+
+class RemoveIntegrationQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+
+
+class RemoveIntegrationResponse(RootModel[None]):
+    """Integration removed"""
+
+    root: None
+
+
+class RenameIntegrationBody(BaseModel):
+    """The replacement name."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, Field(pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")] = Field(
+        ..., description="A name not already used by another integration on this team."
+    )
+
+
+class RenameIntegrationPath(BaseModel):
+    integration_id: str = Field(
+        ..., description="The stable ID returned when the integration was created."
+    )
+
+
+class RenameIntegrationQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+
+
+class RenameIntegrationResponse(RootModel[None]):
+    """Integration renamed"""
+
+    root: None
+
+
+class SetIntegrationUseBody(BaseModel):
+    """Permission for one specific team membership."""
+
+    model_config = ConfigDict(extra="forbid")
+    membership_id: str = Field(
+        ..., description="The membership ID. Leaving and rejoining creates a different membership."
+    )
+    allow: bool = Field(..., description="Set to true to grant use or false to revoke it.")
+
+
+class SetIntegrationUsePath(BaseModel):
+    integration_id: str = Field(..., description="The stable ID of a paired integration.")
+
+
+class SetIntegrationUseQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+
+
+class SetIntegrationUseResponse(RootModel[None]):
+    """Permission saved"""
+
+    root: None
 
 
 class ListDeploymentsPath(BaseModel):

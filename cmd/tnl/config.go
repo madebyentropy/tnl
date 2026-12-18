@@ -376,6 +376,7 @@ func projectSensitiveCommand(command string) bool {
 	return command == "apply" || command == "audit list" || strings.HasPrefix(command, "deployment ") || strings.HasPrefix(command, "auth ") || strings.HasPrefix(command, "admin ") ||
 		command == "connect available" ||
 		strings.HasPrefix(command, "endpoint ") ||
+		strings.HasPrefix(command, "integration ") && command != "integration pair <name>" && command != "integration run <name>" ||
 		strings.HasPrefix(command, "publisher ") ||
 		strings.HasPrefix(command, "team ") || strings.HasPrefix(command, "domain ") || strings.HasPrefix(command, "url ") || command == "share" || strings.HasPrefix(command, "share ") || strings.HasPrefix(command, "feedback ") || strings.HasPrefix(command, "webhook ") || strings.HasPrefix(command, "alias ")
 }
@@ -398,6 +399,20 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		return contextErr
 	}
 	switch command {
+	case "integration create <name>":
+		apply(&flags.Integration.Create.remoteFlags, true)
+	case "integration list":
+		apply(&flags.Integration.List.remoteFlags, true)
+	case "integration show <name>":
+		apply(&flags.Integration.Show.remoteFlags, true)
+	case "integration rename <name> <new-name>":
+		apply(&flags.Integration.Rename.remoteFlags, true)
+	case "integration remove <name>":
+		apply(&flags.Integration.Remove.remoteFlags, true)
+	case "integration grant <name> <membership-id>":
+		apply(&flags.Integration.Grant.remoteFlags, true)
+	case "integration revoke <name> <membership-id>":
+		apply(&flags.Integration.Revoke.remoteFlags, true)
 	case "auth credential create <name>":
 		apply(&flags.Auth.Credential.Create.remoteFlags, true)
 	case "apply":

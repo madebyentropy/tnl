@@ -104,14 +104,15 @@ func protectionMinutes(enable bool) int {
 type Protection struct {
 	set func(context.Context, bool) (time.Time, error)
 
-	mu       sync.Mutex
-	users    int
-	until    time.Time
-	retired  bool
-	blocked  bool
-	withdraw chan time.Time
-	changed  chan struct{}
-	wake     chan struct{}
+	mu        sync.Mutex
+	users     int
+	until     time.Time
+	confirmed time.Time
+	retired   bool
+	blocked   bool
+	withdraw  chan time.Time
+	changed   chan struct{}
+	wake      chan struct{}
 }
 
 func newProtection(set func(context.Context, bool) (time.Time, error)) *Protection {
@@ -178,13 +179,31 @@ func (p *Protection) update(ctx context.Context, enable bool) (time.Time, error)
 }
 
 func (p *Protection) withdrawAt(confirmed time.Time) {
+	p.beginDrain(confirmed.Add(-operationTimeout), drainDuration)
+}
+
+// Retire fences all admissions together. the last confirmed protection,
+// including during a renewal, bounds the drain of existing visitors.
+func (p *Protection) Retire(duration time.Duration) {
+	p.beginDrain(time.Time{}, duration)
+}
+
+func (p *Protection) beginDrain(deadline time.Time, duration time.Duration) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.blocked || p.retired {
+		return
+	}
 	p.blocked = true
 	close(p.changed)
 	p.changed = make(chan struct{})
-	p.mu.Unlock()
 	now := time.Now()
-	deadline := confirmed.Add(-operationTimeout)
+	if deadline.IsZero() {
+		deadline = now.Add(min(duration, drainDuration))
+		if bound := p.confirmed.Add(-operationTimeout); p.users > 0 && !p.confirmed.IsZero() && bound.Before(deadline) {
+			deadline = bound
+		}
+	}
 	if deadline.Before(now) {
 		deadline = now
 	} else if deadline.After(now.Add(drainDuration)) {
@@ -254,6 +273,7 @@ func (p *Protection) Run(ctx context.Context) (result error) {
 				p.until = until
 				confirmed = until
 			}
+			p.confirmed = confirmed
 			close(p.changed)
 			p.changed = make(chan struct{})
 			p.mu.Unlock()

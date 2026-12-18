@@ -19,9 +19,7 @@ from ._protocol import InvalidResponse, TnlError
 
 class ManagementError(TnlError):
     def __init__(self, status: int, problem: models.Problem) -> None:
-        super().__init__(
-            "sdk.management_rejected", "control rejected the deployment management request"
-        )
+        super().__init__("sdk.management_rejected", "control rejected the management request")
         self.status = status
         self.problem = problem
 
@@ -135,6 +133,50 @@ def _saved(result: dict[str, object]) -> SavedDeployment:
     if etag != f'"{deployment.revision}"':
         raise _invalid_management()
     return SavedDeployment(deployment, etag)
+
+
+class Integrations:
+    def __init__(self, management: Management) -> None:
+        self._management = management
+
+    async def create(
+        self, spec: models.IntegrationSpec | Mapping[str, object]
+    ) -> models.Integration:
+        result = await self._management.request(
+            "integrations.create", body=_body(models.IntegrationSpec, spec)
+        )
+        return _validated(models.Integration, result.get("data"))
+
+    async def list(self, *, cursor: str = "") -> models.IntegrationPage:
+        result = await self._management.request("integrations.list", cursor=cursor)
+        return _validated(models.IntegrationPage, result.get("data"))
+
+    async def get_setup(self, reference: str) -> models.IntegrationSetup:
+        result = await self._management.request("integrations.get_setup", reference=reference)
+        return _validated(models.IntegrationSetup, result.get("data"))
+
+    async def approve(self, reference: str) -> models.Integration:
+        result = await self._management.request("integrations.approve", reference=reference)
+        return _validated(models.Integration, result.get("data"))
+
+    async def rename(self, integration_id: str, name: str) -> None:
+        await self._management.request(
+            "integrations.rename",
+            integration_id=integration_id,
+            body=_body(models.RenameIntegrationBody, {"name": name}),
+        )
+
+    async def set_use(self, integration_id: str, membership_id: str, *, allow: bool) -> None:
+        await self._management.request(
+            "integrations.set_use",
+            integration_id=integration_id,
+            body=_body(
+                models.SetIntegrationUseBody, {"membership_id": membership_id, "allow": allow}
+            ),
+        )
+
+    async def remove(self, integration_id: str) -> None:
+        await self._management.request("integrations.remove", integration_id=integration_id)
 
 
 class Deployments:

@@ -672,6 +672,80 @@ type ControlIngressServicePortRange struct {
 	LastPort      int32
 }
 
+type ControlIntegration struct {
+	ID             string
+	TeamID         string
+	Name           string
+	Provider       string
+	Compute        string
+	AccountID      string
+	Region         string
+	CreatedBy      string
+	CreatedAt      pgtype.Timestamptz
+	InstallationID pgtype.Text
+	ResourceID     pgtype.Text
+	ApprovedBy     pgtype.Text
+	ApprovedAt     pgtype.Timestamptz
+	RemovedAt      pgtype.Timestamptz
+}
+
+type ControlIntegrationAssignment struct {
+	ID            string
+	IntegrationID string
+	TeamID        string
+	ProjectKey    string
+	EnvironmentID string
+	AssignedAt    pgtype.Timestamptz
+	RevokedAt     pgtype.Timestamptz
+}
+
+type ControlIntegrationInstallation struct {
+	ID                     string
+	TeamID                 string
+	RequestedName          string
+	RequestedIntegrationID pgtype.Text
+	Provider               string
+	Compute                string
+	AccountID              string
+	Region                 string
+	ResourceID             string
+	RuntimeIdentity        string
+	RuntimeRoleID          string
+	ComputeResource        string
+	LauncherArn            string
+	VerifiedAt             pgtype.Timestamptz
+	ApproveBefore          pgtype.Timestamptz
+}
+
+type ControlIntegrationPublisher struct {
+	PublisherIdentityID string
+	KeyID               string
+	KeyDigest           []byte
+	DisplayID           string
+	IntegrationID       string
+	TeamID              string
+	ComputeID           string
+	ActivationID        pgtype.Text
+	VerifiedAt          pgtype.Timestamptz
+	LeaseExpiresAt      pgtype.Timestamptz
+}
+
+type ControlIntegrationPublisherScope struct {
+	PublisherIdentityID string
+	IntegrationID       string
+	AssignmentID        string
+	GrantID             string
+}
+
+type ControlIntegrationUser struct {
+	TeamID        string
+	IntegrationID string
+	MembershipID  string
+	GrantedBy     string
+	GrantedAt     pgtype.Timestamptz
+	RevokedAt     pgtype.Timestamptz
+}
+
 type ControlLocalProjectService struct {
 	TeamID              string
 	ProjectKey          string
@@ -709,6 +783,23 @@ type ControlMemberSlugReservation struct {
 	QuarantinedAt        pgtype.Timestamptz
 	ReusableAfter        pgtype.Timestamptz
 	ReleasedAt           pgtype.Timestamptz
+}
+
+type ControlMicrovmActivation struct {
+	ID           string
+	AssignmentID string
+	RequestedAt  pgtype.Timestamptz
+	LaunchBefore pgtype.Timestamptz
+	NextActionAt pgtype.Timestamptz
+	MicrovmID    pgtype.Text
+	DrainingAt   pgtype.Timestamptz
+	TerminatedAt pgtype.Timestamptz
+}
+
+type ControlMicrovmServiceDemand struct {
+	ServiceID    string
+	ActivationID string
+	RequestedAt  pgtype.Timestamptz
 }
 
 type ControlOidcAssertionExchange struct {

@@ -1,0 +1,369 @@
+package public
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	awsstack "github.com/madebyentropy/tnl/deploy/aws"
+	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
+	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/integrationproof"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
+	"github.com/madebyentropy/tnl/internal/testutil"
+	"github.com/madebyentropy/tnl/internal/testutil/controltest"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+)
+
+func TestIntegrationHostPublisherHTTP(t *testing.T) {
+	f := newCompanyHTTPFixture(t, "host_registration")
+	session := f.basic("owner")
+	team := session.Identity.Memberships[0].TeamId
+	origin := f.server.URL
+	h, err := NewHandler(Config{ControlURL: origin, ManagedURLMode: naming.ManagedURLModeGenerated}, DatabaseStores(f.d), f.d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mux.Handle("/", h)
+	owner, err := clientcontrol.New(origin, f.server.Client(), credentials.AccessToken(session.AccessToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := clientcontrol.New(origin, f.server.Client(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, err := clientauthority.New(origin, f.server.Client(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	_, host, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, process, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Second)
+	report := controlv1.IntegrationInstallation{Team: team, Spec: controlv1.IntegrationSpec{Provider: "host", Compute: "host", Name: "office"}}
+	report.Evidence, err = integrationproof.HostInstallation(origin, report, host, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, modify := range []func(*controlv1.IntegrationInstallation){
+		func(r *controlv1.IntegrationInstallation) { r.Spec.Name = "different" },
+		func(r *controlv1.IntegrationInstallation) { r.Evidence.HostAssertion = "" },
+		func(r *controlv1.IntegrationInstallation) { r.Evidence.Aws = &controlv1.AWSIntegrationProof{} },
+		func(r *controlv1.IntegrationInstallation) {
+			r.Evidence, _ = integrationproof.HostInstallation("https://other.test", report, host, now)
+		},
+		func(r *controlv1.IntegrationInstallation) {
+			r.Evidence, _ = integrationproof.HostInstallation(origin, report, host, now.Add(-time.Minute))
+		},
+	} {
+		bad := report
+		modify(&bad)
+		if _, err := publisher.ReportIntegrationInstallation(ctx, bad); err == nil {
+			t.Fatal("accepted invalid installation proof")
+		}
+	}
+	ref, err := publisher.ReportIntegrationInstallation(ctx, report)
+	if err != nil || ref.SetupUrl != origin+"/setup/host/"+ref.Reference {
+		t.Fatal("installation did not return the review URL", err)
+	}
+	if again, err := publisher.ReportIntegrationInstallation(ctx, report); err != nil || again != ref {
+		t.Fatal("retry replaced installation", err)
+	}
+	request := func(at time.Time, installation, worker publisherproof.PrivateKey) controlv1.IntegrationPublisherRequest {
+		t.Helper()
+		body, err := integrationproof.Registration(origin, ref.Reference, "", worker, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body.Evidence, err = integrationproof.HostPublisher(origin, body, installation, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	before := request(now, host, process)
+	if _, err := publisher.RegisterIntegrationPublisher(ctx, before); !errors.Is(err, clientcontrol.ErrStatusConflict) {
+		t.Fatal("unapproved host registered")
+	}
+	if _, err := owner.ApproveIntegration(ctx, team, ref.Reference); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []controlv1.IntegrationPublisherRequest{request(now, process, host), request(now, host, host), request(now.Add(-time.Minute), host, process)} {
+		if _, err := publisher.RegisterIntegrationPublisher(ctx, bad); err == nil {
+			t.Fatal("accepted unpaired, reused, or expired signing key")
+		}
+	}
+	warm, err := publisher.RegisterIntegrationPublisher(ctx, before)
+	if err != nil || len(warm.Assignments) != 0 || !warm.ExpiresAt.Equal(now.Add(2*time.Minute)) {
+		t.Fatal("warm publisher lease", err)
+	}
+	protocol := controlv1.Postgres
+	save := controlv1.ApplyProjectConfigurationRequest{TeamId: team, Source: &testProjectSource, Deployment: "production", Via: &report.Spec.Name,
+		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"orders": protocol}, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{},
+			Webhooks: map[string]controlv1.ProjectWebhook{}, Services: map[string]controlv1.ProjectServiceConfiguration{"orders": {Protocol: &protocol, Target: "orders.internal:5432"}}}}
+	saved, err := owner.ApplyProjectConfiguration(ctx, "sample", save)
+	if err != nil {
+		t.Fatal("assign", err)
+	}
+	lease, err := publisher.RegisterIntegrationPublisher(ctx, request(now.Add(5*time.Second), host, process))
+	if err != nil || lease.PublisherIdentityId != warm.PublisherIdentityId || lease.KeyId != warm.KeyId || !lease.ExpiresAt.After(warm.ExpiresAt) ||
+		len(lease.Assignments) != 1 || lease.Assignments[0].AssignmentId != *saved.AssignmentId {
+		t.Fatal("renewal failed to reconcile", err)
+	}
+	if _, err := publisher.RegisterIntegrationPublisher(ctx, before); err == nil {
+		t.Fatal("older proof renewed lease")
+	}
+	grant := lease.Assignments[0].GrantId
+	if _, err := authority.ExchangePublisherAssertion(ctx, lease.PublisherIdentityId, grant, lease.KeyId, host); err == nil {
+		t.Fatal("installation key replaced process key")
+	}
+	token, err := authority.ExchangePublisherAssertion(ctx, lease.PublisherIdentityId, grant, lease.KeyId, process)
+	if err != nil {
+		t.Fatal("publisher token", err)
+	}
+	if err := publisher.FinishPublisherActivation(ctx, token); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("host publisher could finish an activation", err)
+	}
+	env, err := publisher.GetAssignedEnvironment(ctx, token)
+	if err != nil || env.AssignmentId != *saved.AssignmentId || env.Name != "production" || len(env.Services) != 1 ||
+		env.Services[0].Configuration.Target != "orders.internal:5432" {
+		t.Fatal("missing assigned service", err)
+	}
+	if _, err := owner.RetireProject(ctx, "sample", controlv1.RetireProjectJSONRequestBody{TeamId: team, ExpectedRevision: saved.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publisher.GetAssignedEnvironment(ctx, token); err == nil {
+		t.Fatal("retired environment still visible")
+	}
+}
+
+func TestIntegrationBrowserPairing(t *testing.T) {
+	f := newCompanyHTTPFixture(t, "integration_setup")
+	owner := f.basic("owner")
+	team := owner.Identity.Memberships[0].TeamId
+	actor := owner.Identity.Identity.Id
+	ctx := state.WithControlPrincipal(t.Context(), f.principal(owner))
+	api, err := NewHandler(Config{ControlURL: f.server.URL, ManagedDomain: "example.test", OIDCIssuer: f.issuer.URL, OIDCClientID: "tnl-control",
+		AWSIntegrations: awsstack.Catalog{"us-west-2": {Bucket: "regional-artifacts", Pairing: strings.Repeat("1", 64), Repository: "tnl", Image: strings.Repeat("2", 64)}},
+		OIDCScopes:      []string{"openid"}, HTTPClient: f.issuer.Client(), AccessTokenLifetime: time.Hour}, DatabaseStores(f.d), f.d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mux.Handle("/", api)
+	spec := state.IntegrationSpec{Provider: "aws", Compute: "ecs", Name: "production", AccountID: "123456789012", Region: "us-west-2"}
+	i, err := f.d.CreateIntegration(ctx, team, actor, spec, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/setup/aws/" + i.ID
+	var cookie *http.Cookie
+	call := func(method, path, origin, binding string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, f.server.URL+path, strings.NewReader(url.Values{"binding": {binding}}.Encode()))
+		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: status %d, want %d", method, w.Code, status)
+		}
+		return w
+	}
+	call("POST", path, f.server.URL, "", 403)
+	call("GET", "/setup/host/"+i.ID, "", "", 403)
+	start := call("GET", path, "", "", 302)
+	cookie = start.Result().Cookies()[0]
+	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatal("missing browser cookie protections")
+	}
+	location, err := start.Result().Location()
+	if err != nil || location.Path != "/authorize" || !strings.HasPrefix(location.Query().Get("state"), integrationStatePrefix) {
+		t.Fatal("missing setup authorization")
+	}
+	client := *f.issuer.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.PostForm(f.issuer.URL+"/authorize", location.Query())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	callback, err := res.Location()
+	if err != nil || callback.Path != browserCallbackPath {
+		t.Fatal("missing callback")
+	}
+	call("GET", browserCallbackPath+"?state=integration.invalid&code=wrong", "", "", 403)
+	complete := call("GET", callback.RequestURI(), "", "", 303)
+	if complete.Header().Get("Location") != path {
+		t.Fatal("sign-in lost setup")
+	}
+	cookie = complete.Result().Cookies()[0]
+	call("GET", callback.RequestURI(), "", "", 403)
+	page := call("GET", path, "", "", 200)
+	if page.Header().Get("Cache-Control") != "no-store" || !strings.Contains(page.Body.String(), "Waiting") || strings.Contains(page.Body.String(), "<form") {
+		t.Fatal("pending setup permitted approval")
+	}
+	for _, want := range []string{"Review permissions", "us-west-2.console.aws.amazon.com", "param_Registration=" + i.ID, awsstack.Digest() + ".yaml", "download=terraform", "download=pulumi"} {
+		if !strings.Contains(page.Body.String(), want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	download := call("GET", path+"?download=cloudformation", "", "", 200)
+	if download.Header().Get("Content-Disposition") != `attachment; filename="tnl-production.yaml"` || !strings.Contains(download.Body.String(), i.ID) || strings.Contains(download.Body.String(), cookie.Value) {
+		t.Fatal("expected a prefilled template without sign-in credentials")
+	}
+	call("GET", path+"?download=unknown", "", "", 404)
+	proof := state.VerifiedInstallation{IntegrationSpec: spec, TeamID: team, RequestedIntegrationID: i.ID, ResourceID: "stack-one", RuntimeIdentity: "task-role", VerifiedAt: f.now, ApproveBefore: f.now.Add(time.Hour)}
+	review := func() string {
+		t.Helper()
+		if _, err := f.d.RecordVerifiedInstallation(ctx, proof, proof.VerifiedAt); err != nil {
+			t.Fatal(err)
+		}
+		page := call("GET", path, "", "", 200)
+		binding := regexp.MustCompile(`name="binding" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
+		if len(binding) != 2 || !strings.Contains(page.Body.String(), proof.ResourceID) || !strings.Contains(page.Body.String(), proof.RuntimeIdentity) || !strings.Contains(page.Body.String(), spec.AccountID) || strings.Contains(page.Body.String(), cookie.Value) {
+			t.Fatal("missing review or exposed browser credential")
+		}
+		return binding[1]
+	}
+	first := review()
+	call("GET", path+"?download=terraform", "", "", 404)
+	call("POST", path, "https://other.example", first, 403)
+	proof.ResourceID = "stack-two"
+	proof.VerifiedAt = time.Now()
+	second := review()
+	call("POST", path, f.server.URL, first, 403)
+	call("POST", path, f.server.URL, second, 303)
+	call("POST", path, f.server.URL, second, 403)
+	paired := call("GET", path, "", "", 200)
+	if !strings.Contains(paired.Body.String(), "Paired.") || strings.Contains(paired.Body.String(), "<form") {
+		t.Fatal("setup did not finish")
+	}
+}
+
+func TestIntegrationTeamInfrastructureHTTP(t *testing.T) {
+	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+	ctx := t.Context()
+	url := testutil.NewDisposablePostgresDatabaseURL(t, "team_infrastructure")
+	if err := state.Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	d, err := state.Open(ctx, url, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "", naming.ManagedURLModeSimple)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	now := time.Now().UTC()
+	session, err := controltest.Session(ctx, d, "example.test", time.Hour, 24*time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := session.Identity.Memberships[0]
+	team := member.TeamID
+	mux := http.NewServeMux()
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+	h, err := NewHandler(Config{ControlURL: server.URL, ManagedURLMode: naming.ManagedURLModeSimple}, DatabaseStores(d), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.Handle("/", h)
+	owner, err := clientcontrol.New(server.URL, server.Client(), session.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anon, err := clientcontrol.New(server.URL, server.Client(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := controlv1.IntegrationSpec{Name: "aws-projects", Provider: "aws", Compute: "microvm", Region: "us-west-2", AccountId: "123456789012"}
+	if _, err := anon.CreateIntegration(ctx, team, spec); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("anonymous creation", err)
+	}
+	i, err := owner.CreateIntegration(ctx, team, spec)
+	if err != nil || i.Paired || i.CanUse || i.Spec != spec {
+		t.Fatal("pending setup", err)
+	}
+	protocol := controlv1.Postgres
+	body := controlv1.ApplyProjectConfigurationRequest{TeamId: team, Source: &testProjectSource, Deployment: "production", Via: &spec.Name,
+		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"orders": protocol},
+		Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Webhooks: map[string]controlv1.ProjectWebhook{},
+			Services: map[string]controlv1.ProjectServiceConfiguration{"orders": {Protocol: &protocol, TargetDiscovery: &controlv1.ProjectTargetDiscovery{Type: "rds", Instance: new("orders")}}}}}
+	if _, err := owner.ApplyProjectConfiguration(ctx, "example", body); !errors.Is(err, clientcontrol.ErrStatusConflict) {
+		t.Fatal("push before approval", err)
+	}
+	installation := state.VerifiedInstallation{TeamID: team, RequestedIntegrationID: i.IntegrationId,
+		IntegrationSpec: state.IntegrationSpec{Name: spec.Name, Provider: "aws", Compute: "microvm", Region: spec.Region, AccountID: spec.AccountId},
+		ResourceID:      "arn:aws:cloudformation:us-west-2:123456789012:stack/production/instance", RuntimeIdentity: "arn:aws:iam::123456789012:role/publisher",
+		LauncherARN: "arn:aws:lambda:us-west-2:123456789012:function:launch", VerifiedAt: now, ApproveBefore: now.Add(time.Hour)}
+	ref, err := d.RecordVerifiedInstallation(ctx, installation, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := anon.ApproveIntegration(ctx, team, ref); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("anonymous approval", err)
+	}
+	review, err := owner.GetIntegrationSetup(ctx, team, ref)
+	if err != nil || review.IntegrationId == nil || *review.IntegrationId != i.IntegrationId || review.Spec != spec || review.RuntimeIdentity != installation.RuntimeIdentity || review.ResourceId != installation.ResourceID || review.LauncherArn == nil || *review.LauncherArn != installation.LauncherARN {
+		t.Fatal("installation review", err)
+	}
+	paired, err := owner.ApproveIntegration(ctx, team, ref)
+	if err != nil || !paired.Paired || !paired.CanUse || i.IntegrationId != paired.IntegrationId {
+		t.Fatal("approval", err)
+	}
+	if _, err := owner.GetIntegrationSetup(ctx, team, ref); err == nil {
+		t.Fatal("approved setup is still pending")
+	}
+	saved, err := owner.ApplyProjectConfiguration(ctx, "example", body)
+	if err != nil || saved.AssignmentId == nil || saved.Via == nil || *saved.Via != spec.Name || saved.Configuration.Services["orders"].TargetDiscovery.Region != spec.Region {
+		t.Fatal("push via integration", err)
+	}
+	if err := owner.RemoveIntegration(ctx, team, i.IntegrationId); !errors.Is(err, clientcontrol.ErrStatusConflict) {
+		t.Fatal("removed assigned integration", err)
+	}
+	if err := owner.RenameIntegration(ctx, team, i.IntegrationId, "shared"); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.SetIntegrationUse(ctx, team, i.IntegrationId, member.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	page, err := owner.ListIntegrations(ctx, controlv1.ListIntegrationsParams{TeamId: team})
+	if err != nil || len(page.Integrations) != 1 || page.Integrations[0].Spec.Name != "shared" || page.Integrations[0].CanUse {
+		t.Fatal("inventory did not reflect use revocation", err)
+	}
+	body.Via = new("shared")
+	if _, err := owner.ApplyProjectConfiguration(ctx, "example", body); err == nil {
+		t.Fatal("push after use revocation")
+	}
+	if err := owner.SetIntegrationUse(ctx, team, i.IntegrationId, member.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	again, err := owner.ApplyProjectConfiguration(ctx, "example", body)
+	if err != nil || again.AssignmentId == nil || *again.AssignmentId != *saved.AssignmentId || again.Revision != saved.Revision {
+		t.Fatal("unchanged push replaced assignment", err)
+	}
+	if _, err := owner.RetireProject(ctx, "example", controlv1.RetireProjectJSONRequestBody{TeamId: team, ExpectedRevision: saved.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.RemoveIntegration(ctx, team, i.IntegrationId); err != nil {
+		t.Fatal("retired project retained assignment", err)
+	}
+}

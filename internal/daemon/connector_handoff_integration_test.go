@@ -3,14 +3,17 @@ package daemon
 import (
 	"context"
 	"net"
+	"net/http"
+	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
-	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -22,6 +25,87 @@ func (p *handoffProtection) Acquire(context.Context) (func(), error) {
 	return func() { p.visitors.Add(-1) }, nil
 }
 
+func assignedPostgres(t *testing.T, f *privateSeparatedFixture, target string) (controlv1.Service, deployment.IntegrationRuntime) {
+	t.Helper()
+	ctx := t.Context()
+	origin := f.controlConfig.ControlOrigin()
+	client := &http.Client{Transport: f.publicHTTP.Transport}
+	host := deployment.Host{StateDir: filepath.Join(t.TempDir(), "state"), Name: "office", HTTPClient: client}
+	pair, err := host.Pair(ctx, origin, f.identity.teamID, "")
+	if err != nil {
+		t.Fatal("report host", err)
+	}
+	review, err := f.identity.routes.GetIntegrationSetup(ctx, pair.Team, pair.Setup.Reference)
+	if err != nil || review.RuntimeIdentity != pair.Fingerprint {
+		t.Fatal("host fingerprint does not match", err)
+	}
+	if _, err = f.identity.routes.ApproveIntegration(ctx, pair.Team, pair.Setup.Reference); err != nil {
+		t.Fatal("approve host", err)
+	}
+	if again, err := host.Pair(ctx, origin, pair.Team, ""); err != nil || again.Setup.Reference != pair.Setup.Reference {
+		t.Fatal("repeat pairing did not recover the same installation", err)
+	}
+	applied, err := f.identity.routes.ApplyProjectConfiguration(ctx, "handoff", controlv1.ApplyProjectConfigurationRequest{
+		TeamId: pair.Team, Source: &testProjectSource, Deployment: "production", Via: &pair.Name,
+		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"db": controlv1.Postgres},
+		Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Webhooks: map[string]controlv1.ProjectWebhook{},
+			Services: map[string]controlv1.ProjectServiceConfiguration{"db": {Protocol: new(controlv1.Postgres), Target: target, Access: &controlv1.ProjectServiceAccess{Team: true}}}},
+	})
+	if err != nil || len(applied.Services) != 1 || applied.Services[0].ServiceId == nil || applied.AssignmentId == nil {
+		t.Fatal("assign host", err)
+	}
+	service, err := f.identity.routes.GetService(ctx, *applied.Services[0].ServiceId)
+	if err != nil || !service.PublisherPool {
+		t.Fatal("read assigned service", err)
+	}
+	runtime, err := host.Runtime(ctx, deployment.HostCertificates{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.RelayQUIC, runtime.RelayWebSocket = f.connectors()
+	return service, runtime
+}
+
+func startAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, p *handoffProtection, withdraw <-chan time.Time) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	onReady := sync.OnceFunc(func() { close(ready) })
+	failed, done := make(chan error, 1), make(chan error, 1)
+	r.Protection, r.Withdraw = p, withdraw
+	r.Observe = func(s deployment.IntegrationStatus) {
+		if s.Current && s.Ready == 1 {
+			onReady()
+		}
+	}
+	r.PublicationFailed = func(_ string, err error) {
+		select {
+		case failed <- err:
+		default:
+		}
+	}
+	go func() { done <- r.Serve(ctx) }()
+	join := sync.OnceValue(func() error {
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(15 * time.Second):
+			return context.DeadlineExceeded
+		}
+	})
+	f.owner.publishers = append(f.owner.publishers, runtimeProcess{name: "assigned publisher", cancel: cancel, wait: join})
+	select {
+	case <-ready:
+	case err := <-failed:
+		t.Fatal("assignment failed", err)
+	case err := <-done:
+		done <- err
+		t.Fatal("publisher exited", err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("assigned publisher never became ready")
+	}
+}
+
 func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	f := newServiceRuntimeFixture(t, false, nil)
@@ -30,16 +114,10 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port)))
-	service, err := f.identity.routes.CreateService(t.Context(), f.identity.teamID, "handoff", "handoff",
-		controlv1.ServiceMetadata{Protocol: controlv1.Postgres, PublisherPool: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	service, publisher := assignedPostgres(t, f, target)
 	var first, second, third handoffProtection
 	withdraw := make(chan time.Time, 1)
-	startPrivateHTTPPublisher(t, f, service, target, func(c *publisherservice.RunConfig) {
-		c.Withdraw, c.VisitorProtection = withdraw, &first
-	})
+	startAssignedPublisher(t, f, publisher, &first, withdraw)
 	person, err := f.identity.authority.IdentityContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -76,9 +154,7 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	transaction.check(t, ctx)
 	original := readRebindingObservation(t, f, service.Id)
 	withdrawSecond := make(chan time.Time, 1)
-	startPrivateHTTPPublisher(t, f, service, target, func(c *publisherservice.RunConfig) {
-		c.Withdraw, c.VisitorProtection = withdrawSecond, &second
-	})
+	startAssignedPublisher(t, f, publisher, &second, withdrawSecond)
 	deadline := time.Now().Add(time.Hour)
 	withdraw <- deadline
 	select {
@@ -152,9 +228,12 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
 		return second.visitors.Load() == 0, nil
 	})
-	startPrivateHTTPPublisher(t, f, service, target, func(c *publisherservice.RunConfig) {
-		c.VisitorProtection = &third
-	})
+	startAssignedPublisher(t, f, publisher, &third, nil)
+	var publishers, orders int
+	if err := f.inspect.QueryRowContext(ctx, `SELECT count(DISTINCT r.publisher_identity_id),count(DISTINCT o.id)
+		FROM control.service_runs r LEFT JOIN control.acme_orders o ON o.service_run_id=r.id WHERE r.service_id=$1`, service.Id).Scan(&publishers, &orders); err != nil || publishers != 3 || orders != 1 {
+		t.Fatal("expected three distinct publishers to share one certificate", publishers, orders, err)
+	}
 	withdrawSecond <- deadline
 	select {
 	case <-withdrawn:

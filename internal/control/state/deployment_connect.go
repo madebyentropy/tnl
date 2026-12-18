@@ -54,7 +54,7 @@ func (d *Database) SelectDeploymentServiceRun(ctx context.Context, team, project
 	if err = tx.Commit(ctx); err != nil {
 		return result, err
 	}
-	result, err = d.SelectVisitorServiceRun(ctx, id, subject, clock.current())
+	result, err = d.selectVisitorServiceRun(ctx, id, subject, clock.current(), minTime(authority.Permission.ExpiresAt, authority.ConnectorUntil))
 	if err != nil {
 		return ServiceSelection{}, err
 	}

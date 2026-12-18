@@ -247,7 +247,7 @@ func (r Certificates) advance(ctx context.Context, initial bool) (_ certificates
 	}
 }
 
-// a shared order may originate in another run with the same publisher and plan.
+// a shared order may originate in another run under the same assignment and plan.
 // polling must retain that selected order, and only installable states can carry
 // material. reject inconsistent responses before staging or acknowledging them.
 func (r Certificates) validateIssuance(issuance controlv1.ServiceCertificateIssuance, selected string) error {

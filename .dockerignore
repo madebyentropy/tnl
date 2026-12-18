@@ -7,7 +7,13 @@
 .env.*
 bench-results
 coverage
-deploy
+deploy/*
+!deploy/aws
+deploy/aws/*
+!deploy/aws/stack.go
+!deploy/aws/stack.yaml
+!deploy/aws/pulumi.ts
+!deploy/aws/main.tf
 development
 tests
 tasks

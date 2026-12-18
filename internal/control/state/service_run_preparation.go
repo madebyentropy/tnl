@@ -319,6 +319,12 @@ func (d *Database) prepareServiceRun(ctx context.Context, serviceID string, p Pu
 		}
 	}
 	plan = certificatePlanWithRunAlias(plan, service.CertificateHostname, runHostname)
+	if p.Scope.Kind == DeploymentCredentialGrant {
+		plan, err = assignmentCertificatePlan(ctx, tx, p.ID, p.GrantID, plan)
+		if err != nil {
+			return result, err
+		}
+	}
 	until := now.Add(2 * time.Minute)
 	if permission.Valid {
 		until = minTime(until, permission.Time)

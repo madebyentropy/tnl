@@ -582,6 +582,45 @@ func (e HealthResponseStatus) Valid() bool {
 	}
 }
 
+// Defines values for IntegrationSpecCompute.
+const (
+	IntegrationSpecComputeEcs     IntegrationSpecCompute = "ecs"
+	IntegrationSpecComputeHost    IntegrationSpecCompute = "host"
+	IntegrationSpecComputeMicrovm IntegrationSpecCompute = "microvm"
+)
+
+// Valid indicates whether the value is a known member of the IntegrationSpecCompute enum.
+func (e IntegrationSpecCompute) Valid() bool {
+	switch e {
+	case IntegrationSpecComputeEcs:
+		return true
+	case IntegrationSpecComputeHost:
+		return true
+	case IntegrationSpecComputeMicrovm:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for IntegrationSpecProvider.
+const (
+	IntegrationSpecProviderAws  IntegrationSpecProvider = "aws"
+	IntegrationSpecProviderHost IntegrationSpecProvider = "host"
+)
+
+// Valid indicates whether the value is a known member of the IntegrationSpecProvider enum.
+func (e IntegrationSpecProvider) Valid() bool {
+	switch e {
+	case IntegrationSpecProviderAws:
+		return true
+	case IntegrationSpecProviderHost:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for KubernetesAuthProvider.
 const (
 	KubernetesEKS KubernetesAuthProvider = "eks"
@@ -652,6 +691,9 @@ const (
 	PlacementUnavailable          ProblemCode = "placement_unavailable"
 	PolicyRevisionStale           ProblemCode = "policy_revision_stale"
 	ProjectManaged                ProblemCode = "project_managed"
+	PublisherCapacity             ProblemCode = "publisher_capacity"
+	PublisherStarting             ProblemCode = "publisher_starting"
+	PublisherUnavailable          ProblemCode = "publisher_unavailable"
 	RateLimited                   ProblemCode = "rate_limited"
 	StaleNetworkBinding           ProblemCode = "stale_network_binding"
 	TrafficSelectionInvalid       ProblemCode = "traffic_selection_invalid"
@@ -695,6 +737,12 @@ func (e ProblemCode) Valid() bool {
 	case PolicyRevisionStale:
 		return true
 	case ProjectManaged:
+		return true
+	case PublisherCapacity:
+		return true
+	case PublisherStarting:
+		return true
+	case PublisherUnavailable:
 		return true
 	case RateLimited:
 		return true
@@ -1830,6 +1878,27 @@ func (e WorkloadProvider) Valid() bool {
 	}
 }
 
+// AWSIntegrationProof SigV4 signatures from one temporary role session. Control builds the exact regional AWS requests. Never supply the secret access key.
+type AWSIntegrationProof struct {
+	// AccessKeyId AWS temporary access key ID.
+	AccessKeyId string `json:"access_key_id"`
+
+	// Date UTC signing time in AWS basic ISO 8601 format.
+	Date string `json:"date"`
+
+	// IdentitySignature Hexadecimal SigV4 signature for STS GetCallerIdentity.
+	IdentitySignature string `json:"identity_signature"`
+
+	// ResourceSignature Signature for CloudFormation DescribeStackResources during setup or ECS DescribeTasks during task registration. Omit for a running MicroVM.
+	ResourceSignature string `json:"resource_signature,omitempty"`
+
+	// ServiceSignature Signature for ECS DescribeServices during task registration. Omit for setup and MicroVMs.
+	ServiceSignature string `json:"service_signature,omitempty"`
+
+	// SessionToken AWS session token for the signed requests.
+	SessionToken *string `json:"session_token,omitempty"`
+}
+
 // AddPreviewServiceRequest The saved HTTP service to include in the preview.
 type AddPreviewServiceRequest struct {
 	// ServiceId The unique ID of a saved service. It stays the same across service runs.
@@ -2044,6 +2113,9 @@ type AppliedDeployment struct {
 
 // AppliedProjectConfiguration The saved project configuration and the services and publishers created from it.
 type AppliedProjectConfiguration struct {
+	// AssignmentId The immutable assignment ID. Changing integrations creates a new assignment, even when returning to a previous integration.
+	AssignmentId *string `json:"assignment_id,omitempty"`
+
 	// Configuration Normalized configuration for one selected deployment, up to 512 KiB encoded. Service declarations are supplied separately.
 	//
 	// Remote deployments include settings and encrypted publisher configuration. Local selection omits deployment settings, workloads, targets, readiness checks, mounts, and integration handlers; its services are created for individual worktrees.
@@ -2083,6 +2155,9 @@ type AppliedProjectConfiguration struct {
 
 	// TeamId The stable ID of the team.
 	TeamId string `json:"team_id"`
+
+	// Via The current name of the integration assigned to this environment. Omitted when unassigned.
+	Via *string `json:"via,omitempty"`
 }
 
 // AppliedProjectService The saved service created for a project declaration and deployment.
@@ -2148,6 +2223,30 @@ type ApplyProjectConfigurationRequest struct {
 
 	// TeamId The stable ID of the team.
 	TeamId string `json:"team_id"`
+
+	// Via The team's paired integration for this environment. Requires permission to use it. Omit for local services.
+	Via *string `json:"via,omitempty"`
+}
+
+// AssignedEnvironment Current service configuration for a single publisher assignment.
+type AssignedEnvironment struct {
+	// AssignmentId Assignment selected by the access token.
+	AssignmentId string `json:"assignment_id"`
+
+	// EnvironmentId Stable ID of the assigned environment.
+	EnvironmentId string `json:"environment_id"`
+
+	// Name Environment name within the project.
+	Name string `json:"name"`
+
+	// Project Project key containing the environment.
+	Project string `json:"project"`
+
+	// Revision Saved environment revision encoded as a decimal string.
+	Revision int64 `json:"revision,string"`
+
+	// Services Currently authorized service bindings in name order.
+	Services []DeploymentPublisherServiceAssignment `json:"services"`
 }
 
 // AuthenticationFacts The sign-in methods supported by this server.
@@ -4079,6 +4178,180 @@ type InfrastructureEntrypoint struct {
 	Url string `json:"url"`
 }
 
+// Integration One team's reusable infrastructure registration. Pairing and permission to use it are separate.
+type Integration struct {
+	// CanUse Whether the caller's current membership can assign this integration when pushing an environment.
+	CanUse bool `json:"can_use"`
+
+	// IntegrationId The stable identity of this registration. A new registration under the same name receives a different ID.
+	IntegrationId string `json:"integration_id"`
+
+	// Paired Whether the team has approved a verified installation. This does not mean a publisher is running.
+	Paired bool `json:"paired"`
+
+	// Spec Choose the infrastructure once for the team. Projects refer to it by name.
+	Spec IntegrationSpec `json:"spec"`
+
+	// TeamId The team that owns the integration.
+	TeamId string `json:"team_id"`
+}
+
+// IntegrationEvidence Supply either an AWS proof or both host fields. Proofs bind the control origin, operation and request fields and must be less than one minute old.
+type IntegrationEvidence struct {
+	// Aws SigV4 signatures from one temporary role session. Control builds the exact regional AWS requests. Never supply the secret access key.
+	Aws *AWSIntegrationProof `json:"aws,omitempty"`
+
+	// HostAssertion Short-lived ML-DSA-65 JWT signed by the host installation key for this request.
+	HostAssertion string `json:"host_assertion,omitempty"`
+
+	// HostKey Host installation's ML-DSA-65 public key in unpadded base64url.
+	HostKey string `json:"host_key,omitempty"`
+}
+
+// IntegrationInstallation The customer's infrastructure reports once after provisioning. Reporting does not grant access.
+type IntegrationInstallation struct {
+	// Evidence Supply either an AWS proof or both host fields. Proofs bind the control origin, operation and request fields and must be less than one minute old.
+	Evidence IntegrationEvidence `json:"evidence"`
+
+	// IntegrationId Exact pending registration from the setup page. Omit when installing infrastructure first.
+	IntegrationId string `json:"integration_id,omitempty"`
+
+	// RuntimeRoleId Immutable ID of the publisher execution role supplied by CloudFormation. Required only for AWS.
+	RuntimeRoleId string `json:"runtime_role_id,omitempty"`
+
+	// Spec Choose the infrastructure once for the team. Projects refer to it by name.
+	Spec IntegrationSpec `json:"spec"`
+
+	// StackArn Full CloudFormation stack ARN including its unique ID. Required only for AWS.
+	StackArn string `json:"stack_arn,omitempty"`
+
+	// Team Team name or ID selected by the infrastructure owner.
+	Team string `json:"team"`
+}
+
+// IntegrationPage Up to 100 visible integrations in name order.
+type IntegrationPage struct {
+	// Integrations Registrations visible to the caller.
+	Integrations []Integration `json:"integrations"`
+
+	// NextCursor Pass this value unchanged to read the next page. Omitted on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// IntegrationPublisherAssignment Authorizes one publisher to serve an environment through the current integration.
+type IntegrationPublisherAssignment struct {
+	// AssignmentId Replaced on reassignment even if the environment later returns to this integration.
+	AssignmentId string `json:"assignment_id"`
+
+	// EnvironmentId Stable ID of the assigned environment.
+	EnvironmentId string `json:"environment_id"`
+
+	// GrantId Scope to use when exchanging a signed assertion for a publisher access token.
+	GrantId string `json:"grant_id"`
+}
+
+// IntegrationPublisherLease Bounded registration of a single disposable publisher.
+type IntegrationPublisherLease struct {
+	// Assignments Current assignments, empty if no environments have been assigned.
+	Assignments []IntegrationPublisherAssignment `json:"assignments"`
+
+	// DisplayId Short publisher label for selecting this process.
+	DisplayId string `json:"display_id"`
+
+	// ExpiresAt Lease deadline, at most two minutes after proof issuance.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// KeyId ID of the process public key confirmed by control.
+	KeyId string `json:"key_id"`
+
+	// PublisherIdentityId Process identity for publisher access token requests.
+	PublisherIdentityId string `json:"publisher_identity_id"`
+
+	// TeamId Team that approved this installation and owns every assigned environment.
+	TeamId string `json:"team_id"`
+}
+
+// IntegrationPublisherRequest One disposable process proves its own key and the paired infrastructure that runs it.
+type IntegrationPublisherRequest struct {
+	// ActivationId For a MicroVM only, the activation from the run hook.
+	ActivationId string `json:"activation_id,omitempty"`
+
+	// Assertion Short-lived ML-DSA-65 JWT binding this process key, installation and optional activation to the registration endpoint.
+	Assertion string `json:"assertion"`
+
+	// Evidence Supply either an AWS proof or both host fields. Proofs bind the control origin, operation and request fields and must be less than one minute old.
+	Evidence IntegrationEvidence `json:"evidence"`
+
+	// PublicKey Fresh process ML-DSA-65 public key in unpadded base64url. Reuse this key only to renew the same process.
+	PublicKey string `json:"public_key"`
+
+	// Reference The installation reference returned when reporting infrastructure.
+	Reference string `json:"reference"`
+}
+
+// IntegrationReference Nonsecret identifiers for setup and publisher registration.
+type IntegrationReference struct {
+	// ApproveBefore Finish approval before this time. Once paired, the installation stays valid until removal.
+	ApproveBefore time.Time `json:"approve_before"`
+
+	// Reference Identifies exactly one verified installation. Retain this value for publisher registration.
+	Reference string `json:"reference"`
+
+	// SetupUrl URL to open in a browser for team sign-in and review.
+	SetupUrl string `json:"setup_url"`
+}
+
+// IntegrationSetup Infrastructure details verified by control for a team administrator to review before approval.
+type IntegrationSetup struct {
+	// ApproveBefore Approval must finish before this time. After expiry the installation must verify again.
+	ApproveBefore time.Time `json:"approve_before"`
+
+	// ComputeResource AWS ECS service or MicroVM image ARN. Omitted for a host.
+	ComputeResource string `json:"compute_resource,omitempty"`
+
+	// IntegrationId The pending integration to pair. Omitted when the infrastructure was created first.
+	IntegrationId *string `json:"integration_id,omitempty"`
+
+	// LauncherArn The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.
+	LauncherArn *string `json:"launcher_arn,omitempty"`
+
+	// ResourceId The verified installation, such as a CloudFormation stack ARN.
+	ResourceId string `json:"resource_id"`
+
+	// RuntimeIdentity The identity that can run publishers, such as an AWS execution role ARN.
+	RuntimeIdentity string `json:"runtime_identity"`
+
+	// RuntimeRoleId Immutable AWS role ID. Recreating the role under the same name does not transfer approval.
+	RuntimeRoleId string `json:"runtime_role_id,omitempty"`
+
+	// Spec Choose the infrastructure once for the team. Projects refer to it by name.
+	Spec IntegrationSpec `json:"spec"`
+}
+
+// IntegrationSpec Choose the infrastructure once for the team. Projects refer to it by name.
+type IntegrationSpec struct {
+	// AccountId AWS account that owns the infrastructure. Required for AWS. Omit for a host.
+	AccountId string `json:"account_id,omitempty"`
+
+	// Compute Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+	Compute IntegrationSpecCompute `json:"compute"`
+
+	// Name A name unique among the team's active integrations.
+	Name string `json:"name"`
+
+	// Provider Where publishers run.
+	Provider IntegrationSpecProvider `json:"provider"`
+
+	// Region AWS region of the infrastructure and its discovered targets. Required for AWS. Omit for a host.
+	Region string `json:"region,omitempty"`
+}
+
+// IntegrationSpecCompute Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+type IntegrationSpecCompute string
+
+// IntegrationSpecProvider Where publishers run.
+type IntegrationSpecProvider string
+
 // IssuanceID An opaque resource identifier. Pass it unchanged between requests.
 type IssuanceID = ResourceID
 
@@ -4651,8 +4924,8 @@ type ProjectTargetDiscovery struct {
 	// Instance The RDS instance identifier to resolve.
 	Instance *string `json:"instance,omitempty"`
 
-	// Region The region in which this resource is located.
-	Region string `json:"region"`
+	// Region Defaults to the assigned AWS integration's region. If provided, it must match. Required without an integration.
+	Region string `json:"region,omitempty"`
 
 	// Type Whether the publisher resolves an EKS cluster or an RDS database.
 	Type ProjectTargetDiscoveryType `json:"type"`
@@ -7117,7 +7390,7 @@ type ListAdminRelaysParams struct {
 
 // CompletePreviewBrowserLoginParams defines parameters for CompletePreviewBrowserLogin.
 type CompletePreviewBrowserLoginParams struct {
-	// State The state value from the pending preview sign-in attempt.
+	// State The state value from the pending browser sign-in attempt.
 	State string `form:"state" json:"state"`
 
 	// Code The authorization code returned by the identity provider.
@@ -7146,6 +7419,66 @@ type BeginServiceBrowserLoginParams struct {
 type AllocateGuestDemoServiceParams struct {
 	// IdempotencyKey A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// GetIntegrationSetupParams defines parameters for GetIntegrationSetup.
+type GetIntegrationSetupParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+}
+
+// ApproveIntegrationParams defines parameters for ApproveIntegration.
+type ApproveIntegrationParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+}
+
+// ListIntegrationsParams defines parameters for ListIntegrations.
+type ListIntegrationsParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+
+	// Cursor Resume the previous listing for this team and caller using its next_cursor.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateIntegrationParams defines parameters for CreateIntegration.
+type CreateIntegrationParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+}
+
+// RemoveIntegrationParams defines parameters for RemoveIntegration.
+type RemoveIntegrationParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+}
+
+// RenameIntegrationJSONBody defines parameters for RenameIntegration.
+type RenameIntegrationJSONBody struct {
+	// Name A name not already used by another integration on this team.
+	Name string `json:"name"`
+}
+
+// RenameIntegrationParams defines parameters for RenameIntegration.
+type RenameIntegrationParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+}
+
+// SetIntegrationUseJSONBody defines parameters for SetIntegrationUse.
+type SetIntegrationUseJSONBody struct {
+	// Allow Set to true to grant use or false to revoke it.
+	Allow bool `json:"allow"`
+
+	// MembershipId The membership ID. Leaving and rejoining creates a different membership.
+	MembershipId string `json:"membership_id"`
+}
+
+// SetIntegrationUseParams defines parameters for SetIntegrationUse.
+type SetIntegrationUseParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 }
 
 // ListPreviewsParams defines parameters for ListPreviews.
@@ -7544,6 +7877,18 @@ type EnrollGuestPublisherJSONRequestBody = EnrollGuestPublisherRequest
 // AllocateGuestDemoServiceJSONRequestBody defines body for AllocateGuestDemoService for application/json ContentType.
 type AllocateGuestDemoServiceJSONRequestBody = AllocateGuestDemoServiceRequest
 
+// ReportIntegrationInstallationJSONRequestBody defines body for ReportIntegrationInstallation for application/json ContentType.
+type ReportIntegrationInstallationJSONRequestBody = IntegrationInstallation
+
+// CreateIntegrationJSONRequestBody defines body for CreateIntegration for application/json ContentType.
+type CreateIntegrationJSONRequestBody = IntegrationSpec
+
+// RenameIntegrationJSONRequestBody defines body for RenameIntegration for application/json ContentType.
+type RenameIntegrationJSONRequestBody RenameIntegrationJSONBody
+
+// SetIntegrationUseJSONRequestBody defines body for SetIntegrationUse for application/json ContentType.
+type SetIntegrationUseJSONRequestBody SetIntegrationUseJSONBody
+
 // CreatePreviewJSONRequestBody defines body for CreatePreview for application/json ContentType.
 type CreatePreviewJSONRequestBody = CreatePreviewRequest
 
@@ -7609,6 +7954,9 @@ type AcquireDeploymentPublisherLeaseJSONRequestBody = DeploymentPublisherLeaseRe
 
 // VerifyDeploymentIdentityJSONRequestBody defines body for VerifyDeploymentIdentity for application/json ContentType.
 type VerifyDeploymentIdentityJSONRequestBody = DeploymentPublisherLeaseRequest
+
+// RegisterIntegrationPublisherJSONRequestBody defines body for RegisterIntegrationPublisher for application/json ContentType.
+type RegisterIntegrationPublisherJSONRequestBody = IntegrationPublisherRequest
 
 // InspectPublisherRuntimeJSONRequestBody defines body for InspectPublisherRuntime for application/json ContentType.
 type InspectPublisherRuntimeJSONRequestBody = PublisherRuntimeRequest
@@ -8085,9 +8433,9 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/status (the `GetAdminServerStatus` operationId).
 	GetAdminServerStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CompletePreviewBrowserLogin Complete preview sign-in
+	// CompletePreviewBrowserLogin Complete browser sign-in
 	//
-	// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff. This callback uses the browser sign-in flow, rather than a bearer token.
+	// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff or the original integration setup page. This callback uses the browser sign-in flow, rather than a bearer token.
 	//
 	// Corresponds with GET /v1/browser/callback (the `CompletePreviewBrowserLogin` operationId).
 	CompletePreviewBrowserLogin(ctx context.Context, params *CompletePreviewBrowserLoginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8202,6 +8550,106 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/health (the `GetHealth` operationId).
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReportIntegrationInstallationWithBody Report an installation
+	//
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+	ReportIntegrationInstallationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReportIntegrationInstallation Report an installation
+	//
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+	ReportIntegrationInstallation(ctx context.Context, body ReportIntegrationInstallationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetIntegrationSetup Review an installation
+	//
+	// Team administrators can review the verified infrastructure and publisher identity before pairing. A setup reference alone grants no access.
+	//
+	// Corresponds with GET /v1/integration-setups/{reference} (the `GetIntegrationSetup` operationId).
+	GetIntegrationSetup(ctx context.Context, reference string, params *GetIntegrationSetupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveIntegration Approve an installation
+	//
+	// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
+	//
+	// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
+	ApproveIntegration(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListIntegrations List integrations
+	//
+	// Team administrators see all integrations, including pending registrations. Other members see only integrations they can use. Listing never starts a publisher.
+	//
+	// Corresponds with GET /v1/integrations (the `ListIntegrations` operationId).
+	ListIntegrations(ctx context.Context, params *ListIntegrationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateIntegrationWithBody Create an integration
+	//
+	// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+	CreateIntegrationWithBody(ctx context.Context, params *CreateIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateIntegration Create an integration
+	//
+	// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+	CreateIntegration(ctx context.Context, params *CreateIntegrationParams, body CreateIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveIntegration Remove an integration
+	//
+	// Team administrators can remove an unassigned integration. Reassign or remove its environments first. Removing the registration does not delete customer infrastructure.
+	//
+	// Corresponds with DELETE /v1/integrations/{integration_id} (the `RemoveIntegration` operationId).
+	RemoveIntegration(ctx context.Context, integrationId string, params *RemoveIntegrationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenameIntegrationWithBody Rename an integration
+	//
+	// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+	RenameIntegrationWithBody(ctx context.Context, integrationId string, params *RenameIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenameIntegration Rename an integration
+	//
+	// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+	RenameIntegration(ctx context.Context, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetIntegrationUseWithBody Set integration use permission
+	//
+	// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+	SetIntegrationUseWithBody(ctx context.Context, integrationId string, params *SetIntegrationUseParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetIntegrationUse Set integration use permission
+	//
+	// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+	SetIntegrationUse(ctx context.Context, integrationId string, params *SetIntegrationUseParams, body SetIntegrationUseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPreviews List your previews
 	//
@@ -8643,6 +9091,8 @@ type ClientInterface interface {
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select (the `SelectDeploymentServiceRun` operationId).
@@ -8653,6 +9103,8 @@ type ClientInterface interface {
 	// Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
+	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8800,6 +9252,13 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrant(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// FinishPublisherActivation Finish a MicroVM activation
+	//
+	// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
+	//
+	// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
+	FinishPublisherActivation(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDeploymentPublisherAssignments Get a publisher's assigned services
 	//
 	// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -8880,6 +9339,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
 	VerifyDeploymentIdentity(ctx context.Context, body VerifyDeploymentIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAssignedEnvironment Read an assigned environment
+	//
+	// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+	//
+	// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
+	GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterIntegrationPublisherWithBody Register or renew a publisher
+	//
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+	RegisterIntegrationPublisherWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterIntegrationPublisher Register or renew a publisher
+	//
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+	RegisterIntegrationPublisher(ctx context.Context, body RegisterIntegrationPublisherJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// InspectPublisherRuntimeWithBody Inspect a publisher process
 	//
@@ -9747,6 +10231,8 @@ type ClientInterface interface {
 	//
 	// Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
 	// Takes any type of body and a specified content type.
@@ -9757,6 +10243,8 @@ type ClientInterface interface {
 	// SelectServiceRun Select a ready service run
 	//
 	// Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
+	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
@@ -9964,6 +10452,8 @@ type ClientInterface interface {
 	//
 	// Check the workload credential and its current service access, then select a ready run. `pair_ready` appears only when two connections are ready on different live relay services. It provides details for signing a connection request, not access permission or a pair key.
 	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
 	// Corresponds with POST /v1/workload/services/{service_id}/run (the `SelectWorkloadServiceRun` operationId).
 	SelectWorkloadServiceRun(ctx context.Context, serviceId ServiceID, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
@@ -10095,9 +10585,9 @@ func (c *Client) GetAdminServerStatus(ctx context.Context, reqEditors ...Request
 	return c.Client.Do(req)
 }
 
-// CompletePreviewBrowserLogin Complete preview sign-in
+// CompletePreviewBrowserLogin Complete browser sign-in
 //
-// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff. This callback uses the browser sign-in flow, rather than a bearer token.
+// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff or the original integration setup page. This callback uses the browser sign-in flow, rather than a bearer token.
 //
 // Corresponds with GET /v1/browser/callback (the `CompletePreviewBrowserLogin` operationId).
 func (c *Client) CompletePreviewBrowserLogin(ctx context.Context, params *CompletePreviewBrowserLoginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10323,6 +10813,226 @@ func (c *Client) AllocateGuestDemoService(ctx context.Context, params *AllocateG
 // Corresponds with GET /v1/health (the `GetHealth` operationId).
 func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetHealthRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReportIntegrationInstallationWithBody Report an installation
+//
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+func (c *Client) ReportIntegrationInstallationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReportIntegrationInstallationRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReportIntegrationInstallation Report an installation
+//
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+func (c *Client) ReportIntegrationInstallation(ctx context.Context, body ReportIntegrationInstallationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReportIntegrationInstallationRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetIntegrationSetup Review an installation
+//
+// Team administrators can review the verified infrastructure and publisher identity before pairing. A setup reference alone grants no access.
+//
+// Corresponds with GET /v1/integration-setups/{reference} (the `GetIntegrationSetup` operationId).
+func (c *Client) GetIntegrationSetup(ctx context.Context, reference string, params *GetIntegrationSetupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetIntegrationSetupRequest(c.Server, reference, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveIntegration Approve an installation
+//
+// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
+//
+// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
+func (c *Client) ApproveIntegration(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveIntegrationRequest(c.Server, reference, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListIntegrations List integrations
+//
+// Team administrators see all integrations, including pending registrations. Other members see only integrations they can use. Listing never starts a publisher.
+//
+// Corresponds with GET /v1/integrations (the `ListIntegrations` operationId).
+func (c *Client) ListIntegrations(ctx context.Context, params *ListIntegrationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListIntegrationsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateIntegrationWithBody Create an integration
+//
+// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+func (c *Client) CreateIntegrationWithBody(ctx context.Context, params *CreateIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateIntegrationRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateIntegration Create an integration
+//
+// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+func (c *Client) CreateIntegration(ctx context.Context, params *CreateIntegrationParams, body CreateIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateIntegrationRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveIntegration Remove an integration
+//
+// Team administrators can remove an unassigned integration. Reassign or remove its environments first. Removing the registration does not delete customer infrastructure.
+//
+// Corresponds with DELETE /v1/integrations/{integration_id} (the `RemoveIntegration` operationId).
+func (c *Client) RemoveIntegration(ctx context.Context, integrationId string, params *RemoveIntegrationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveIntegrationRequest(c.Server, integrationId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenameIntegrationWithBody Rename an integration
+//
+// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+func (c *Client) RenameIntegrationWithBody(ctx context.Context, integrationId string, params *RenameIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenameIntegrationRequestWithBody(c.Server, integrationId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenameIntegration Rename an integration
+//
+// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+func (c *Client) RenameIntegration(ctx context.Context, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenameIntegrationRequest(c.Server, integrationId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetIntegrationUseWithBody Set integration use permission
+//
+// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+func (c *Client) SetIntegrationUseWithBody(ctx context.Context, integrationId string, params *SetIntegrationUseParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetIntegrationUseRequestWithBody(c.Server, integrationId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetIntegrationUse Set integration use permission
+//
+// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+func (c *Client) SetIntegrationUse(ctx context.Context, integrationId string, params *SetIntegrationUseParams, body SetIntegrationUseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetIntegrationUseRequest(c.Server, integrationId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11157,6 +11867,8 @@ func (c *Client) GetDeploymentPublication(ctx context.Context, projectKey string
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 //
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select (the `SelectDeploymentServiceRun` operationId).
@@ -11177,6 +11889,8 @@ func (c *Client) SelectDeploymentServiceRunWithBody(ctx context.Context, project
 // Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
+//
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -11484,6 +12198,23 @@ func (c *Client) RevokePublisherGrant(ctx context.Context, publisherIdentityId P
 	return c.Client.Do(req)
 }
 
+// FinishPublisherActivation Finish a MicroVM activation
+//
+// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
+//
+// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
+func (c *Client) FinishPublisherActivation(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishPublisherActivationRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetDeploymentPublisherAssignments Get a publisher's assigned services
 //
 // Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -11645,6 +12376,61 @@ func (c *Client) VerifyDeploymentIdentityWithBody(ctx context.Context, contentTy
 // Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
 func (c *Client) VerifyDeploymentIdentity(ctx context.Context, body VerifyDeploymentIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewVerifyDeploymentIdentityRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAssignedEnvironment Read an assigned environment
+//
+// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+//
+// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
+func (c *Client) GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAssignedEnvironmentRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterIntegrationPublisherWithBody Register or renew a publisher
+//
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+func (c *Client) RegisterIntegrationPublisherWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterIntegrationPublisherRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterIntegrationPublisher Register or renew a publisher
+//
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+func (c *Client) RegisterIntegrationPublisher(ctx context.Context, body RegisterIntegrationPublisherJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterIntegrationPublisherRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13391,6 +14177,8 @@ func (c *Client) MarkSuppliedServiceCertificateInstalled(ctx context.Context, se
 //
 // Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 //
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //
 // Takes any type of body and a specified content type.
@@ -13411,6 +14199,8 @@ func (c *Client) SelectServiceRunWithBody(ctx context.Context, serviceId Service
 // SelectServiceRun Select a ready service run
 //
 // Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
+//
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //
@@ -13817,6 +14607,8 @@ func (c *Client) IssueWorkloadServiceClientCertificate(ctx context.Context, serv
 // SelectWorkloadServiceRun Select a service run for a workload
 //
 // Check the workload credential and its current service access, then select a ready run. `pair_ready` appears only when two connections are ready on different live relay services. It provides details for signing a connection request, not access permission or a pair key.
+//
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
 // Corresponds with POST /v1/workload/services/{service_id}/run (the `SelectWorkloadServiceRun` operationId).
 func (c *Client) SelectWorkloadServiceRun(ctx context.Context, serviceId ServiceID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -14418,6 +15210,482 @@ func NewGetHealthRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewReportIntegrationInstallationRequest calls the generic ReportIntegrationInstallation builder with application/json body
+func NewReportIntegrationInstallationRequest(server string, body ReportIntegrationInstallationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReportIntegrationInstallationRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewReportIntegrationInstallationRequestWithBody constructs an http.Request for the ReportIntegrationInstallation method, with any body, and a specified content type
+func NewReportIntegrationInstallationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integration-setups")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetIntegrationSetupRequest constructs an http.Request for the GetIntegrationSetup method
+func NewGetIntegrationSetupRequest(server string, reference string, params *GetIntegrationSetupParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "reference", reference, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integration-setups/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveIntegrationRequest constructs an http.Request for the ApproveIntegration method
+func NewApproveIntegrationRequest(server string, reference string, params *ApproveIntegrationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "reference", reference, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integration-setups/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListIntegrationsRequest constructs an http.Request for the ListIntegrations method
+func NewListIntegrationsRequest(server string, params *ListIntegrationsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integrations")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateIntegrationRequest calls the generic CreateIntegration builder with application/json body
+func NewCreateIntegrationRequest(server string, params *CreateIntegrationParams, body CreateIntegrationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateIntegrationRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateIntegrationRequestWithBody constructs an http.Request for the CreateIntegration method, with any body, and a specified content type
+func NewCreateIntegrationRequestWithBody(server string, params *CreateIntegrationParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integrations")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveIntegrationRequest constructs an http.Request for the RemoveIntegration method
+func NewRemoveIntegrationRequest(server string, integrationId string, params *RemoveIntegrationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "integration_id", integrationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integrations/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRenameIntegrationRequest calls the generic RenameIntegration builder with application/json body
+func NewRenameIntegrationRequest(server string, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenameIntegrationRequestWithBody(server, integrationId, params, "application/json", bodyReader)
+}
+
+// NewRenameIntegrationRequestWithBody constructs an http.Request for the RenameIntegration method, with any body, and a specified content type
+func NewRenameIntegrationRequestWithBody(server string, integrationId string, params *RenameIntegrationParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "integration_id", integrationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integrations/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetIntegrationUseRequest calls the generic SetIntegrationUse builder with application/json body
+func NewSetIntegrationUseRequest(server string, integrationId string, params *SetIntegrationUseParams, body SetIntegrationUseJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetIntegrationUseRequestWithBody(server, integrationId, params, "application/json", bodyReader)
+}
+
+// NewSetIntegrationUseRequestWithBody constructs an http.Request for the SetIntegrationUse method, with any body, and a specified content type
+func NewSetIntegrationUseRequestWithBody(server string, integrationId string, params *SetIntegrationUseParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "integration_id", integrationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integrations/%s/use", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -16799,6 +18067,33 @@ func NewRevokePublisherGrantRequest(server string, publisherIdentityId Publisher
 	return req, nil
 }
 
+// NewFinishPublisherActivationRequest constructs an http.Request for the FinishPublisherActivation method
+func NewFinishPublisherActivationRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/publisher/activation/finish")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetDeploymentPublisherAssignmentsRequest constructs an http.Request for the GetDeploymentPublisherAssignments method
 func NewGetDeploymentPublisherAssignmentsRequest(server string, params *GetDeploymentPublisherAssignmentsParams) (*http.Request, error) {
 	var err error
@@ -16994,6 +18289,73 @@ func NewVerifyDeploymentIdentityRequestWithBody(server string, contentType strin
 	}
 
 	operationPath := fmt.Sprintf("/v1/publisher/deployments/verify")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetAssignedEnvironmentRequest constructs an http.Request for the GetAssignedEnvironment method
+func NewGetAssignedEnvironmentRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/publisher/environment")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRegisterIntegrationPublisherRequest calls the generic RegisterIntegrationPublisher builder with application/json body
+func NewRegisterIntegrationPublisherRequest(server string, body RegisterIntegrationPublisherJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRegisterIntegrationPublisherRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewRegisterIntegrationPublisherRequestWithBody constructs an http.Request for the RegisterIntegrationPublisher method, with any body, and a specified content type
+func NewRegisterIntegrationPublisherRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/publisher/integrations")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -20468,9 +21830,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/status (the `GetAdminServerStatus` operationId).
 	GetAdminServerStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAdminServerStatusResponse, error)
 
-	// CompletePreviewBrowserLoginWithResponse Complete preview sign-in
+	// CompletePreviewBrowserLoginWithResponse Complete browser sign-in
 	//
-	// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff. This callback uses the browser sign-in flow, rather than a bearer token.
+	// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff or the original integration setup page. This callback uses the browser sign-in flow, rather than a bearer token.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -20597,6 +21959,114 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/health (the `GetHealth` operationId).
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResponse, error)
+
+	// ReportIntegrationInstallationWithBodyWithResponse Report an installation
+	//
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+	ReportIntegrationInstallationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportIntegrationInstallationResponse, error)
+
+	// ReportIntegrationInstallationWithResponse Report an installation
+	//
+	// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+	ReportIntegrationInstallationWithResponse(ctx context.Context, body ReportIntegrationInstallationJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportIntegrationInstallationResponse, error)
+
+	// GetIntegrationSetupWithResponse Review an installation
+	//
+	// Team administrators can review the verified infrastructure and publisher identity before pairing. A setup reference alone grants no access.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/integration-setups/{reference} (the `GetIntegrationSetup` operationId).
+	GetIntegrationSetupWithResponse(ctx context.Context, reference string, params *GetIntegrationSetupParams, reqEditors ...RequestEditorFn) (*GetIntegrationSetupResponse, error)
+
+	// ApproveIntegrationWithResponse Approve an installation
+	//
+	// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
+	ApproveIntegrationWithResponse(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*ApproveIntegrationResponse, error)
+
+	// ListIntegrationsWithResponse List integrations
+	//
+	// Team administrators see all integrations, including pending registrations. Other members see only integrations they can use. Listing never starts a publisher.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/integrations (the `ListIntegrations` operationId).
+	ListIntegrationsWithResponse(ctx context.Context, params *ListIntegrationsParams, reqEditors ...RequestEditorFn) (*ListIntegrationsResponse, error)
+
+	// CreateIntegrationWithBodyWithResponse Create an integration
+	//
+	// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+	CreateIntegrationWithBodyWithResponse(ctx context.Context, params *CreateIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateIntegrationResponse, error)
+
+	// CreateIntegrationWithResponse Create an integration
+	//
+	// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+	CreateIntegrationWithResponse(ctx context.Context, params *CreateIntegrationParams, body CreateIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateIntegrationResponse, error)
+
+	// RemoveIntegrationWithResponse Remove an integration
+	//
+	// Team administrators can remove an unassigned integration. Reassign or remove its environments first. Removing the registration does not delete customer infrastructure.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/integrations/{integration_id} (the `RemoveIntegration` operationId).
+	RemoveIntegrationWithResponse(ctx context.Context, integrationId string, params *RemoveIntegrationParams, reqEditors ...RequestEditorFn) (*RemoveIntegrationResponse, error)
+
+	// RenameIntegrationWithBodyWithResponse Rename an integration
+	//
+	// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+	RenameIntegrationWithBodyWithResponse(ctx context.Context, integrationId string, params *RenameIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameIntegrationResponse, error)
+
+	// RenameIntegrationWithResponse Rename an integration
+	//
+	// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+	RenameIntegrationWithResponse(ctx context.Context, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameIntegrationResponse, error)
+
+	// SetIntegrationUseWithBodyWithResponse Set integration use permission
+	//
+	// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+	SetIntegrationUseWithBodyWithResponse(ctx context.Context, integrationId string, params *SetIntegrationUseParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetIntegrationUseResponse, error)
+
+	// SetIntegrationUseWithResponse Set integration use permission
+	//
+	// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+	SetIntegrationUseWithResponse(ctx context.Context, integrationId string, params *SetIntegrationUseParams, body SetIntegrationUseJSONRequestBody, reqEditors ...RequestEditorFn) (*SetIntegrationUseResponse, error)
 
 	// ListPreviewsWithResponse List your previews
 	//
@@ -21062,6 +22532,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select (the `SelectDeploymentServiceRun` operationId).
@@ -21072,6 +22544,8 @@ type ClientWithResponsesInterface interface {
 	// Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
 	//
 	// Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
+	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21233,6 +22707,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrantWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*RevokePublisherGrantResponse, error)
 
+	// FinishPublisherActivationWithResponse Finish a MicroVM activation
+	//
+	// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
+	FinishPublisherActivationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*FinishPublisherActivationResponse, error)
+
 	// GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
 	//
 	// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -21315,6 +22798,33 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
 	VerifyDeploymentIdentityWithResponse(ctx context.Context, body VerifyDeploymentIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*VerifyDeploymentIdentityResponse, error)
+
+	// GetAssignedEnvironmentWithResponse Read an assigned environment
+	//
+	// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
+	GetAssignedEnvironmentWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error)
+
+	// RegisterIntegrationPublisherWithBodyWithResponse Register or renew a publisher
+	//
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+	RegisterIntegrationPublisherWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterIntegrationPublisherResponse, error)
+
+	// RegisterIntegrationPublisherWithResponse Register or renew a publisher
+	//
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+	RegisterIntegrationPublisherWithResponse(ctx context.Context, body RegisterIntegrationPublisherJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterIntegrationPublisherResponse, error)
 
 	// InspectPublisherRuntimeWithBodyWithResponse Inspect a publisher process
 	//
@@ -22216,6 +23726,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -22226,6 +23738,8 @@ type ClientWithResponsesInterface interface {
 	// SelectServiceRunWithResponse Select a ready service run
 	//
 	// Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
+	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 	//
 	// `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 	//
@@ -22450,6 +23964,8 @@ type ClientWithResponsesInterface interface {
 	// SelectWorkloadServiceRunWithResponse Select a service run for a workload
 	//
 	// Check the workload credential and its current service access, then select a ready run. `pair_ready` appears only when two connections are ready on different live relay services. It provides details for signing a connection request, not access permission or a pair key.
+	//
+	// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -23109,6 +24625,369 @@ func (r GetHealthResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetHealthResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReportIntegrationInstallationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *IntegrationReference
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ReportIntegrationInstallationResponse) GetJSON200() *IntegrationReference {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ReportIntegrationInstallationResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReportIntegrationInstallationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReportIntegrationInstallationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReportIntegrationInstallationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReportIntegrationInstallationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetIntegrationSetupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *IntegrationSetup
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetIntegrationSetupResponse) GetJSON200() *IntegrationSetup {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetIntegrationSetupResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetIntegrationSetupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetIntegrationSetupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetIntegrationSetupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetIntegrationSetupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveIntegrationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Integration
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveIntegrationResponse) GetJSON200() *Integration {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ApproveIntegrationResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveIntegrationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveIntegrationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveIntegrationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveIntegrationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListIntegrationsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *IntegrationPage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListIntegrationsResponse) GetJSON200() *IntegrationPage {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListIntegrationsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListIntegrationsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListIntegrationsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListIntegrationsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListIntegrationsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateIntegrationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Integration
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateIntegrationResponse) GetJSON201() *Integration {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateIntegrationResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateIntegrationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateIntegrationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateIntegrationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateIntegrationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemoveIntegrationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RemoveIntegrationResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveIntegrationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveIntegrationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveIntegrationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveIntegrationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RenameIntegrationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RenameIntegrationResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RenameIntegrationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RenameIntegrationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RenameIntegrationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RenameIntegrationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetIntegrationUseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SetIntegrationUseResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetIntegrationUseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetIntegrationUseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetIntegrationUseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetIntegrationUseResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -24891,6 +26770,47 @@ func (r RevokePublisherGrantResponse) ContentType() string {
 	return ""
 }
 
+type FinishPublisherActivationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FinishPublisherActivationResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishPublisherActivationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishPublisherActivationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishPublisherActivationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishPublisherActivationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetDeploymentPublisherAssignmentsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -25118,6 +27038,102 @@ func (r VerifyDeploymentIdentityResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r VerifyDeploymentIdentityResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAssignedEnvironmentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AssignedEnvironment
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAssignedEnvironmentResponse) GetJSON200() *AssignedEnvironment {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAssignedEnvironmentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAssignedEnvironmentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAssignedEnvironmentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAssignedEnvironmentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAssignedEnvironmentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RegisterIntegrationPublisherResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *IntegrationPublisherLease
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RegisterIntegrationPublisherResponse) GetJSON200() *IntegrationPublisherLease {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RegisterIntegrationPublisherResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RegisterIntegrationPublisherResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RegisterIntegrationPublisherResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RegisterIntegrationPublisherResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RegisterIntegrationPublisherResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -28526,9 +30542,9 @@ func (c *ClientWithResponses) GetAdminServerStatusWithResponse(ctx context.Conte
 	return ParseGetAdminServerStatusResponse(rsp)
 }
 
-// CompletePreviewBrowserLoginWithResponse Complete preview sign-in
+// CompletePreviewBrowserLoginWithResponse Complete browser sign-in
 //
-// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff. This callback uses the browser sign-in flow, rather than a bearer token.
+// Verify the pending login state and authorization code, then redirect to a one-use publisher handoff or the original integration setup page. This callback uses the browser sign-in flow, rather than a bearer token.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -28726,6 +30742,186 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetHealthResponse(rsp)
+}
+
+// ReportIntegrationInstallationWithBodyWithResponse Report an installation
+//
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+func (c *ClientWithResponses) ReportIntegrationInstallationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportIntegrationInstallationResponse, error) {
+	rsp, err := c.ReportIntegrationInstallationWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReportIntegrationInstallationResponse(rsp)
+}
+
+// ReportIntegrationInstallationWithResponse Report an installation
+//
+// Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/integration-setups (the `ReportIntegrationInstallation` operationId).
+func (c *ClientWithResponses) ReportIntegrationInstallationWithResponse(ctx context.Context, body ReportIntegrationInstallationJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportIntegrationInstallationResponse, error) {
+	rsp, err := c.ReportIntegrationInstallation(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReportIntegrationInstallationResponse(rsp)
+}
+
+// GetIntegrationSetupWithResponse Review an installation
+//
+// Team administrators can review the verified infrastructure and publisher identity before pairing. A setup reference alone grants no access.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/integration-setups/{reference} (the `GetIntegrationSetup` operationId).
+func (c *ClientWithResponses) GetIntegrationSetupWithResponse(ctx context.Context, reference string, params *GetIntegrationSetupParams, reqEditors ...RequestEditorFn) (*GetIntegrationSetupResponse, error) {
+	rsp, err := c.GetIntegrationSetup(ctx, reference, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetIntegrationSetupResponse(rsp)
+}
+
+// ApproveIntegrationWithResponse Approve an installation
+//
+// A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/integration-setups/{reference} (the `ApproveIntegration` operationId).
+func (c *ClientWithResponses) ApproveIntegrationWithResponse(ctx context.Context, reference string, params *ApproveIntegrationParams, reqEditors ...RequestEditorFn) (*ApproveIntegrationResponse, error) {
+	rsp, err := c.ApproveIntegration(ctx, reference, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveIntegrationResponse(rsp)
+}
+
+// ListIntegrationsWithResponse List integrations
+//
+// Team administrators see all integrations, including pending registrations. Other members see only integrations they can use. Listing never starts a publisher.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/integrations (the `ListIntegrations` operationId).
+func (c *ClientWithResponses) ListIntegrationsWithResponse(ctx context.Context, params *ListIntegrationsParams, reqEditors ...RequestEditorFn) (*ListIntegrationsResponse, error) {
+	rsp, err := c.ListIntegrations(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListIntegrationsResponse(rsp)
+}
+
+// CreateIntegrationWithBodyWithResponse Create an integration
+//
+// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+func (c *ClientWithResponses) CreateIntegrationWithBodyWithResponse(ctx context.Context, params *CreateIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateIntegrationResponse, error) {
+	rsp, err := c.CreateIntegrationWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateIntegrationResponse(rsp)
+}
+
+// CreateIntegrationWithResponse Create an integration
+//
+// Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/integrations (the `CreateIntegration` operationId).
+func (c *ClientWithResponses) CreateIntegrationWithResponse(ctx context.Context, params *CreateIntegrationParams, body CreateIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateIntegrationResponse, error) {
+	rsp, err := c.CreateIntegration(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateIntegrationResponse(rsp)
+}
+
+// RemoveIntegrationWithResponse Remove an integration
+//
+// Team administrators can remove an unassigned integration. Reassign or remove its environments first. Removing the registration does not delete customer infrastructure.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/integrations/{integration_id} (the `RemoveIntegration` operationId).
+func (c *ClientWithResponses) RemoveIntegrationWithResponse(ctx context.Context, integrationId string, params *RemoveIntegrationParams, reqEditors ...RequestEditorFn) (*RemoveIntegrationResponse, error) {
+	rsp, err := c.RemoveIntegration(ctx, integrationId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveIntegrationResponse(rsp)
+}
+
+// RenameIntegrationWithBodyWithResponse Rename an integration
+//
+// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+func (c *ClientWithResponses) RenameIntegrationWithBodyWithResponse(ctx context.Context, integrationId string, params *RenameIntegrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameIntegrationResponse, error) {
+	rsp, err := c.RenameIntegrationWithBody(ctx, integrationId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenameIntegrationResponse(rsp)
+}
+
+// RenameIntegrationWithResponse Rename an integration
+//
+// Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
+func (c *ClientWithResponses) RenameIntegrationWithResponse(ctx context.Context, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameIntegrationResponse, error) {
+	rsp, err := c.RenameIntegration(ctx, integrationId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenameIntegrationResponse(rsp)
+}
+
+// SetIntegrationUseWithBodyWithResponse Set integration use permission
+//
+// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+func (c *ClientWithResponses) SetIntegrationUseWithBodyWithResponse(ctx context.Context, integrationId string, params *SetIntegrationUseParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetIntegrationUseResponse, error) {
+	rsp, err := c.SetIntegrationUseWithBody(ctx, integrationId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetIntegrationUseResponse(rsp)
+}
+
+// SetIntegrationUseWithResponse Set integration use permission
+//
+// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/integrations/{integration_id}/use (the `SetIntegrationUse` operationId).
+func (c *ClientWithResponses) SetIntegrationUseWithResponse(ctx context.Context, integrationId string, params *SetIntegrationUseParams, body SetIntegrationUseJSONRequestBody, reqEditors ...RequestEditorFn) (*SetIntegrationUseResponse, error) {
+	rsp, err := c.SetIntegrationUse(ctx, integrationId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetIntegrationUseResponse(rsp)
 }
 
 // ListPreviewsWithResponse List your previews
@@ -29424,6 +31620,8 @@ func (c *ClientWithResponses) GetDeploymentPublicationWithResponse(ctx context.C
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 //
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select (the `SelectDeploymentServiceRun` operationId).
@@ -29440,6 +31638,8 @@ func (c *ClientWithResponses) SelectDeploymentServiceRunWithBodyWithResponse(ctx
 // Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
 //
 // Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
+//
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -29697,6 +31897,21 @@ func (c *ClientWithResponses) RevokePublisherGrantWithResponse(ctx context.Conte
 	return ParseRevokePublisherGrantResponse(rsp)
 }
 
+// FinishPublisherActivationWithResponse Finish a MicroVM activation
+//
+// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
+func (c *ClientWithResponses) FinishPublisherActivationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*FinishPublisherActivationResponse, error) {
+	rsp, err := c.FinishPublisherActivation(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishPublisherActivationResponse(rsp)
+}
+
 // GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
 //
 // Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -29832,6 +32047,51 @@ func (c *ClientWithResponses) VerifyDeploymentIdentityWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseVerifyDeploymentIdentityResponse(rsp)
+}
+
+// GetAssignedEnvironmentWithResponse Read an assigned environment
+//
+// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
+func (c *ClientWithResponses) GetAssignedEnvironmentWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error) {
+	rsp, err := c.GetAssignedEnvironment(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAssignedEnvironmentResponse(rsp)
+}
+
+// RegisterIntegrationPublisherWithBodyWithResponse Register or renew a publisher
+//
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+func (c *ClientWithResponses) RegisterIntegrationPublisherWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterIntegrationPublisherResponse, error) {
+	rsp, err := c.RegisterIntegrationPublisherWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterIntegrationPublisherResponse(rsp)
+}
+
+// RegisterIntegrationPublisherWithResponse Register or renew a publisher
+//
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher/integrations (the `RegisterIntegrationPublisher` operationId).
+func (c *ClientWithResponses) RegisterIntegrationPublisherWithResponse(ctx context.Context, body RegisterIntegrationPublisherJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterIntegrationPublisherResponse, error) {
+	rsp, err := c.RegisterIntegrationPublisher(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterIntegrationPublisherResponse(rsp)
 }
 
 // InspectPublisherRuntimeWithBodyWithResponse Inspect a publisher process
@@ -31256,6 +33516,8 @@ func (c *ClientWithResponses) MarkSuppliedServiceCertificateInstalledWithRespons
 //
 // Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 //
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+//
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -31272,6 +33534,8 @@ func (c *ClientWithResponses) SelectServiceRunWithBodyWithResponse(ctx context.C
 // SelectServiceRunWithResponse Select a ready service run
 //
 // Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
+//
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
 // `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
 //
@@ -31616,6 +33880,8 @@ func (c *ClientWithResponses) IssueWorkloadServiceClientCertificateWithResponse(
 // SelectWorkloadServiceRunWithResponse Select a service run for a workload
 //
 // Check the workload credential and its current service access, then select a ready run. `pair_ready` appears only when two connections are ready on different live relay services. It provides details for signing a connection request, not access permission or a pair key.
+//
+// For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -32069,6 +34335,258 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReportIntegrationInstallationResponse parses an HTTP response from a ReportIntegrationInstallationWithResponse call
+func ParseReportIntegrationInstallationResponse(rsp *http.Response) (*ReportIntegrationInstallationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReportIntegrationInstallationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest IntegrationReference
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetIntegrationSetupResponse parses an HTTP response from a GetIntegrationSetupWithResponse call
+func ParseGetIntegrationSetupResponse(rsp *http.Response) (*GetIntegrationSetupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetIntegrationSetupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest IntegrationSetup
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveIntegrationResponse parses an HTTP response from a ApproveIntegrationWithResponse call
+func ParseApproveIntegrationResponse(rsp *http.Response) (*ApproveIntegrationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveIntegrationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Integration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListIntegrationsResponse parses an HTTP response from a ListIntegrationsWithResponse call
+func ParseListIntegrationsResponse(rsp *http.Response) (*ListIntegrationsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListIntegrationsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest IntegrationPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateIntegrationResponse parses an HTTP response from a CreateIntegrationWithResponse call
+func ParseCreateIntegrationResponse(rsp *http.Response) (*CreateIntegrationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateIntegrationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Integration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveIntegrationResponse parses an HTTP response from a RemoveIntegrationWithResponse call
+func ParseRemoveIntegrationResponse(rsp *http.Response) (*RemoveIntegrationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveIntegrationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRenameIntegrationResponse parses an HTTP response from a RenameIntegrationWithResponse call
+func ParseRenameIntegrationResponse(rsp *http.Response) (*RenameIntegrationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RenameIntegrationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetIntegrationUseResponse parses an HTTP response from a SetIntegrationUseWithResponse call
+func ParseSetIntegrationUseResponse(rsp *http.Response) (*SetIntegrationUseResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetIntegrationUseResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -33333,6 +35851,35 @@ func ParseRevokePublisherGrantResponse(rsp *http.Response) (*RevokePublisherGran
 	return response, nil
 }
 
+// ParseFinishPublisherActivationResponse parses an HTTP response from a FinishPublisherActivationWithResponse call
+func ParseFinishPublisherActivationResponse(rsp *http.Response) (*FinishPublisherActivationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishPublisherActivationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDeploymentPublisherAssignmentsResponse parses an HTTP response from a GetDeploymentPublisherAssignmentsWithResponse call
 func ParseGetDeploymentPublisherAssignmentsResponse(rsp *http.Response) (*GetDeploymentPublisherAssignmentsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -33477,6 +36024,72 @@ func ParseVerifyDeploymentIdentityResponse(rsp *http.Response) (*VerifyDeploymen
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest DeploymentPublisherVerification
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAssignedEnvironmentResponse parses an HTTP response from a GetAssignedEnvironmentWithResponse call
+func ParseGetAssignedEnvironmentResponse(rsp *http.Response) (*GetAssignedEnvironmentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAssignedEnvironmentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AssignedEnvironment
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRegisterIntegrationPublisherResponse parses an HTTP response from a RegisterIntegrationPublisherWithResponse call
+func ParseRegisterIntegrationPublisherResponse(rsp *http.Response) (*RegisterIntegrationPublisherResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RegisterIntegrationPublisherResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest IntegrationPublisherLease
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -35920,7 +38533,7 @@ type ServerInterface interface {
 	// GetAdminServerStatus Get server status
 	// (GET /v1/admin/status)
 	GetAdminServerStatus(w http.ResponseWriter, r *http.Request)
-	// CompletePreviewBrowserLogin Complete preview sign-in
+	// CompletePreviewBrowserLogin Complete browser sign-in
 	// (GET /v1/browser/callback)
 	CompletePreviewBrowserLogin(w http.ResponseWriter, r *http.Request, params CompletePreviewBrowserLoginParams)
 	// BeginServiceBrowserLogin Sign in to a service
@@ -35947,6 +38560,30 @@ type ServerInterface interface {
 	// GetHealth Check HTTP health
 	// (GET /v1/health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
+	// ReportIntegrationInstallation Report an installation
+	// (POST /v1/integration-setups)
+	ReportIntegrationInstallation(w http.ResponseWriter, r *http.Request)
+	// GetIntegrationSetup Review an installation
+	// (GET /v1/integration-setups/{reference})
+	GetIntegrationSetup(w http.ResponseWriter, r *http.Request, reference string, params GetIntegrationSetupParams)
+	// ApproveIntegration Approve an installation
+	// (POST /v1/integration-setups/{reference})
+	ApproveIntegration(w http.ResponseWriter, r *http.Request, reference string, params ApproveIntegrationParams)
+	// ListIntegrations List integrations
+	// (GET /v1/integrations)
+	ListIntegrations(w http.ResponseWriter, r *http.Request, params ListIntegrationsParams)
+	// CreateIntegration Create an integration
+	// (POST /v1/integrations)
+	CreateIntegration(w http.ResponseWriter, r *http.Request, params CreateIntegrationParams)
+	// RemoveIntegration Remove an integration
+	// (DELETE /v1/integrations/{integration_id})
+	RemoveIntegration(w http.ResponseWriter, r *http.Request, integrationId string, params RemoveIntegrationParams)
+	// RenameIntegration Rename an integration
+	// (PATCH /v1/integrations/{integration_id})
+	RenameIntegration(w http.ResponseWriter, r *http.Request, integrationId string, params RenameIntegrationParams)
+	// SetIntegrationUse Set integration use permission
+	// (PUT /v1/integrations/{integration_id}/use)
+	SetIntegrationUse(w http.ResponseWriter, r *http.Request, integrationId string, params SetIntegrationUseParams)
 	// ListPreviews List your previews
 	// (GET /v1/previews)
 	ListPreviews(w http.ResponseWriter, r *http.Request, params ListPreviewsParams)
@@ -36058,6 +38695,9 @@ type ServerInterface interface {
 	// RevokePublisherGrant Revoke a publisher grant
 	// (DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id})
 	RevokePublisherGrant(w http.ResponseWriter, r *http.Request, publisherIdentityId PublisherIdentityID, grantId ResourceID, params RevokePublisherGrantParams)
+	// FinishPublisherActivation Finish a MicroVM activation
+	// (POST /v1/publisher/activation/finish)
+	FinishPublisherActivation(w http.ResponseWriter, r *http.Request)
 	// GetDeploymentPublisherAssignments Get a publisher's assigned services
 	// (GET /v1/publisher/deployments/assignments)
 	GetDeploymentPublisherAssignments(w http.ResponseWriter, r *http.Request, params GetDeploymentPublisherAssignmentsParams)
@@ -36073,6 +38713,12 @@ type ServerInterface interface {
 	// VerifyDeploymentIdentity Verify a publisher's deployment membership
 	// (POST /v1/publisher/deployments/verify)
 	VerifyDeploymentIdentity(w http.ResponseWriter, r *http.Request)
+	// GetAssignedEnvironment Read an assigned environment
+	// (GET /v1/publisher/environment)
+	GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
+	// RegisterIntegrationPublisher Register or renew a publisher
+	// (POST /v1/publisher/integrations)
+	RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Request)
 	// InspectPublisherRuntime Inspect a publisher process
 	// (POST /v1/publisher/runtimes/{publisher_identity_id}/inspect)
 	InspectPublisherRuntime(w http.ResponseWriter, r *http.Request, publisherIdentityId PublisherIdentityID)
@@ -36652,6 +39298,309 @@ func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReportIntegrationInstallation operation middleware
+func (siw *ServerInterfaceWrapper) ReportIntegrationInstallation(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReportIntegrationInstallation(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetIntegrationSetup operation middleware
+func (siw *ServerInterfaceWrapper) GetIntegrationSetup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "reference" -------------
+	var reference string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "reference", r.PathValue("reference"), &reference, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "reference", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetIntegrationSetupParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetIntegrationSetup(w, r, reference, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveIntegration operation middleware
+func (siw *ServerInterfaceWrapper) ApproveIntegration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "reference" -------------
+	var reference string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "reference", r.PathValue("reference"), &reference, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "reference", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveIntegrationParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveIntegration(w, r, reference, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListIntegrations operation middleware
+func (siw *ServerInterfaceWrapper) ListIntegrations(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListIntegrationsParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListIntegrations(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateIntegration operation middleware
+func (siw *ServerInterfaceWrapper) CreateIntegration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateIntegrationParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateIntegration(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveIntegration operation middleware
+func (siw *ServerInterfaceWrapper) RemoveIntegration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "integration_id" -------------
+	var integrationId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "integration_id", r.PathValue("integration_id"), &integrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "integration_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveIntegrationParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveIntegration(w, r, integrationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameIntegration operation middleware
+func (siw *ServerInterfaceWrapper) RenameIntegration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "integration_id" -------------
+	var integrationId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "integration_id", r.PathValue("integration_id"), &integrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "integration_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RenameIntegrationParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameIntegration(w, r, integrationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetIntegrationUse operation middleware
+func (siw *ServerInterfaceWrapper) SetIntegrationUse(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "integration_id" -------------
+	var integrationId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "integration_id", r.PathValue("integration_id"), &integrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "integration_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetIntegrationUseParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetIntegrationUse(w, r, integrationId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -38469,6 +41418,20 @@ func (siw *ServerInterfaceWrapper) RevokePublisherGrant(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// FinishPublisherActivation operation middleware
+func (siw *ServerInterfaceWrapper) FinishPublisherActivation(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishPublisherActivation(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetDeploymentPublisherAssignments operation middleware
 func (siw *ServerInterfaceWrapper) GetDeploymentPublisherAssignments(w http.ResponseWriter, r *http.Request) {
 
@@ -38549,6 +41512,34 @@ func (siw *ServerInterfaceWrapper) VerifyDeploymentIdentity(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.VerifyDeploymentIdentity(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAssignedEnvironment operation middleware
+func (siw *ServerInterfaceWrapper) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssignedEnvironment(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterIntegrationPublisher operation middleware
+func (siw *ServerInterfaceWrapper) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterIntegrationPublisher(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -40964,6 +43955,17 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/integrations", wrapper.ListIntegrations)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integrations", wrapper.CreateIntegration)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/integrations/{integration_id}", wrapper.RemoveIntegration)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/integrations/{integration_id}", wrapper.RenameIntegration)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/integrations/{integration_id}/use", wrapper.SetIntegrationUse)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integration-setups", wrapper.ReportIntegrationInstallation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/integration-setups/{reference}", wrapper.GetIntegrationSetup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integration-setups/{reference}", wrapper.ApproveIntegration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/integrations", wrapper.RegisterIntegrationPublisher)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/publisher/environment", wrapper.GetAssignedEnvironment)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/activation/finish", wrapper.FinishPublisherActivation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/resolve-source", wrapper.ResolveProjectSource)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.GetProjectConfiguration)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.ApplyProjectConfiguration)

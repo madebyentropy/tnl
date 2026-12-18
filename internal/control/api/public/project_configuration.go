@@ -72,6 +72,8 @@ func projectConfigurationProblem(ctx context.Context, w http.ResponseWriter, ope
 	switch {
 	case errors.Is(err, controlstate.ErrDiscoveryCursor):
 		writeProblem(w, 400, controlv1.InvalidRequest, "invalid discovery cursor")
+	case errors.Is(err, controlstate.ErrIntegrationPending):
+		writeProblem(w, 409, controlv1.Conflict, "approve the integration before pushing this environment")
 	case errors.Is(err, controlstate.ErrWorkloadBinding):
 		writeProblem(w, 400, controlv1.InvalidRequest, "GitHub workload policy requires verified repository and owner IDs; apply from a trusted operator with repository metadata access")
 	case errors.Is(err, controlstate.ErrProjectConfigurationInvalid):
@@ -161,6 +163,7 @@ func (h *handler) ApplyProjectConfiguration(w http.ResponseWriter, r *http.Reque
 		ExpectedRevision    *int64                             `json:"expected_revision,string"`
 		Configuration       *controlstate.ProjectConfiguration `json:"configuration"`
 		Deployment          string                             `json:"deployment"`
+		Via                 string                             `json:"via"`
 		ServiceDeclarations map[string]string                  `json:"service_declarations"`
 	}
 	err := decodeJSONLimited(w, r, &body, 4<<20)
@@ -176,7 +179,12 @@ func (h *handler) ApplyProjectConfiguration(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	result, err := store.ApplyProjectConfiguration(r.Context(), controlstate.ApplyProjectConfigurationRequest{Deployment: body.Deployment, ServiceDeclarations: body.ServiceDeclarations, TeamID: body.TeamID, ProjectKey: project, Source: body.Source, ProjectLabel: body.ProjectLabel, ActorID: actor, ExpectedRevision: *body.ExpectedRevision, Configuration: *body.Configuration, DNSAutomation: h.config.DNSAutomation, TrafficDefaults: h.config.TrafficDefaults, TrafficCeiling: h.config.TrafficCeiling, Now: time.Now()})
+	result, err := store.ApplyProjectConfiguration(r.Context(), controlstate.ApplyProjectConfigurationRequest{
+		Deployment: body.Deployment, Via: body.Via, ServiceDeclarations: body.ServiceDeclarations,
+		TeamID: body.TeamID, ProjectKey: project, Source: body.Source, ProjectLabel: body.ProjectLabel,
+		ActorID: actor, ExpectedRevision: *body.ExpectedRevision, Configuration: *body.Configuration,
+		DNSAutomation: h.config.DNSAutomation, TrafficDefaults: h.config.TrafficDefaults, TrafficCeiling: h.config.TrafficCeiling, Now: time.Now(),
+	})
 	if err != nil {
 		projectConfigurationProblem(r.Context(), w, "apply project configuration", err)
 		return

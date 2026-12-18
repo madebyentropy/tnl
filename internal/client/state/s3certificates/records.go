@@ -22,15 +22,22 @@ type store struct {
 	bucket string
 }
 
-func New(cfg aws.Config, bucket, endpoint string) (certificatestore.Records, error) {
-	if bucket == "" || strings.ContainsAny(bucket, " /:\\") || cfg.Region == "" {
-		return nil, errors.New("certificate bucket and region required")
+func Validate(bucket, region, endpoint string) error {
+	if bucket == "" || strings.ContainsAny(bucket, " /:\\") || region == "" {
+		return errors.New("certificate bucket and region required")
 	}
 	if endpoint != "" {
 		u, err := url.Parse(endpoint)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return nil, errors.New("expected HTTPS certificate store endpoint")
+			return errors.New("expected HTTPS certificate store endpoint")
 		}
+	}
+	return nil
+}
+
+func New(cfg aws.Config, bucket, endpoint string) (certificatestore.Records, error) {
+	if err := Validate(bucket, cfg.Region, endpoint); err != nil {
+		return nil, err
 	}
 	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
 		o.ClientLogMode = 0

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	awsstack "github.com/madebyentropy/tnl/deploy/aws"
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	"github.com/madebyentropy/tnl/internal/control/oidc"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
@@ -19,6 +20,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/integrationproof"
 	"github.com/madebyentropy/tnl/internal/serverhttp"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -56,6 +58,9 @@ type Config struct {
 	Route53CredentialsReadiness       func(context.Context) error
 	ControlReadiness                  func() error
 	AcceptingNewWork                  func() bool
+	DispatchMicroVM                   func(context.Context, controlstate.MicroVMDemand) error
+	IntegrationAWS                    integrationproof.AWSVerifier
+	AWSIntegrations                   awsstack.Catalog
 	IngressReadiness                  func() error
 	RelayReadiness                    func() error
 }
@@ -129,6 +134,7 @@ type handler struct {
 	authorizer        controlSessionAuthorizer
 	webhookCatalog    *webhooks.Catalog
 	shareWebsiteAuth  serverhttp.BearerSecrets
+	integrationChecks chan struct{}
 }
 
 var _ controlv1.ServerInterface = (*handler)(nil)
@@ -151,7 +157,7 @@ func NewHandler(
 	}
 	cfg.TrafficDefaults.RatePer = cfg.TrafficDefaults.Period()
 	cfg.TrafficCeiling.RatePer = cfg.TrafficCeiling.Period()
-	h := &handler{dependencies: stores, config: cfg, admin: stores.Admin, readiness: readiness,
+	h := &handler{dependencies: stores, config: cfg, admin: stores.Admin, readiness: readiness, integrationChecks: make(chan struct{}, 32),
 		previews: stores.Previews, previewTeamAccess: stores.PreviewTeamAccess,
 		browserAccess: stores.BrowserAccess, shares: stores.Shares, shareAccess: stores.ShareAccess,
 		feedback: stores.Feedback, guests: stores.Guests}
@@ -205,6 +211,8 @@ func NewHandler(
 		BaseRouter: portableCORSRouter(mux), ErrorHandlerFunc: parameterError,
 		Middlewares: []controlv1.MiddlewareFunc{publisherRequestSourceMiddleware},
 	})
+	mux.HandleFunc("GET /setup/{provider}/{reference}", h.integrationSetupPage)
+	mux.HandleFunc("POST /setup/{provider}/{reference}", h.integrationSetupPage)
 	mux.HandleFunc("/", notFound)
 	return mux, nil
 }

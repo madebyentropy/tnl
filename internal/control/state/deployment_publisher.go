@@ -488,6 +488,10 @@ func listDeploymentPublisherStatus(ctx context.Context, tx pgx.Tx, team, project
 }
 
 func (d *Database) removeDeploymentPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, deployment string, now time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE control.integration_assignments SET revoked_at=$2
+		WHERE environment_id=$1 AND revoked_at IS NULL`, deployment, now); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT allocation.service_id FROM control.publisher_namespace_allocations allocation JOIN control.services service ON service.id=allocation.service_id WHERE allocation.deployment_id=$1 AND service.deleted_at IS NULL ORDER BY allocation.service_id`, deployment)
 	if err != nil {
 		return err

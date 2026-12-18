@@ -43,6 +43,7 @@ type cli struct {
 	Init        initCommand
 	Apply       applyCommand
 	Deployment  deploymentCommand
+	Integration integrationCommand
 	Generate    generateCommand
 	Check       struct{}
 	Audit       auditCommand
@@ -533,7 +534,7 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 	}
 	ctx, finishCommand := observability.ClientCommand(ctx, parsedCommand)
 	defer func() { finishCommand(result) }()
-	if flags.Publish.Install || flags.Publisher.Serve.Install || flags.Connect.Start.Install {
+	if flags.Publish.Install || flags.Publisher.Serve.Install || flags.Integration.Run.Install || flags.Connect.Start.Install {
 		var finishInstall func(error)
 		ctx, finishInstall = observability.ClientOperation(ctx, "client.install")
 		defer func() { finishInstall(result) }()
@@ -638,6 +639,10 @@ func commandObservabilityRole(command string, flags cli) observability.Role {
 		if !flags.Publisher.Serve.Background && !flags.Publisher.Serve.Install {
 			return observability.RolePublisher
 		}
+	case "integration run <name>":
+		if !flags.Integration.Run.Install {
+			return observability.RolePublisher
+		}
 	case "runtime serve", "service serve":
 		return observability.RolePublisher
 	}
@@ -665,7 +670,7 @@ func commandFailureReason(command string) failure.Reason {
 		return failure.TunnelUnavailable
 	case strings.HasPrefix(command, "tnl connect"):
 		return failure.TunnelUnavailable
-	case strings.HasPrefix(command, "tnl team "):
+	case strings.HasPrefix(command, "tnl team "), strings.HasPrefix(command, "tnl integration "):
 		return failure.TeamUnavailable
 	case strings.HasPrefix(command, "tnl domain "):
 		return failure.DomainUnavailable

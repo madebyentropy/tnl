@@ -26,6 +26,10 @@ import (
 
 var ErrServiceConnection = errors.New("service: authenticated connection is unavailable")
 
+// selection can spend a minute waiting for a cold publisher. leave the
+// normal thirty seconds for peer preparation, bounded by the caller.
+const connectorSetupTimeout = time.Minute + 30*time.Second
+
 // CleanupError distinguishes a failed resource close from the operation that
 // stopped the connector. callers retain both through normal error unwrapping.
 type CleanupError struct{ Err error }
@@ -159,7 +163,7 @@ func serveConnections(ctx context.Context, config Config, consume connectionCons
 			result = errors.Join(result, &CleanupError{Err: err})
 		}
 	}()
-	setup, stop := context.WithTimeout(startup, 30*time.Second)
+	setup, stop := context.WithTimeout(startup, connectorSetupTimeout)
 	defer stop()
 	signer, err := config.Control.ConnectorSigner(setup, config.IdentityID)
 	if err != nil {

@@ -3,10 +3,8 @@ package state
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 )
@@ -22,14 +20,15 @@ func TestIntegrationDeploymentConfigurationRevisionIsIsolated(t *testing.T) {
 			"stage":    {Protocol: "postgres", Target: "staging.internal:5432"},
 		},
 	}
+	host := pairPublicationHost(t, d, &r)
 	production := projectServiceSelection(r, "production", "database")
-	first, err := d.ApplyProjectConfiguration(ctx, production)
+	first, err := d.PushEnvironment(ctx, production)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r = projectServiceSelection(r, "staging", "stage")
 	r.ExpectedRevision = first.Revision
-	project, err := d.ApplyProjectConfiguration(ctx, r)
+	project, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,53 +36,46 @@ func TestIntegrationDeploymentConfigurationRevisionIsIsolated(t *testing.T) {
 	if err != nil || len(declarations) != 2 || declarations[0].Name != "database" || declarations[0].Protocol != "postgres" || declarations[1].Name != "stage" || declarations[1].Protocol != "postgres" {
 		t.Fatal("logical declarations lost service names or protocols", declarations, err)
 	}
-	replicas := map[string]enrolledDeploymentReplica{}
-	for _, name := range []string{"production", "staging"} {
-		enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, name, r.ActorID, 1, time.Hour, now)
-		if err != nil {
-			t.Fatal(err)
+	publishers := []PublisherAccess{host.access(t, d, production, false), host.access(t, d, r, false)}
+	var initial []AssignedEnvironment
+	for _, p := range publishers {
+		env, err := d.AssignedEnvironment(ctx, p.Token, now)
+		if err != nil || len(env.Services) != 1 {
+			t.Fatal("expected one assigned service", err)
 		}
-		replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-		replicas[name] = replica
-		if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, replica.lease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now); err != nil {
-			t.Fatal(err)
-		}
+		initial = append(initial, env)
 	}
+	if initial[0].Name != "production" || initial[1].Name != "staging" || initial[0].AssignmentID == initial[1].AssignmentID {
+		t.Fatal("environments did not receive independent assignments")
+	}
+	previous := project
 	r.ExpectedRevision = project.Revision
 	stage := r.Configuration.Services["stage"]
 	stage.Target = "new-staging.internal:5432"
 	r.Configuration.Services["stage"] = stage
-	project, err = d.ApplyProjectConfiguration(ctx, r)
-	if err != nil {
-		t.Fatal(err)
+	project, err = d.PushEnvironment(ctx, r)
+	if err != nil || project.ConfigurationHash == previous.ConfigurationHash {
+		t.Fatal("staging retained its configuration hash", err)
 	}
-	for _, name := range []string{"production", "staging"} {
-		replica := replicas[name]
-		current, err := d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now)
-		if err != nil {
-			t.Fatal(err)
+	for i, p := range publishers {
+		before := initial[i]
+		current, err := d.AssignedEnvironment(ctx, p.Token, now)
+		if err != nil || current.AssignmentID != before.AssignmentID || current.EnvironmentID != before.EnvironmentID {
+			t.Fatal("staging update replaced an assignment", err)
 		}
-		if name == "production" {
-			if !reflect.DeepEqual(current, replica.assignments) {
-				t.Fatal("staging update changed production assignments or acknowledgement facts", current)
+		if before.Name == "production" {
+			if !reflect.DeepEqual(current, before) {
+				t.Fatal("staging update changed production assignments", current)
 			}
-			if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, replica.lease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now); err != nil {
-				t.Fatal("staging invalidated production acknowledgement", err)
-			}
-		} else {
-			if current.Revision != replica.assignments.Revision+1 || current.ConfigurationHash == replica.assignments.ConfigurationHash || len(current.Services) != 1 || current.Services[0].Configuration.Target != stage.Target {
-				t.Fatal("staging retained old targets or configuration facts", current)
-			}
-			if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, replica.lease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now); !errors.Is(err, ErrProjectConfigurationStale) {
-				t.Fatal("staging accepted an old acknowledgement", err)
-			}
+		} else if current.Revision != before.Revision+1 || len(current.Services) != 1 || current.Services[0].Configuration.Target != stage.Target {
+			t.Fatal("staging retained old targets or configuration facts", current)
 		}
 		var ciphertext []byte
-		if err = d.pool.QueryRow(ctx, `SELECT configuration_ciphertext FROM control.deployments WHERE id=$1`, replica.member.DeploymentID).Scan(&ciphertext); err != nil || len(ciphertext) == 0 || bytes.Contains(ciphertext, []byte("internal:5432")) {
+		if err = d.pool.QueryRow(ctx, `SELECT configuration_ciphertext FROM control.deployments WHERE id=$1`, current.EnvironmentID).Scan(&ciphertext); err != nil || len(ciphertext) == 0 || bytes.Contains(ciphertext, []byte("internal:5432")) {
 			t.Fatal("deployment targets were not encrypted", err)
 		}
 		for _, service := range project.Services {
-			if service.Deployment == name && service.DesiredRevision != current.Revision {
+			if service.Deployment == current.Name && service.DesiredRevision != current.Revision {
 				t.Fatal("service used another deployment's revision", service)
 			}
 		}

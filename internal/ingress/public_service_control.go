@@ -9,11 +9,29 @@ import (
 
 type PublicServiceControl interface {
 	ServiceRoutingClient
+	RequestHTTPActivation(context.Context, string, ingressv1.HTTPActivationRequest) (draining bool, err error)
 	AdmitPublicServiceVisitor(context.Context, string, ingressv1.PublicServiceVisitorClaim) (ingressv1.PublicServiceVisitorAdmission, error)
 	PublicServiceVisitorStatus(context.Context, string, ingressv1.PublicServiceVisitorLookup) (ingressv1.PublicServiceVisitorStatus, error)
 	ClosePublicServiceVisitor(context.Context, string, ingressv1.PublicServiceVisitorLookup) error
 	PromotePublicServiceVisitor(context.Context, string, ingressv1.PublicServiceVisitorLookup) error
 	ClosedServiceRuns(context.Context, string, ingressv1.ServiceRunClosureLookup) (ingressv1.ServiceRunClosures, error)
+}
+
+func (c *HTTPControlClient) RequestHTTPActivation(ctx context.Context, id string, body ingressv1.HTTPActivationRequest) (bool, error) {
+	response, err := c.client.RequestHTTPActivationWithResponse(ctx, id, body)
+	if err != nil {
+		return false, err
+	}
+	if response == nil {
+		return false, ingressHTTPProblem(0, nil)
+	}
+	if response.StatusCode() == http.StatusAccepted {
+		return true, nil
+	}
+	if response.StatusCode() != http.StatusNoContent {
+		return false, ingressHTTPProblem(response.StatusCode(), response.ApplicationproblemJSONDefault)
+	}
+	return false, nil
 }
 
 func (c *HTTPControlClient) ClosedServiceRuns(ctx context.Context, id string, body ingressv1.ServiceRunClosureLookup) (ingressv1.ServiceRunClosures, error) {

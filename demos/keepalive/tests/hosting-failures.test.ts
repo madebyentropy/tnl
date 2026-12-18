@@ -82,7 +82,7 @@ async function workerFixture(
   });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(null, { status: 503 })),
+    vi.fn(async () => new Response(null, { status: 403 })),
   );
   const host = {
     origin: `https://p-${"a".repeat(26)}.${HOST_PARENT}`,
@@ -94,11 +94,11 @@ async function workerFixture(
   const close = vi.fn(async () => {
     if (cleanupFails) throw new Error("secret cleanup");
   });
-  vi.mocked(startPublisher).mockImplementation(async (_config, enrollment, _handler, signal) => {
+  vi.mocked(startPublisher).mockImplementation(async (_config, authorize, _handler, signal) => {
     if (stage === "publisher_start") throw new Error("secret startup");
     if (stage === "enrollment") {
       try {
-        await enrollment(signal);
+        await authorize("signed registration", signal);
       } catch (cause) {
         throw new Error("secret SDK wrapper", { cause });
       }
@@ -137,6 +137,8 @@ async function workerFixture(
         files: new Map(assets.map(({ path }) => [path, new TextEncoder().encode("ok").buffer])),
         config: {
           controlURL: "https://control.tnl.dev",
+          project: "team/site",
+          reference: `setup_${"A".repeat(22)}`,
           siteOrigin: "https://keepthisalive.com",
           startHost: "start.keepthisalive.com",
         },

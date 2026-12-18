@@ -30,8 +30,7 @@ test("concurrent deployments capture private Go instances and restore the global
     readonly exited = Promise.withResolvers<void>();
     readonly bridge = {
       createDeployment: vi.fn(),
-      publish: vi.fn(),
-      enrollPublisher: vi.fn(),
+      openPublisher: vi.fn(),
       close: vi.fn(async () => this.exited.resolve()),
     };
     constructor() {

@@ -41,7 +41,10 @@ type cli struct {
 	NoProgress  bool   `name:"no-progress" help:"Do not show terminal progress."`
 	NoTelemetry bool   `name:"no-telemetry" env:"TNL_NO_TELEMETRY" help:"Disable pseudonymous usage telemetry."`
 	Init        initCommand
-	Apply       applyCommand
+	Add         addCommand
+	Diff        environmentDiffCommand
+	Push        environmentChangeCommand
+	Verify      verifyCommand
 	Deployment  deploymentCommand
 	Integration integrationCommand
 	Generate    generateCommand
@@ -534,14 +537,14 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 	}
 	ctx, finishCommand := observability.ClientCommand(ctx, parsedCommand)
 	defer func() { finishCommand(result) }()
-	if flags.Publish.Install || flags.Publisher.Serve.Install || flags.Integration.Run.Install || flags.Connect.Start.Install {
+	if flags.Publish.Install || flags.Publisher.Serve.Install || flags.Connect.Start.Install {
 		var finishInstall func(error)
 		ctx, finishInstall = observability.ClientOperation(ctx, "client.install")
 		defer func() { finishInstall(result) }()
 	}
 	telemetryCommand, telemetryAction, tracked := selectedTelemetryCommand(parsed)
 	serving := parsedCommand == "runtime publisher" || parsedCommand == "runtime serve" || parsedCommand == "runtime connections serve" || parsedCommand == "service serve" || parsedCommand == "publisher serve" || parsedCommand == "publish <service-or-target>" || parsedCommand == "connect start <name>"
-	launcher := flags.Publish.Background || flags.Connect.Start.Background || flags.Publisher.Serve.Background
+	launcher := flags.Publish.Background || flags.Connect.Start.Background
 	if launcher {
 		// only the launched serving process opens telemetry state.
 		tracked, serving = false, false
@@ -569,10 +572,11 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 		disabled = flags.NoTelemetry || !collector.Enabled()
 	}
 	flags.Publish.TelemetryDisabled = flags.NoTelemetry || flags.Publish.Install && disabled
+	flags.Publisher.Serve.telemetryDisabled = disabled
+	flags.Publisher.Serve.telemetry = collector
 	flags.Connect.Start.telemetryDisabled = flags.NoTelemetry || flags.Connect.Start.Install && disabled
-	flags.Publisher.Serve.telemetryDisabled = flags.NoTelemetry || flags.Publisher.Serve.Install && disabled
 	flags.Publish.telemetry, flags.Connect.Start.telemetry = collector, collector
-	flags.Publisher.Serve.telemetry, flags.Service.Serve.telemetry = collector, collector
+	flags.Service.Serve.telemetry = collector
 	flags.Runtime.Serve.telemetry, flags.Runtime.Connections.telemetry = collector, collector
 	flags.Runtime.Publisher.telemetry = collector
 	flags.Runtime.Connections.disabled = flags.NoTelemetry
@@ -588,7 +592,7 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 		}()
 	}
 	call := commandCall{ctx: ctx, command: parsed, started: func() { failureStage = telemetryv1.Command }}
-	if parsedCommand == "publisher serve" || parsedCommand == "connect start <name>" || parsedCommand == "publish <service-or-target>" {
+	if parsedCommand == "connect start <name>" || parsedCommand == "publish <service-or-target>" {
 		return handle(call)
 	}
 	if projectSensitiveCommand(parsedCommand) {
@@ -603,6 +607,15 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 
 func (a *commandApp) loadCommandProject(ctx context.Context, parsed *cobra.Command) (projectConfiguration, error) {
 	flags, id := a.flags, commandID(parsed)
+	// delivery is chosen before login. local generation needs only the
+	// team's name and control URL, never a persisted worktree identity.
+	if id == "integration create <name>" {
+		project, err := loadProjectConfigurationWithSalt(ctx, *flags, [32]byte{})
+		if err != nil {
+			return projectConfiguration{}, err
+		}
+		return project, applyProjectCommandContext(id, project, flags)
+	}
 	if strings.HasPrefix(id, "alias ") {
 		selection, _, err := selectProjectConfiguration(ctx, *flags)
 		if err != nil {
@@ -636,11 +649,7 @@ func commandObservabilityRole(command string, flags cli) observability.Role {
 			return observability.RolePublisher
 		}
 	case "publisher serve":
-		if !flags.Publisher.Serve.Background && !flags.Publisher.Serve.Install {
-			return observability.RolePublisher
-		}
-	case "integration run <name>":
-		if !flags.Integration.Run.Install {
+		if !flags.Publisher.Serve.Install {
 			return observability.RolePublisher
 		}
 	case "runtime serve", "service serve":
@@ -666,7 +675,11 @@ func commandFailureReason(command string) failure.Reason {
 		return failure.ClientStateUnavailable
 	case strings.HasPrefix(command, "tnl auth "):
 		return failure.Authentication
-	case strings.HasPrefix(command, "tnl publish"):
+	case command == "tnl publisher status", command == "tnl publisher unpair":
+		return failure.ClientStateUnavailable
+	case command == "tnl publisher pair":
+		return failure.TeamUnavailable
+	case command == "tnl publish", command == "tnl publisher serve":
 		return failure.TunnelUnavailable
 	case strings.HasPrefix(command, "tnl connect"):
 		return failure.TunnelUnavailable
@@ -676,7 +689,7 @@ func commandFailureReason(command string) failure.Reason {
 		return failure.DomainUnavailable
 	case strings.HasPrefix(command, "tnl url "):
 		return failure.ServerConflict
-	case strings.HasPrefix(command, "tnl deployment "):
+	case strings.HasPrefix(command, "tnl environment "), command == "tnl push", command == "tnl diff":
 		return failure.ServerConflict
 	case command == "tnl share", strings.HasPrefix(command, "tnl share "), strings.HasPrefix(command, "tnl feedback "):
 		return failure.ServerConflict
@@ -707,8 +720,6 @@ func canonicalParsedCommand(command string) string {
 		return "auth login"
 	case "publish":
 		return "publish <service-or-target>"
-	case "publisher enroll":
-		return "publisher enroll <service-or-address>"
 	case "share link create":
 		return "share link create <url>"
 	case "share team create":

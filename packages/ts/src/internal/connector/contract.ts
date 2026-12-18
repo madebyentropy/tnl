@@ -3,6 +3,7 @@ import * as z from "zod";
 import { projectRuntimeSchema } from "../project/runtime.js";
 import { deadlineSchema, digestSchema, pathTextSchema } from "../values.js";
 import { connectionSnapshotSchema } from "./snapshot.js";
+import { publisherSchema } from "./selection.js";
 
 const assertionDeadlineSchema = deadlineSchema.refine(
   (value) => value <= Date.now() + 12 * 3600_000 + 60_000,
@@ -55,5 +56,6 @@ export const connectionHandleSchema = z.strictObject({
   expires_at: deadlineSchema,
   executable: z.unknown().nonoptional(),
   workload: z.unknown().optional(),
+  publisher: publisherSchema.exactOptional(),
   team_id: z.unknown().optional(),
 });

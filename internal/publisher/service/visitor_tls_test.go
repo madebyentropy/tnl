@@ -5,7 +5,37 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
+
+func TestDatabaseConnectorHostnameRequiresApprovedWildcard(t *testing.T) {
+	cfg, control := lifecycleFixture(t)
+	approved, err := control.GetPublisherService(t.Context(), cfg.ServiceID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const hostname = "orders.production.shop.example.test"
+	preparation := control.prep
+	approved.Endpoint.Hostname, preparation.Hostname = hostname, hostname
+	for _, protocol := range []controlv1.ServiceProtocol{controlv1.Postgres, controlv1.Mysql, controlv1.Tcp} {
+		approved.Protocol = protocol
+		for _, identifier := range []string{hostname, "*.production.shop.example.test"} {
+			preparation.CertificatePlan.Identifiers = []string{identifier}
+			prepared, err := newManagedPrepared(preparation, approved, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if identifier != hostname && protocol != controlv1.Tcp {
+				want = "127-" + hostname
+			}
+			if prepared.connectorHostname != want || prepared.managedHostname != hostname {
+				t.Fatal(protocol, identifier, prepared.connectorHostname)
+			}
+		}
+	}
+}
 
 func TestServiceVisitorTLSUsesTheCapturedRequirement(t *testing.T) {
 	for _, required := range []bool{false, true} {

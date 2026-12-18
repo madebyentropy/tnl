@@ -5,9 +5,6 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationDeploymentPublisherRevocationAllowsSiblingRunProgress(t *testing.T) {
@@ -18,23 +15,16 @@ func TestIntegrationDeploymentPublisherRevocationAllowsSiblingRunProgress(t *tes
 			project := appliedProjectRequest(t, d, now)
 			project.TeamID, project.ActorID, project.ProjectKey = reporting.service.TeamID, actor, "revocation-progress"
 			project = selectedProjectRequest(project, "production")
-			if _, err := d.ApplyProjectConfiguration(t.Context(), project); err != nil {
+			host := pairPublicationHost(t, d, &project)
+			if _, err := d.PushEnvironment(t.Context(), project); err != nil {
 				t.Fatal(err)
 			}
 			scope := DeploymentScope{TeamID: project.TeamID, ProjectKey: project.ProjectKey, ActorID: actor}
-			enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), CreateDeploymentPublisherEnrollmentRequest{
-				DeploymentScope: scope, Selector: "production", Services: []string{"web"},
-				IdempotencyKey: "revocation-progress", MaxMembers: 1, Lifetime: time.Hour, Now: now,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			replica := enrollAppliedDeployment(t, d, project, enrollment, now)
-			if len(replica.assignments.Services) != 1 {
+			access, env := host.assigned(t, d, project, false)
+			if len(env.Services) != 1 {
 				t.Fatal("fixture did not capture exactly one target service")
 			}
-			assignment := replica.assignments.Services[0]
-			access := deploymentAssignmentAccess(t, d, replica, assignment, now)
+			assignment := env.Services[0]
 			service, err := d.GetService(t.Context(), assignment.ServiceID, actor)
 			if err != nil {
 				t.Fatal(err)
@@ -56,34 +46,18 @@ func TestIntegrationDeploymentPublisherRevocationAllowsSiblingRunProgress(t *tes
 				}
 				management := managementAccess(t, d, credential, private, now)
 				scope.ActorID, scope.AccessToken = "untrusted-actor", management.Token
-				managerService, err := d.CreateServiceAt(t.Context(), project.TeamID, actor, "manager-live", "manager-live",
-					ServicePlacement{}, now, ServiceMetadata{}, &ProjectServiceConfiguration{Target: "localhost:3000"})
+				managed := project
+				managed.ProjectKey = "manager-live"
+				applied, err := d.PushEnvironment(t.Context(), managed)
 				if err != nil {
 					t.Fatal(err)
 				}
-				member, err := controlstatedb.New(d.pool).GetTeamActorContext(t.Context(),
-					controlstatedb.GetTeamActorContextParams{TeamID: project.TeamID, IdentityID: actor})
+				publication := host.access(t, d, managed, false)
+				service, err := d.GetServiceForPublisher(t.Context(), applied.Services[0].ServiceID, publication.PublisherIdentity, now)
 				if err != nil {
 					t.Fatal(err)
 				}
-				grant, err := d.CreatePublisherGrant(t.Context(), CreatePublisherGrantRequest{
-					PublisherIdentityID: credential.ClientID,
-					Scope:               PublisherScope{TeamID: project.TeamID, Kind: "service", ServiceID: managerService.ID},
-					EditorID:            actor, EditorMembershipID: member.ActorMembershipID,
-					PolicyRevision: uint64(member.PolicyRevision), Now: now,
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				proof, err := publisherproof.Sign(credential.ClientID, credential.KeyID, grant, publisherTestAudience, private, now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				publication, err := d.ExchangePublisherAssertion(t.Context(), credential.ClientID, grant, publisherTestAudience, proof, "", now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				managerRun := servicePublicationFixture{database: d, now: now, service: managerService,
+				managerRun := servicePublicationFixture{database: d, now: now, service: service,
 					publisher: publication.PublisherIdentity, leases: reporting.leases}
 				managerRun.start(t, "manager-independent-publication", now)
 				continuing = append(continuing, readyPublisherAuditFixture(t, managerRun))
@@ -115,8 +89,11 @@ func TestIntegrationDeploymentPublisherRevocationAllowsSiblingRunProgress(t *tes
 			auditPID := waitForPostgresBlock(t, ctx, d, gatePID, audited)
 			revoked := make(chan error, 1)
 			workers.Go(func() {
-				revoked <- caller.RevokeDeploymentPublisher(ctx, scope, enrollment.DeploymentID,
-					replica.member.PublisherIdentityID, now)
+				if scope.AccessToken != "" {
+					revoked <- caller.DeleteDeployment(ctx, scope, env.EnvironmentID, env.Revision, now)
+				} else {
+					revoked <- caller.RevokePublisherIdentity(ctx, scope.TeamID, access.ID, actor, now)
+				}
 			})
 			revokePID := waitForSiblingRevocationBlock(t, ctx, d, gatePID, auditPID, revoked)
 			for _, live := range continuing {
@@ -151,8 +128,8 @@ func TestIntegrationDeploymentPublisherRevocationAllowsSiblingRunProgress(t *tes
 			if err := awaitIntegrationResult(t, ctx, revoked); err != nil {
 				t.Fatal("deployment revocation failed after its audit wait", err)
 			}
-			if _, err := caller.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
-				t.Fatal("deployment revocation retained its publisher lease", err)
+			if _, err := caller.AssignedEnvironment(ctx, access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
+				t.Fatal("revocation retained access to the environment", err)
 			}
 			if err := caller.AuthorizeConnectorPeerWatch(ctx, target.service.ID, target.run.RunID,
 				target.run.RunNumber, target.run.Token, now); !errors.Is(err, ErrServiceAccess) {

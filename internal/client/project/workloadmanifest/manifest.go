@@ -60,7 +60,10 @@ func Generate(c config.Project, source clientproject.SourceIdentity) ([]byte, er
 	if c.Team != nil {
 		m.Team = *c.Team
 	}
-	var err error
+	protocols, err := c.ServiceProtocols()
+	if err != nil {
+		return nil, err
+	}
 	m.Server, err = clientstate.CanonicalServer(m.Server)
 	if err != nil {
 		return nil, err
@@ -74,7 +77,10 @@ func Generate(c config.Project, source clientproject.SourceIdentity) ([]byte, er
 		slices.Sort(services)
 		m.Workloads[name] = Workload{Deployment: p.Deployment, Provider: p.Provider(), Services: services, MaxDurationSeconds: int(p.DurationLimit().Seconds()), Acquisition: a}
 		for _, key := range services {
-			m.Services[key] = config.DeclaredProtocol(c.Services[key])
+			if _, found := c.Environments[p.Deployment].Services[key]; !found {
+				return nil, ErrInvalid
+			}
+			m.Services[key] = protocols[key]
 		}
 	}
 	if err = m.Validate(); err != nil {

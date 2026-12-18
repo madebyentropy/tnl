@@ -1,5 +1,35 @@
 # Deploy Keepalive
 
+## Pair the signing host
+
+Create the team's `keepalive` host integration. On the machine that will
+sign browser registrations, run:
+
+```sh
+tnl publisher pair keepalive --team keepalive
+```
+
+Approve the displayed fingerprint. From `demos/keepalive`, run
+`tnl push prod --team keepalive`. Keep this environment dedicated to
+Keepalive: the host authorizes every HTTP app binding in it.
+
+Set `AUTHORIZER_TOKEN` to the same random base64url secret (32–128
+characters) on the signing host and in the Worker's secrets. Run the
+authorizer as the paired user from the repository root, with `PROJECT`
+set to the `TEAM/PROJECT` selector in `wrangler.jsonc`:
+
+```sh
+mise exec -- go run ./demos/keepalive/authorizer -project "$PROJECT"
+```
+
+Forward the HTTPS `POST /authorize` path to `127.0.0.1:8091`. Set the
+Worker's `AUTHORIZER_ORIGIN` to that HTTPS origin and `INSTALLATION_REFERENCE`
+to the printed reference. Check that `CONTROL_URL` and `PROJECT` match
+the host's startup line. Set these bindings in the deployment configuration
+before deploying. Keep the installation key on the signing host.
+
+## Deploy the Worker
+
 From the repository root:
 
 ```sh
@@ -7,8 +37,7 @@ mise exec -- task js:keepalive:deploy
 ```
 
 This builds the site and deploys it directly to `keepthisalive.com` and
-`start.keepthisalive.com`. Wrangler uses the production deployment ID in
-`wrangler.jsonc` and keeps the existing Worker secret.
+`start.keepthisalive.com`.
 
 If the fleet is empty, open [start.keepthisalive.com](https://start.keepthisalive.com)
 and click **start hosting**. Use the same Chrome profile to reuse the seed's
@@ -18,28 +47,17 @@ The Worker only serves files from hosts on its own release. After a deploy or
 rollback, start a fresh tab from the matching start page if no matching host is
 serving. An old hosting tab cannot seed a different release.
 
-## Rotate the Worker credential
+## Restart the signing host
 
-From `demos/keepalive`, use the following commands. The credential
-can enroll browsers for one service on one deployment. It expires after 30
-days; rotate around day 25. Keep the name and request ID for retries.
+The Worker checks the empty fleet or a donor invitation. The host records
+the admitted process key, release, origin, inviter and deadline in memory.
+It must recognize that turn to sign each renewal. Run one authorizer per
+fleet. A restart loses those admissions; start a new turn from the start
+page once the old fleet stops serving. Use `tnl integration publishers
+keepalive --team keepalive` to check the live processes.
 
-```sh
-name="keepalive-prod-$(date -u +%Y%m%d%H%M%S)"
-request_id=$(uuidgen)
-(
-  set -eu
-  set +x
-  deployment=$(tnl deployment show prod --team keepalive --output json | jq -er .id)
-  secret=$(tnl auth credential create "$name" --team keepalive \
-    --deployment-id "$deployment" --manage production \
-    --expires-in 720h --idempotency-key "$request_id")
-  printf '%s' "$secret" | mise exec -- wrangler secret put DEPLOYMENT_CREDENTIAL --config wrangler.jsonc
-)
-```
-
-Once a new volunteer enrolls and serves, revoke the old Worker identity with
-`tnl publisher revoke OLD_PUBLISHER_ID --team keepalive`.
+To rotate `AUTHORIZER_TOKEN`, update the Worker secret and restart the
+authorizer with the matching value. Plan for the same restart procedure.
 
 ## Load tests
 
@@ -93,7 +111,7 @@ the publishers after upgrading control and publisher binaries.
 
 Use the regular production fleet for approved load tests. Start hosts at
 `https://start.keepthisalive.com`; readers load `https://keepthisalive.com`
-or an exact active publisher URL under `prod.hosts.keepthisalive.com`.
+or an exact active publisher URL under `publishers.site.prod.hosts.keepthisalive.com`.
 Loading the static start page alone does not exercise tnl forwarding.
 Use a separate backend for saturation or server-process fault tests.
 See [load checks](tests/readme.md#reader-and-connection-load).

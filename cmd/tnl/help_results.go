@@ -11,12 +11,30 @@ func commandHelpConstraints(cmd *cobra.Command) []string {
 		"Foreground supports human or NDJSON. Background supports human or JSON.",
 		"--install requires a configured service and human output. It keeps its definition across restarts.",
 		"--system, --service-name, --system-state-dir, and --server-ca-file require --install.",
-		"--bg cannot read an enrollment key from stdin. Use --publisher-identity or --publisher-credential-file.",
 	}
 }
 
 func commandResultHelp(cmd *cobra.Command) []helpResult {
 	switch selectedPath(cmd) {
+	case "publisher pair":
+		return []helpResult{{Format: "json", Stdout: "The installation and its setup URL.", Stderr: "Diagnostics.",
+			Fields: []string{"name", "team", "server", "registration", "fingerprint", "setup"}, Ends: "After saving the installation locally.",
+			Proves: "The setup request was recorded. A team administrator must approve it before publication."}}
+	case "publisher serve":
+		return []helpResult{
+			{Mode: "foreground", Format: "human", Stderr: "Approval, assignment and readiness updates.",
+				Ends: "When the publisher stops.", Proves: "Ready services can receive visitors. Target sign-in is separate."},
+			{Mode: "install", Format: "human", Stdout: "The installed job ID and state.", Stderr: "Diagnostics.",
+				Ends: "After saving the job.", Proves: "The supervisor can start the publisher. Use tnl publisher status to check it."},
+		}
+	case "publisher status":
+		return []helpResult{{Format: "json", Stdout: "The saved installation and its local processes.", Stderr: "Diagnostics.",
+			Fields: []string{"name", "team", "server", "fingerprint", "processes"}, Ends: "After reading local state.",
+			Proves: "A saved installation alone does not prove approval or readiness."}}
+	case "integration publishers":
+		return []helpResult{{Format: "json", Stdout: "All publishers with current leases on this integration.", Stderr: "Diagnostics.",
+			Fields: []string{"publishers"}, Ends: "After reading all pages as a team administrator.",
+			Proves: "Control reported its latest observations. Listing does not start compute or probe targets."}}
 	case "publish":
 		return []helpResult{
 			{Mode: "foreground", Format: "human",
@@ -48,6 +66,10 @@ func commandResultHelp(cmd *cobra.Command) []helpResult {
 				Fields: []string{"schema", "job_id", "service_id", "host", "port", "hostname", "protocol", "command"},
 				Ends:   "When the connector is ready.", Proves: "The local connector is listening. Database or cluster sign-in is separate."},
 		}
+	case "verify":
+		return []helpResult{{Format: "json", Stdout: "One report with a visitor TLS result for each selected service.", Stderr: "Diagnostics.",
+			Fields: []string{"schema_version", "environment", "services"}, Ends: "After checking the selected services. Any failed check exits nonzero.",
+			Proves: "Connector access and visitor TLS to the publisher. No database login, query or application request is sent."}}
 	case "status":
 		return []helpResult{
 			{Mode: "service", Format: "json", Stdout: "One report for the selected project or projects.",
@@ -86,10 +108,14 @@ func commandResultHelp(cmd *cobra.Command) []helpResult {
 		return []helpResult{{Format: "json", Stdout: "One plan with --dry-run or one report of actual edits.", Stderr: "Diagnostics.",
 			Fields: []string{"schema_version", "project", "dry_run", "no_install", "files", "steps"},
 			Ends:   "After planning or applying setup.", Proves: "A dry run wrote no files. For an actual run, read the outstanding steps before starting the app."}}
-	case "apply":
+	case "diff":
 		return []helpResult{{Mode: "preview", Format: "json", Stdout: "One comparison with a string base_revision.", Stderr: "Diagnostics.",
-			Fields: []string{"team_id", "deployment", "base_revision", "changes"}, Ends: "After comparing against the saved deployment.",
+			Fields: []string{"team_id", "environment", "base_revision", "changes"}, Ends: "After comparing against the saved environment.",
 			Proves: "No change was applied and no endpoint or revision was reserved."}}
+	case "push":
+		return []helpResult{{Format: "json", Stdout: "The saved environment and its services.", Stderr: "Diagnostics.",
+			Fields: []string{"team_id", "project_key", "deployment", "via", "revision", "services"}, Ends: "After control saves the configuration.",
+			Proves: "Control accepted the configuration. Publisher readiness is reported separately by tnl status."}}
 	case "feedback list":
 		return []helpResult{{Format: "json", Stdout: "One page of feedback for the publishing worktree.", Stderr: "Diagnostics.",
 			Fields: []string{"threads"}, Ends: "After reading one page.", Proves: "This is not a team-wide feed."}}

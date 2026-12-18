@@ -79,7 +79,7 @@ schemas:
         description: Project-unique name; local is reserved for client-side selection.
       targets:
         $ref: "../openapi.yaml#/components/schemas/DeploymentTargets"
-    description: A deployment name and targets for existing project service declarations.
+    description: A deployment name and targets for existing project service declarations. Creation saves an unassigned environment. Push the environment with `via` to assign infrastructure.
     title: Create Deployment Request
     examples:
       - name: staging
@@ -138,6 +138,9 @@ schemas:
       - targets
       - services
     properties:
+      via:
+        type: string
+        description: Current integration name for this environment. Omitted when unassigned.
       id:
         type: string
         description: The stable identifier of this record. Treat it as opaque.

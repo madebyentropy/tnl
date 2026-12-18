@@ -30,7 +30,7 @@ func TestIntegrationRegisteredKeyWatchTracksAuthorityInputs(t *testing.T) {
 		return bookmark
 	}
 	initial := read(t, outside, service)
-	r, _ := managementRegistration(t, f.setup.DeploymentScope, f.now)
+	r, _ := managementRegistration(t, f.setup, f.now)
 	r.AllDeployments, r.DeploymentIDs = false, []string{f.deployment.ID}
 	r.Permissions = map[string][]string{"manage": {"web"}, "connect": {"db"}}
 	cred, err := f.d.RegisterDeploymentCredential(ctx, r)
@@ -113,7 +113,7 @@ func TestIntegrationRegisteredKeyWatchTracksRenewalAndRevocation(t *testing.T) {
 	f := newDeploymentConnectFixture(t)
 	ctx := t.Context()
 	service := f.deployment.Services["db"].ID
-	r, private := managementRegistration(t, f.setup.DeploymentScope, f.now)
+	r, private := managementRegistration(t, f.setup, f.now)
 	r.Permissions = map[string][]string{"connect": {"db"}}
 	cred, err := f.d.RegisterDeploymentCredential(ctx, r)
 	if err != nil {

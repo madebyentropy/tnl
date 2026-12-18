@@ -37,7 +37,6 @@ type Native struct {
 	allocationInvocation string
 	allocatedServiceID   string
 	allocationFinished   bool
-	deploymentAllocation *deploymentAllocation
 	private              publisherproof.PrivateKey
 	traffic              *trafficlimits.Selection
 	runtime              *processidentity.Owner

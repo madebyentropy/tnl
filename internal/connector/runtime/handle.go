@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"golang.org/x/sys/unix"
 )
@@ -33,6 +34,7 @@ type Handle struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 	Executable   string    `json:"executable"`
 	Workload     string    `json:"workload,omitempty"`
+	Publisher    string    `json:"publisher,omitempty"`
 	TeamID       string    `json:"team_id,omitempty"`
 }
 
@@ -112,7 +114,7 @@ func updateHandle(path string, previous, next Handle) error {
 func sameHandleCapability(a, b Handle) bool {
 	return a.Schema == b.Schema && a.Key == b.Key && a.URL == b.URL &&
 		a.Directory == b.Directory && a.ConfigDigest == b.ConfigDigest &&
-		a.Executable == b.Executable && a.Workload == b.Workload && a.TeamID == b.TeamID
+		a.Executable == b.Executable && a.Workload == b.Workload && a.TeamID == b.TeamID && a.Publisher == b.Publisher
 }
 
 func VerifyDirectory(path string) error {
@@ -158,6 +160,9 @@ func ReadHandle(path string) (Handle, error) {
 		return h, ErrUnauthorized
 	}
 	if ReadJSON(f, &h) != nil || h.Schema != Schema || len(h.Key) != 64 || !filepath.IsAbs(h.Directory) || len(h.ConfigDigest) != 64 {
+		return Handle{}, ErrUnauthorized
+	}
+	if h.Publisher != "" && (h.Workload == "" || !naming.ValidPublisherDisplayID(h.Publisher)) {
 		return Handle{}, ErrUnauthorized
 	}
 	if _, err := hex.DecodeString(h.Key); err != nil {
@@ -219,6 +224,46 @@ func Call(ctx context.Context, path, operation string, request Request, result a
 	if err != nil {
 		return err
 	}
+	return h.call(ctx, operation, request, result)
+}
+
+// Snapshot borrows only the original job capability. the owner may refresh its
+// deadline between calls, but replacing the file must not select another job.
+func Snapshot(ctx context.Context, path, operation string, request Request, captured *Handle) (Prepared, error) {
+	h, err := ReadHandle(path)
+	if err != nil {
+		return Prepared{}, err
+	}
+	if captured != nil && !sameHandleCapability(*captured, h) {
+		return Prepared{}, ErrUnauthorized
+	}
+	if operation != "prepare" && operation != "prepared" {
+		return Prepared{}, ErrInvalid
+	}
+	if h.Publisher != "" {
+		if request.Publisher != "" && request.Publisher != h.Publisher {
+			return Prepared{}, ErrConfigurationConflict
+		}
+		request.Publisher = h.Publisher
+	}
+	if _, err := request.ListenerKey(); err != nil {
+		return Prepared{}, err
+	}
+	request.Schema, request.Directory, request.ConfigDigest = Schema, h.Directory, h.ConfigDigest
+	var prepared Prepared
+	if err := h.call(ctx, operation, request, &prepared); err != nil {
+		return Prepared{}, err
+	}
+	if prepared.Connection.Publisher != request.Publisher {
+		return Prepared{}, ErrInvalid
+	}
+	if err := ValidatePrepared(prepared, request.Service); err != nil {
+		return Prepared{}, err
+	}
+	return prepared, nil
+}
+
+func (h Handle) call(ctx context.Context, operation string, request Request, result any) error {
 	if request.Schema != Schema || request.Directory != h.Directory || request.ConfigDigest != h.ConfigDigest {
 		return ErrUnauthorized
 	}
@@ -236,7 +281,11 @@ func Call(ctx context.Context, path, operation string, request Request, result a
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	timeout := 35 * time.Second
+	if operation == "connect" || operation == "prepare" {
+		timeout = preparationReplyTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", h.URL+"/v1/connections/"+operation, bytes.NewReader(data))
 	if err != nil {

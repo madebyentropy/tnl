@@ -16,9 +16,6 @@ const env = {
   SITE_ORIGIN: "https://keepthisalive.com",
   START_HOST: "start.keepthisalive.com",
   CONTROL_URL: "https://control.tnl.dev",
-  TEAM_ID: "",
-  PROJECT_KEY: "",
-  DEPLOYMENT_ID: "",
   ASSETS: { fetch: vi.fn<typeof fetch>() },
 };
 

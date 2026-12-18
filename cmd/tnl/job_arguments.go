@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 
 	"github.com/madebyentropy/tnl/internal/client/background"
@@ -34,7 +36,18 @@ type backgroundInvocation struct {
 	Changed     []string
 	Publish     *publishCommand
 	Connect     *connectStartCommand
-	Publisher   *publisherServeCommand
+}
+
+// reject older launchers' credential selectors instead of silently starting
+// a publication under the signed-in user.
+func decodeBackgroundInvocation(payload json.RawMessage) (backgroundInvocation, error) {
+	var inv backgroundInvocation
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&inv); err != nil {
+		return backgroundInvocation{}, errors.New("invalid background operation")
+	}
+	return inv, nil
 }
 
 func parsedBackgroundInvocation(f *cli, cmd *cobra.Command, kind background.Kind) backgroundInvocation {
@@ -52,10 +65,6 @@ func parsedBackgroundInvocation(f *cli, cmd *cobra.Command, kind background.Kind
 		opts := f.Connect.Start
 		opts.Background, opts.Output = false, statusOutputHuman
 		inv.Connect = &opts
-	case background.KindPublisher:
-		opts := f.Publisher.Serve
-		opts.Background, opts.Output = false, statusOutputHuman
-		inv.Publisher = &opts
 	}
 	return inv
 }
@@ -66,25 +75,18 @@ func (inv backgroundInvocation) restore(f *cli, kind background.Kind, root strin
 	f.AllowClassicalControlTLS = inv.AllowClassicalControlTLS
 	switch kind {
 	case background.KindPublish:
-		if inv.Publish != nil && inv.Connect == nil && inv.Publisher == nil &&
-			!inv.Publish.Background && !inv.Publish.Foreground && !inv.Publish.Install && inv.Publish.EnrollmentKey != "-" {
+		if inv.Publish != nil && inv.Connect == nil &&
+			!inv.Publish.Background && !inv.Publish.Foreground && !inv.Publish.Install {
 			f.Publish = *inv.Publish
 			f.Publish.StateDir, f.Publish.Output = root, publishOutputHuman
 			return []string{"publish"}, nil
 		}
 	case background.KindConnect:
-		if inv.Connect != nil && inv.Publish == nil && inv.Publisher == nil &&
+		if inv.Connect != nil && inv.Publish == nil &&
 			!inv.Connect.Background && !inv.Connect.Foreground && !inv.Connect.Install && !inv.Connect.Stdio && inv.Connect.Client == "" {
 			f.Connect.Start = *inv.Connect
 			f.Connect.Start.StateDir, f.Connect.Start.Output = root, statusOutputHuman
 			return []string{"connect", "start"}, nil
-		}
-	case background.KindPublisher:
-		if inv.Publisher != nil && inv.Publish == nil && inv.Connect == nil &&
-			!inv.Publisher.Background && !inv.Publisher.Foreground && !inv.Publisher.Install && inv.Publisher.EnrollmentKey != "-" {
-			f.Publisher.Serve = *inv.Publisher
-			f.Publisher.Serve.StateDir, f.Publisher.Serve.Output = root, statusOutputHuman
-			return []string{"publisher", "serve"}, nil
 		}
 	}
 	return nil, errors.New("invalid background operation")

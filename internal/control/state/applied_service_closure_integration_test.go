@@ -14,7 +14,7 @@ func appliedCertificateRequest(e restoredCertificateEnvironment, project string,
 	return selectedProjectRequest(ApplyProjectConfigurationRequest{
 		TeamID: e.team.ID, ActorID: e.actor, ProjectKey: project, ProjectLabel: project,
 		SourceFingerprint: strings.Repeat("c", 64), DNSAutomation: true, Now: now,
-		ExpectedRevision: applied.Revision, Configuration: applied.Configuration,
+		ExpectedRevision: applied.Revision, Configuration: applied.Configuration, Via: applied.Via,
 	}, "production")
 }
 
@@ -186,7 +186,7 @@ func TestIntegrationAppliedServiceClosureSettlesLocalTrustChange(t *testing.T) {
 func TestIntegrationAppliedServiceClosureCancelsRecovery(t *testing.T) {
 	for _, operation := range []string{"ordinary_close", "target", "visitor_tls", "remove_binding"} {
 		t.Run(operation, func(t *testing.T) {
-			f := newAppliedEndpointFixture(t, "http", true, true)
+			f := newAppliedEndpointFixture(t, "http", true)
 			ctx := t.Context()
 			slot := f.run.Connections[0]
 			lease := f.connector.leases[slot.RelayServiceID].RelayLeaseIdentity

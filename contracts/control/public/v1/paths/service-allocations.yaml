@@ -5,7 +5,10 @@ paths:
       tags:
         - services
       summary: Create a temporary publisher service
-      description: Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+      description: |-
+        Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+
+        Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
       security:
         - publisherAuth: []
       requestBody:

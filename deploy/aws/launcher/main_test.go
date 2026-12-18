@@ -3,93 +3,95 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/lambdamicrovms"
-	"github.com/aws/aws-sdk-go-v2/service/lambdamicrovms/types"
+	"github.com/aws/aws-sdk-go-v2/service/ecs"
+	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 )
 
-const testVM = "microvm-01234567-89ab-cdef-0123-456789abcdef"
-
-type launches struct {
-	requests []*lambdamicrovms.RunMicrovmInput
-	observed *lambdamicrovms.GetMicrovmOutput
+type service struct {
+	desired   int32
+	calls     int
+	writes    int
+	afterRead func()
+	lostReply bool
 }
 
-func (c *launches) RunMicrovm(_ context.Context, input *lambdamicrovms.RunMicrovmInput, _ ...func(*lambdamicrovms.Options)) (*lambdamicrovms.RunMicrovmOutput, error) {
-	c.requests = append(c.requests, input)
-	return &lambdamicrovms.RunMicrovmOutput{MicrovmId: aws.String(testVM)}, nil
+func (s *service) DescribeServices(_ context.Context, in *ecs.DescribeServicesInput, _ ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error) {
+	s.calls++
+	if aws.ToString(in.Cluster) != "orders" || len(in.Services) != 1 || in.Services[0] != "orders" {
+		return nil, errRejected
+	}
+	current := types.Service{Status: aws.String("ACTIVE"), ServiceName: aws.String("orders"), DesiredCount: s.desired}
+	if s.afterRead != nil {
+		s.afterRead()
+	}
+	return &ecs.DescribeServicesOutput{Services: []types.Service{current}}, nil
 }
 
-func (c *launches) GetMicrovm(_ context.Context, input *lambdamicrovms.GetMicrovmInput, _ ...func(*lambdamicrovms.Options)) (*lambdamicrovms.GetMicrovmOutput, error) {
-	if aws.ToString(input.MicrovmIdentifier) != testVM {
-		return nil, fmt.Errorf("unexpected VM")
+func (s *service) UpdateService(_ context.Context, in *ecs.UpdateServiceInput, options ...func(*ecs.Options)) (*ecs.UpdateServiceOutput, error) {
+	s.writes++
+	var opts ecs.Options
+	for _, option := range options {
+		option(&opts)
 	}
-	return c.observed, nil
+	want := &ecs.UpdateServiceInput{Cluster: aws.String("orders"), Service: aws.String("orders"), DesiredCount: aws.Int32(1)}
+	if opts.RetryMaxAttempts != 1 || !reflect.DeepEqual(in, want) {
+		return nil, errRejected
+	}
+	s.desired = *in.DesiredCount
+	if s.lostReply {
+		return nil, context.DeadlineExceeded
+	}
+	return &ecs.UpdateServiceOutput{Service: &types.Service{Status: aws.String("ACTIVE"), ServiceName: in.Service, DesiredCount: s.desired}}, nil
 }
 
-func TestLaunchRetryUsesFixedActivationAndInfrastructure(t *testing.T) {
-	client := new(launches)
-	l := launcher{client: client, image: "image", version: "1.0", role: "role", ingress: "none", egress: "vpc", lifetime: 90}
-	const activation = "act_0123456789abcdefghijkl"
-	const fields = `"activation_id":"` + activation + `","assignment_id":"ia_0123456789abcdefghijkl","reference":"setup_0123456789abcdefghijkl"`
-	deadline := time.Now().Add(time.Minute).Unix()
-	demand := fmt.Sprintf(`{%s,"expires_at":%d}`, fields, deadline)
-	for _, raw := range []string{
-		`{}`,
-		demand,
-		`{` + fields + `,"action":"start","expires_at":1}`,
-		fmt.Sprintf(`{%s,"action":"observe","expires_at":%d}`, fields, deadline),
-		fmt.Sprintf(`{%s,"action":"start","expires_at":%d,"microvm_id":%q}`, fields, deadline, testVM),
-		fmt.Sprintf(`{%s,"action":"start","expires_at":%d,"role":"different"}`, fields, deadline),
-		fmt.Sprintf(`{%s,"action":"start","expires_at":%d,"expires_at":%d}`, fields, deadline, deadline),
-	} {
-		if result, err := l.handle(t.Context(), []byte(raw)); err == nil && result.Status != "expired" {
-			t.Fatal("accepted invalid activation")
+func TestWakeOnlyAtZero(t *testing.T) {
+	const id = "act_0123456789abcdefghijkl"
+	const body = `{"activation_id":"` + id + `","assignment_id":"ia_0123456789abcdefghijkl","reference":"setup_0123456789abcdefghijkl","expires_at":%d%s}`
+	s := &service{desired: 3}
+	l := launcher{client: s, name: "orders"}
+	exp := time.Now().Add(15 * time.Second).Unix()
+	raw := []byte(fmt.Sprintf(body, exp, ""))
+	if _, err := l.handle(t.Context(), raw); err == nil || s.calls != 0 {
+		t.Fatal("disabled launcher reached ECS")
+	}
+	l.enabled = true
+	for _, bad := range []string{fmt.Sprintf(body, exp, `,"service":"other"`), fmt.Sprintf(body, exp-30, ""), fmt.Sprintf(body, exp+60, "")} {
+		if _, err := l.handle(t.Context(), []byte(bad)); err == nil || s.calls != 0 {
+			t.Fatal("invalid wake reached ECS")
 		}
 	}
-	if len(client.requests) != 0 {
-		t.Fatal("invalid activation reached compute")
-	}
-	for _, raw := range []string{`{"action":"start",` + demand[1:], fmt.Sprintf(`{"expires_at":%d,%s,"action":"start"}`, deadline, fields)} {
-		reply, err := l.handle(t.Context(), []byte(raw))
-		if err != nil || reply.MicroVM != testVM {
-			t.Fatal(reply, err)
+	for _, n := range []int32{3, 1, 0} {
+		s.desired = n
+		result, err := l.handle(t.Context(), raw)
+		if err != nil || result.ID != id || n > 0 && s.writes != 0 || s.desired != max(n, 1) {
+			t.Fatal("unexpected wake", n, err)
 		}
 	}
-	for _, input := range client.requests {
-		if aws.ToString(input.ClientToken) != activation || aws.ToString(input.RunHookPayload) != demand ||
-			aws.ToString(input.ExecutionRoleArn) != l.role || aws.ToString(input.ImageVersion) != l.version ||
-			aws.ToString(input.ImageIdentifier) != l.image || aws.ToInt32(input.MaximumDurationInSeconds) != l.lifetime ||
-			!slices.Equal(input.EgressNetworkConnectors, []string{l.egress}) || !slices.Equal(input.IngressNetworkConnectors, []string{l.ingress}) {
-			t.Fatal("retry changed launch identity or stack configuration")
-		}
+	if _, err := l.handle(t.Context(), raw); err != nil || s.writes != 1 {
+		t.Fatal("duplicate activation changed capacity", err)
 	}
-}
-
-func TestObserveOnlyConfirmsTheExactTerminatedPublisher(t *testing.T) {
-	client := new(launches)
-	l := launcher{client: client, image: "image", role: "role"}
-	raw := []byte(fmt.Sprintf(`{"action":"observe","activation_id":"act_0123456789abcdefghijkl","assignment_id":"ia_0123456789abcdefghijkl","reference":"setup_0123456789abcdefghijkl","expires_at":%d,"microvm_id":%q}`, time.Now().Add(time.Minute).Unix(), testVM))
-	for _, state := range (types.MicrovmState("")).Values() {
-		client.observed = &lambdamicrovms.GetMicrovmOutput{MicrovmId: aws.String(testVM), ImageArn: &l.image, ExecutionRoleArn: &l.role, State: state}
-		got, err := l.handle(t.Context(), raw)
-		if err != nil || got.MicroVM != testVM || (got.Status == "terminated") != (state == types.MicrovmStateTerminated) {
-			t.Fatal(state, got, err)
-		}
+	s.desired = 0
+	s.afterRead = func() { s.desired = 4 }
+	if _, err := l.handle(t.Context(), raw); err != nil || s.writes != 1 || s.desired != 4 {
+		t.Fatal("stale read undid scale-out", err)
 	}
-	for _, field := range []**string{&client.observed.MicrovmId, &client.observed.ImageArn, &client.observed.ExecutionRoleArn} {
-		saved := *field
-		*field = aws.String("wrong")
-		if _, err := l.handle(t.Context(), raw); err == nil {
-			t.Fatal("accepted an unrelated observation")
-		}
-		*field = saved
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.desired, s.afterRead = 0, cancel
+	if _, err := l.handle(ctx, raw); err == nil || s.writes != 1 {
+		t.Fatal("canceled read authorized an update")
 	}
-	if len(client.requests) != 0 {
-		t.Fatal("observation started compute")
+	s.afterRead, s.lostReply = nil, true
+	if _, err := l.handle(t.Context(), raw); err == nil || s.writes != 2 || s.desired != 1 {
+		t.Fatal("unconfirmed update retried or reported success")
+	}
+	s.desired = 3
+	if _, err := l.handle(t.Context(), raw); err != nil || s.writes != 2 || s.desired != 3 {
+		t.Fatal("retry after lost response undid scale-out", err)
 	}
 }

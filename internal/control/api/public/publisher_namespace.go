@@ -73,7 +73,7 @@ func (h *handler) AllocatePublisherService(w http.ResponseWriter, r *http.Reques
 	}
 	service, err := store.AllocatePublisherService(r.Context(), p, b, time.Now())
 	if err != nil {
-		writeControlStateProblem(r.Context(), w, "allocate publisher service", err)
+		serviceVisitorError(r.Context(), w, "allocate publisher service", err)
 		return
 	}
 	writeJSON(w, 201, serviceaccess.Service(service))
@@ -86,7 +86,7 @@ func (h *handler) DeletePublisherService(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if err := store.DeletePublisherService(r.Context(), p, id, time.Now()); err != nil {
-		writeControlStateProblem(r.Context(), w, "delete allocated service", err)
+		serviceVisitorError(r.Context(), w, "delete allocated service", err)
 		return
 	}
 	w.WriteHeader(204)

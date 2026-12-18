@@ -16,7 +16,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	api "github.com/madebyentropy/tnl/pkg/api/publisher/local/v1"
 )
@@ -282,7 +281,7 @@ func TestNamedLeaseClientReacquiresAfterOwnerReplacement(t *testing.T) {
 	}
 }
 
-func TestAdHocRegisterAcceptsDefaultOrOneExplicitPublisher(t *testing.T) {
+func TestAdHocRegisterRejectsRetiredCredentialsBeforeNamespaceSelection(t *testing.T) {
 	server := httptest.NewUnstartedServer(nil)
 	caps, err := publisherprotocol.NewCapabilities("http://" + server.Listener.Addr().String())
 	if err != nil {
@@ -299,51 +298,29 @@ func TestAdHocRegisterAcceptsDefaultOrOneExplicitPublisher(t *testing.T) {
 	var calls atomic.Int32
 	server.Config.Handler = (&Server{Capabilities: caps, Invocation: func(_ context.Context, request publisherprotocol.Invocation) (publisherprotocol.Registration, error) {
 		calls.Add(1)
-		if request.PublisherCredentialFile == "/private/missing.json" {
-			return publisherprotocol.Registration{}, credentialfile.ErrInvalid
-		}
-		if request.PublisherCredentialFile == "" && request.PublisherIdentityId == "" {
-			return publisherprotocol.Registration{}, publisheridentity.ErrSetupRequired
-		}
-		return publisherprotocol.Registration{Version: 1}, nil
+		return publisherprotocol.Registration{}, publisheridentity.ErrSetupRequired
 	}}).Handler()
 	server.Start()
 	defer server.Close()
 	request := publisherprotocol.Invocation{Version: 1, InvocationId: id, Owner: "0123456789abcdef0123456789abcdef", Pid: 1, Target: "http://127.0.0.1:3000"}
-	for _, test := range []struct{ file, id, code string }{
-		{"", "", "runtime.publisher_setup_required"},
-		{"/private/missing.json", "", "runtime.publisher_credential_file_invalid"},
-		{"/private/publisher.json", "", ""},
-		{"", "pub_0123456789abcdefghijkl", ""},
-		{"/private/publisher.json", "pub_0123456789abcdefghijkl", "runtime.forbidden"},
-		{"relative/publisher.json", "", "runtime.publisher_credential_file_invalid"},
-	} {
-		request.PublisherCredentialFile, request.PublisherIdentityId = test.file, test.id
-		err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/publications/register", request, nil)
-		if test.code == "" && err != nil {
-			t.Fatalf("file=%q id=%q: %v", test.file, test.id, err)
-		}
-		if test.code != "" {
-			if errors.Is(err, publisherprotocol.ErrForbidden) && test.code == "runtime.forbidden" {
-				continue
-			}
-			var response *publisherprotocol.ResponseError
-			if !errors.As(err, &response) || response.Code != test.code {
-				t.Fatalf("file=%q id=%q: got %v, want %s", test.file, test.id, err, test.code)
-			}
-		}
-	}
-	if calls.Load() != 4 {
-		t.Fatalf("invalid selections reached the invocation: %d", calls.Load())
+	var setup *publisherprotocol.ResponseError
+	if err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/publications/register", request, nil); !errors.As(err, &setup) || setup.Code != "runtime.publisher_setup_required" || calls.Load() != 1 {
+		t.Fatalf("missing namespace did not request sign-in: %v", err)
 	}
 	var retired *publisherprotocol.ResponseError
 	if err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/ad-hoc/register", request, nil); !errors.As(err, &retired) || retired.Status != 404 {
 		t.Fatalf("retired registration endpoint is still served: %v", err)
 	}
-	legacy := map[string]any{"version": 1, "invocation_id": id, "owner": request.Owner, "pid": 1, "target": request.Target, "enrollment_key": "old-secret"}
-	var response *publisherprotocol.ResponseError
-	if err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/publications/register", legacy, nil); !errors.As(err, &response) || response.Code != "runtime.request_invalid" || calls.Load() != 4 {
-		t.Fatalf("legacy enrollment key reached the native publisher: %v", err)
+	for field, value := range map[string]any{
+		"enrollment_key": "old-secret", "publisher_identity_id": "pub_0123456789abcdefghijkl",
+		"publisher_credential_file": "/private/publisher.json", "enrolled_service": "orders",
+		"deployment": map[string]string{"project": "acme/shop", "name": "production", "credential": "retired"},
+	} {
+		legacy := map[string]any{"version": 1, "invocation_id": id, "owner": request.Owner, "pid": 1, "target": request.Target, field: value}
+		var response *publisherprotocol.ResponseError
+		if err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/publications/register", legacy, nil); !errors.As(err, &response) || response.Code != "runtime.request_invalid" || calls.Load() != 1 {
+			t.Fatalf("legacy %s reached the native publisher: %v", field, err)
+		}
 	}
 }
 

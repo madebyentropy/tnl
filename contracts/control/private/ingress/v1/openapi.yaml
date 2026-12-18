@@ -26,6 +26,8 @@ paths:
     $ref: "./paths/leases.yaml#/paths/~1internal~1v1~1ingress-pools~1{pool_id}~1ports"
   /internal/v1/ingresses/{ingress_id}/services:
     $ref: "./paths/services.yaml#/paths/~1internal~1v1~1ingresses~1{ingress_id}~1services"
+  /internal/v1/ingresses/{ingress_id}/services/activate:
+    $ref: "./paths/services.yaml#/paths/~1internal~1v1~1ingresses~1{ingress_id}~1services~1activate"
   /internal/v1/ingresses/{ingress_id}/public-services/admit:
     $ref: "./paths/public-services.yaml#/paths/~1internal~1v1~1ingresses~1{ingress_id}~1public-services~1admit"
   /internal/v1/ingresses/{ingress_id}/public-services/status:
@@ -66,6 +68,12 @@ components:
       $ref: "./schemas/rtt.yaml#/schemas/IngressRTTCertificate"
     IngressServices:
       $ref: "./schemas/services.yaml#/schemas/IngressServices"
+    OnDemandHTTPService:
+      $ref: "./schemas/services.yaml#/schemas/OnDemandHTTPService"
+    HTTPActivationTarget:
+      $ref: "./schemas/services.yaml#/schemas/HTTPActivationTarget"
+    HTTPActivationRequest:
+      $ref: "./schemas/services.yaml#/schemas/HTTPActivationRequest"
     IngressServiceRun:
       $ref: "./schemas/services.yaml#/schemas/IngressServiceRun"
     IngressServiceRunState:

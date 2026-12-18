@@ -136,7 +136,7 @@ func TestIntegrationServiceShareManagerLookup(t *testing.T) {
 		t.Setenv("TNL_OUTPUT", "auto")
 		state := filepath.Join(t.TempDir(), "state")
 		path := filepath.Join(t.TempDir(), "tnl.json")
-		if err := os.WriteFile(path, []byte(`{"version":1,"tnl":{"services":{"accounts":{},"api":{}},"deployments":{"local":{"targets":{"accounts":{"public":true},"api":{"public":true}}}}}}`), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(`{"version":1,"tnl":{"environments":{"local":{"services":{"accounts":{"http":{"app":true},"public":true},"api":{"http":{"app":true},"public":true}}}}}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		project, err := loadProjectConfiguration(ctx, cli{ConfigPath: path}, state)
@@ -272,22 +272,23 @@ func TestIntegrationServiceShareManagerLookup(t *testing.T) {
 		}
 	}
 	configFile, state := filepath.Join(root, "tnl.json"), filepath.Join(root, "state")
-	if err := os.WriteFile(configFile, []byte(`{"version":1,"tnl":{"services":{"remote":{},"localdb":{}},"deployments":{"production":{"targets":{"remote":{"address":"http://app.internal:3000"}}},"staging":{"targets":{"remote":{"address":"http://staging.internal:3000"}}},"local":{"targets":{"localdb":{}}}}}}`), 0600); err != nil {
+	approveWorkflowIntegration(t, d, team.Id, owner.Identity.Identity.ID, "office")
+	if err := os.WriteFile(configFile, []byte(`{"version":1,"tnl":{"environments":{"production":{"via":"office","services":{"remote":{"http":{"address":"http://app.internal:3000"}}}},"staging":{"via":"office","services":{"remote":{"http":{"address":"http://staging.internal:3000"}}}},"local":{"services":{"localdb":{"http":{"app":true}}}}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	call := func(token, command string, args ...string) ([]byte, error) {
 		t.Helper()
 		argv := []string{"--config", configFile, "--no-telemetry"}
-		if command == "apply" {
-			argv = append(argv, "apply")
+		if command == "push" {
+			argv = append(argv, "push")
 		} else {
 			argv = append(argv, "share", "service", command)
 		}
 		argv = append(argv, args...)
-		if command != "apply" && !slices.Contains(args, "--deployment") {
+		if command != "push" && !slices.Contains(args, "--env") {
 			for _, arg := range args {
 				if arg == "remote" {
-					argv = append(argv, "--deployment", "production")
+					argv = append(argv, "--env", "production")
 					break
 				}
 			}
@@ -300,7 +301,7 @@ func TestIntegrationServiceShareManagerLookup(t *testing.T) {
 		}
 		return output.Bytes(), err
 	}
-	data, err := call(owner.AccessToken.String(), "apply")
+	data, err := call(owner.AccessToken.String(), "push", "local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,10 +309,10 @@ func TestIntegrationServiceShareManagerLookup(t *testing.T) {
 	if err := json.Unmarshal(data, &applied); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := call(owner.AccessToken.String(), "apply", "--deployment", "production"); err != nil {
+	if _, err := call(owner.AccessToken.String(), "push", "production"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := call(owner.AccessToken.String(), "apply", "--deployment", "staging"); err != nil {
+	if _, err := call(owner.AccessToken.String(), "push", "staging"); err != nil {
 		t.Fatal(err)
 	}
 	project, err := loadProjectConfiguration(ctx, cli{ConfigPath: configFile}, state)
@@ -401,7 +402,7 @@ func TestIntegrationServiceShareManagerLookup(t *testing.T) {
 		if staging.Services["remote"].Id == remote.Id {
 			t.Fatal("sibling reused production service")
 		}
-		data, err := call(admin.AccessToken.String(), "invite", "create", "remote", "--deployment", "staging", "--email=owner@example.test", "--expires-in=1h")
+		data, err := call(admin.AccessToken.String(), "invite", "create", "remote", "--env", "staging", "--email=owner@example.test", "--expires-in=1h")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -409,7 +410,7 @@ func TestIntegrationServiceShareManagerLookup(t *testing.T) {
 		if err := json.Unmarshal(data, &invite); err != nil || invite.ServiceId != staging.Services["remote"].Id {
 			t.Fatal("share borrowed a sibling", err)
 		}
-		if _, err := call(admin.AccessToken.String(), "revoke", "remote", invite.Id, "--deployment", "staging"); err != nil {
+		if _, err := call(admin.AccessToken.String(), "revoke", "remote", invite.Id, "--env", "staging"); err != nil {
 			t.Fatal(err)
 		}
 		var output bytes.Buffer

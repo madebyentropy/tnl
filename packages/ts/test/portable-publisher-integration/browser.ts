@@ -1,6 +1,17 @@
-import { connect, deployment, publish } from "@madebyentropy/tnl/browser";
+import {
+  connect,
+  environment,
+  publish,
+  publisher as openPublisher,
+} from "@madebyentropy/tnl/browser";
 import * as z from "zod";
-import { check, fixtureCall, fixtureSchema, publisherFailures } from "./fixture.ts";
+import {
+  appAuthorization,
+  check,
+  fixtureCall,
+  fixtureSchema,
+  publisherFailures,
+} from "./fixture.ts";
 import { publisherHandler } from "./handler.ts";
 import { installPublisherFixtureHost, runtimeStarts } from "./host.ts";
 import type { PublicationDiagnostic } from "@madebyentropy/tnl";
@@ -12,27 +23,18 @@ export async function smoke(input: unknown) {
   );
   const fixture = fixtureSchema.parse(input);
   installPublisherFixtureHost(fixture);
-  const options = {
-    project: fixture.project,
-    token: fixture.token,
-    services: {
-      web: { protocol: "http" },
-      restricted: { protocol: "http" },
-      private: { protocol: "http" },
-      exact: { protocol: "http" },
-    },
-  } as const;
-  const publisher = deployment(fixture.deployment, options);
-  const siblingPublisher = deployment(fixture.deployment, {
-    ...options,
-    token: fixture.sibling_token,
+  const authorization = appAuthorization(fixture);
+  const publisher = await openPublisher(authorization);
+  const siblingPublisher = await openPublisher(authorization).catch(async (error: unknown) => {
+    await publisher.close();
+    throw error;
   });
-  // a distinct deployment owns another actual go runtime for connector traffic.
-  const connector = deployment(fixture.deployment, {
+  const client = {
     project: fixture.project,
     token: fixture.token,
     services: { web: { protocol: "http" }, private: { protocol: "http" } },
-  });
+  } as const;
+  const connector = environment(fixture.deployment, client);
   const publisherRuntime = crypto.randomUUID();
   const handler = publisherHandler(publisherRuntime);
   const diagnostics: PublicationDiagnostic[] = [];
@@ -43,6 +45,11 @@ export async function smoke(input: unknown) {
     console.info(`publisher fixture phase: ${value}`);
   };
   const operation = async () => {
+    check(
+      publisher.environmentID === siblingPublisher.environmentID &&
+        publisher.publisherIdentityID !== siblingPublisher.publisherIdentityID,
+      "sibling processes must have independent identities on the same assignment",
+    );
     step("publish");
     const publication = await publish(publisher, "web", handler.handle, {
       onDiagnostic: (event) => {
@@ -268,7 +275,10 @@ export async function smoke(input: unknown) {
     );
     const siblingProof = await fixtureCall(fixture, "/observe", sibling.publisherURL);
     check(
-      siblingProof.status === 200 && siblingProof.publisher_runtime === siblingRuntime,
+      siblingProof.status === 200 &&
+        siblingProof.publisher_runtime === siblingRuntime &&
+        siblingProof.certificate_sha256 === aliasProof.certificate_sha256 &&
+        siblingProof.orders === aliasProof.orders,
       "sibling alias selected another publisher",
     );
     step("named-close");
@@ -333,31 +343,31 @@ export async function smoke(input: unknown) {
       "named publication cleanup removed its saved service or retained a run",
     );
 
-    step("temporary");
-    const temporary = await publish(publisher, handler.handle, { access: "anonymous" });
-    check(temporary.url !== undefined, "public temporary publication omitted its URL");
-    const temporaryProof = await fixtureCall(fixture, "/observe", temporary.url);
+    step("connector isolation");
+    const before = runtimeStarts();
+    const rejected = await Promise.allSettled([
+      // @ts-expect-error a connector key cannot serve a named app.
+      publish(connector, "web", handler.handle),
+      // @ts-expect-error browser publishers cannot allocate temporary services.
+      publish(connector, handler.handle, { access: "anonymous" }),
+      // @ts-expect-error a paired publisher also requires a named app.
+      publish(publisher, handler.handle, { public: false }),
+    ]);
     check(
-      temporaryProof.status === 200 && temporaryProof.body === "portable-publisher",
-      "temporary WASM publication was not reachable",
+      rejected.every(
+        (result) =>
+          result.status === "rejected" &&
+          z.object({ code: z.literal("sdk.configuration_invalid") }).safeParse(result.reason)
+            .success,
+      ) && runtimeStarts() === before,
+      "invalid publication reached a runtime or received authority",
     );
-    await temporary.close();
-    await temporary.wait();
-    const removed = await fixtureCall(fixture, "/state", temporary.url);
-    check(
-      removed.deleted && removed.active_runs === 0,
-      "temporary publication survived joined close",
-    );
-    const privateTemporary = await publish(publisher, handler.handle, { public: false });
-    check(!("url" in privateTemporary), "private temporary publication exposed a public URL");
-    await privateTemporary.close();
-    await privateTemporary.wait();
     check(runtimeStarts() >= 2, "connector and publisher did not use separate actual Go runtimes");
     return {
       actualGoWasm: true,
       httpsBrowser: true,
       named: true,
-      temporary: true,
+      connectorPublicationDenied: true,
       streamedResponse: true,
       streamedRequest: true,
       plannedDrain: true,
@@ -367,7 +377,6 @@ export async function smoke(input: unknown) {
       restrictedDeniedBeforeHandler: true,
       connectorToWasmPublisher: true,
       connectorOnlyPublication: true,
-      connectorOnlyTemporary: true,
       exactRunAliases: true,
       noSiblingFallback: true,
       joined: true,

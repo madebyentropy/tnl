@@ -13,7 +13,7 @@ import (
 )
 
 func TestIntegrationServiceHTTPSHasNoExclusiveReservation(t *testing.T) {
-	d, now, r, applied, service := serviceReleaseProject(t, "http", false)
+	d, now, r, applied, service, host := serviceReleaseProject(t, "http", false)
 	ctx := t.Context()
 	if err := d.ConfigureIngressServicePorts(ctx, PrimaryIngressPoolID, nil); err != nil {
 		t.Fatal("shared HTTPS pinned the non-HTTP port inventory", err)
@@ -33,7 +33,7 @@ func TestIntegrationServiceHTTPSHasNoExclusiveReservation(t *testing.T) {
 	assertEndpoint(true)
 	setReleaseProjectExposure(t, d, &r, &applied, false)
 	assertEndpoint(false)
-	publisher := serviceReleasePublisher(t, d, r, now)
+	publisher := host.access(t, d, r, false).PublisherIdentity
 	prepared, err := d.PrepareServiceRun(ctx, service.ID, publisher, "shared-https", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil || prepared.Hostname != service.Endpoint.Hostname {
 		t.Fatal("connector-only HTTP lost its HTTPS transport identity", prepared, err)
@@ -83,21 +83,17 @@ func TestIntegrationServiceHTTPSRequiresIngressCapabilityForDNSAndVisitors(t *te
 		"web": {Target: "localhost:3000", Public: new(true), HTTP: &config.HTTPService{Access: &config.Access{IP: []string{"192.0.2.10"}}}},
 	}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	access := deploymentAssignmentAccess(t, d, replica, replica.assignments.Services[0], now)
+	access := host.access(t, d, r, false)
 	service, err := d.GetService(ctx, applied.Services[0].ServiceID, r.ActorID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := readyAppliedServiceRun(t, d, access, replica.private, service, netip.MustParseAddr("127.0.0.1"), relays, now)
+	run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), relays, now)
 	registration := IngressRegistration{
 		IngressID: "https-capability", IngressRunID: mustOpaqueID(t, opaqueid.IngressRunPrefix),
 		ProtocolVersion: 1, ConnectionCapacity: 64, IngressPoolID: PrimaryIngressPoolID,

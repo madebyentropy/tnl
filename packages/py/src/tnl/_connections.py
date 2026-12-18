@@ -30,7 +30,8 @@ from ._protocol import TnlError, _service_metadata, hostname, service_name
 from ._workload import Selection, Source, select_workload
 
 _MAX_BYTES = 128 << 10
-_TIMEOUT = 65.0
+# a cold sdk-prepare may wait for 90s of activation and joined native cleanup.
+_TIMEOUT = 110.0
 
 
 def _error(code: str) -> TnlError:
@@ -101,6 +102,9 @@ class _ConnectionSettings:
     port: int
     expires_at: datetime
     _transport_id: str = field(default="", kw_only=True, repr=False, compare=False)
+    _handoff: tuple[int, datetime] | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
 
     def __repr__(self) -> str:
         return "<tnl connection (private)>"
@@ -159,19 +163,24 @@ def _text(value: object) -> str:
     return value
 
 
-def _expiry(value: object) -> datetime:
+def _timestamp(value: object) -> datetime:
     try:
         result = datetime.fromisoformat(_text(value).replace("Z", "+00:00"))
         if result.tzinfo is None:
             raise _error("invalid")
-        if result <= datetime.now(UTC):
-            raise _error("expired")
         return result
     except ValueError:
         raise _error("invalid") from None
 
 
-def _snapshot(value: object) -> Connection:
+def _expiry(value: object) -> datetime:
+    result = _timestamp(value)
+    if result <= datetime.now(UTC):
+        raise _error("expired")
+    return result
+
+
+def _snapshot(value: object, publisher: str | None = None) -> Connection:
     obj = _object(
         value,
         {
@@ -185,11 +194,23 @@ def _snapshot(value: object) -> Connection:
             "context",
             "expires_at",
             "transport_id",
+            "publisher",
+            "handoff",
         },
     )
     if type(obj.get("schema")) is not int or obj["schema"] != 1:
         raise _error("invalid")
+    if obj.get("publisher") != publisher or ("publisher" in obj and publisher is None):
+        raise _error("invalid")
     transport = _text(obj.get("transport_id"))
+    handoff = None
+    if "handoff" in obj:
+        observation = _object(obj["handoff"], {"sequence", "drain_until"})
+        sequence = observation.get("sequence")
+        if type(sequence) is not int or not 1 <= sequence < 2**53:
+            raise _error("invalid")
+        # the previous peer may have finished before the next selection.
+        handoff = (sequence, _timestamp(observation.get("drain_until")))
     if (
         not transport.startswith("ctg_")
         or len(transport) != 26
@@ -207,7 +228,7 @@ def _snapshot(value: object) -> Connection:
     if protocol == "tcp":
         if any(key in obj for key in ("ssl", "url", "kubeconfig", "context")):
             raise _error("invalid")
-        return TCPConnection(*plain, _transport_id=transport)
+        return TCPConnection(*plain, _transport_id=transport, _handoff=handoff)
     tls = _object(obj.get("ssl"), {"servername", "rejectUnauthorized", "ca"})
     if tls.get("rejectUnauthorized") is not True:
         raise _error("invalid")
@@ -224,8 +245,8 @@ def _snapshot(value: object) -> Connection:
         if any(key in obj for key in ("url", "kubeconfig", "context")):
             raise _error("invalid")
         if protocol == "postgres":
-            return PostgresConnection(*fields, _transport_id=transport)
-        return MySQLConnection(*fields, _transport_id=transport)
+            return PostgresConnection(*fields, _transport_id=transport, _handoff=handoff)
+        return MySQLConnection(*fields, _transport_id=transport, _handoff=handoff)
     url = _text(obj.get("url"))
     try:
         parsed = urlsplit(url)
@@ -243,7 +264,7 @@ def _snapshot(value: object) -> Connection:
     except ValueError:
         raise _error("invalid") from None
     if protocol == "http" and not any(key in obj for key in ("kubeconfig", "context")):
-        return HTTPConnection(*fields, url, _transport_id=transport)
+        return HTTPConnection(*fields, url, _transport_id=transport, _handoff=handoff)
     if protocol == "kubernetes":
         return KubernetesConnection(
             *fields,
@@ -251,11 +272,12 @@ def _snapshot(value: object) -> Connection:
             _text(obj.get("kubeconfig")),
             _text(obj.get("context")),
             _transport_id=transport,
+            _handoff=handoff,
         )
     raise _error("invalid")
 
 
-def _prepared(value: object, service: str) -> Connection:
+def _prepared(value: object, service: str, publisher: str | None = None) -> Connection:
     obj = _object(value, {"schema", "project_runtime", "connection", "verification"})
     if type(obj.get("schema")) is not int or obj["schema"] != 1:
         raise _error("invalid")
@@ -272,7 +294,7 @@ def _prepared(value: object, service: str) -> Connection:
         name = hostname(metadata.get("hostname"))
     except TnlError as cause:
         raise _error("invalid") from cause
-    connection = _snapshot(obj.get("connection"))
+    connection = _snapshot(obj.get("connection"), publisher)
     if (
         metadata.get("protocol") != connection.protocol
         or isinstance(connection, _TLSConnection)
@@ -294,8 +316,9 @@ def _command(
     """bound both pipes and exit by one deadline; never expose native output."""
     acknowledged = False
     try:
+        timeout = _TIMEOUT if arguments and arguments[0] == "sdk-prepare" else min(_TIMEOUT, 65.0)
         deadline = min(
-            deadline if deadline is not None else float("inf"), time.monotonic() + _TIMEOUT
+            deadline if deadline is not None else float("inf"), time.monotonic() + timeout
         )
         if interrupted is not None and interrupted():
             raise _InterruptedError(
@@ -441,6 +464,7 @@ class _Session:
         self.failed: set[_Session] = set()
         self.preparations: set[_Session] = set()
         self.initial_session: _Session | None = None
+        self.publisher: str | None = None
         self.ipc: OwnerIPC | None = None
         self.failure_handle: str | None = None
         self.request_handle: str | None = None
@@ -685,7 +709,7 @@ class _Scope:
         self.entry: tuple[str, OwnerIPC] | None = None
         self.pending = 0
         self.requests: dict[
-            tuple[str, str], tuple[Future[tuple[Connection, _Session]], _Session]
+            tuple[str, str, str | None], tuple[Future[tuple[Connection, _Session]], _Session]
         ] = {}
         self.request_handles: dict[str, _Session] = {}
         self.failure_handles: dict[str, _FailureObservation] = {}
@@ -706,6 +730,7 @@ class _Scope:
         self, service: str, selection: Selection | None, requester: _Session | None = None
     ) -> tuple[Connection, _Session]:
         requested_at = datetime.now(UTC).isoformat()
+        publisher = requester.publisher if requester is not None else None
         if self.mounted is not None:
             assert self.selected is not None
             with self.selected.lock:
@@ -713,13 +738,20 @@ class _Scope:
                     raise _error("closed")
                 if self.selected.ipc is None:
                     self.selected.ipc = OwnerIPC(self.mounted)
+            job_publisher = self.selected.ipc.publisher
+            if job_publisher is not None:
+                if publisher is not None and publisher != job_publisher:
+                    raise TnlError("sdk.configuration_invalid", "select the job's publisher")
+                publisher = job_publisher
             expected: dict[str, object] | None = (
                 None if self.selection is None else {"selection": self.selection}
             )
             if self.path_selection is not None:
                 expected = {**(expected or {}), "path_selection": self.path_selection}
+            if publisher is not None:
+                expected = {**(expected or {}), "publisher": publisher}
             return _prepared(
-                self.selected.ipc.prepare(service, selection=expected), service
+                self.selected.ipc.prepare(service, selection=expected), service, publisher
             ), self.selected
         binary = self.binary()
         with self.lock:
@@ -743,8 +775,9 @@ class _Scope:
             requested_at,
             "--retain-start-failure",
         ]
-        private_input = {
+        private_input: dict[str, object] = {
             "schema": 1,
+            **({"publisher": publisher} if publisher is not None else {}),
             **(selection.private_input() if selection is not None else {}),
             **({"deployment": self.deployment} if self.deployment is not None else {}),
             **({"path_selection": self.path_selection} if self.path_selection is not None else {}),
@@ -756,12 +789,11 @@ class _Scope:
                 json.dumps([selection.name, selection.policy, selection.assertion]).encode()
             ).hexdigest()
         )
-        key = (selector, service)
         if selection is not None and selection.assertion is None:
             # native must acquire this request's current token before coalescing
             # owner startup by verified identity. no SDK assertion cache applies.
             selector = uuid.uuid4().hex
-            key = (selector, service)
+        key = (selector, service, publisher)
         with self.lock:
             entry = self.requests.get(key)
             leading = entry is None
@@ -806,7 +838,7 @@ class _Scope:
                     request,
                 )
                 received = True
-                result = self._selected(raw, binary, service, selection, request)
+                result = self._selected(raw, binary, service, selection, request, publisher)
             except BaseException as error:
                 with self.lock:
                     target = None
@@ -866,6 +898,7 @@ class _Scope:
         service: str,
         selection: Selection | None,
         request: _Session,
+        publisher: str | None,
     ) -> tuple[Connection, _Session]:
         value = _object(raw, {"schema", "owner", "prepared"})
         owner = _object(
@@ -905,14 +938,14 @@ class _Scope:
                 self.entry = (file, OwnerIPC(file))
         if session.closed:
             raise _error("closed")
-        connection = _prepared(value.get("prepared"), service)
+        connection = _prepared(value.get("prepared"), service, publisher)
         return connection, session
 
     def _request(
         self,
         binary: Path,
         arguments: list[str],
-        private_input: object,
+        private_input: dict[str, object],
         service: str,
         selection: Selection | None,
         requested_at: str,
@@ -935,20 +968,7 @@ class _Scope:
                     service,
                     selection.assertion if selection else None,
                     sdk=True,
-                    selection={
-                        **(
-                            {"deployment": self.deployment}
-                            if self.deployment is not None
-                            else selection.private_input()
-                            if selection
-                            else {}
-                        ),
-                        **(
-                            {"path_selection": self.path_selection}
-                            if self.path_selection is not None
-                            else {}
-                        ),
-                    },
+                    selection={k: v for k, v in private_input.items() if k != "schema"},
                     requested_at=requested_at,
                     request_handle=request_handle,
                     interrupted=lambda: request.interrupted,
@@ -1138,7 +1158,13 @@ os.register_at_fork(after_in_child=_after_fork)
 class ConnectionAcquisition:
     """join selections for one service inside an explicitly owned native scope."""
 
-    def __init__(self, scope: _Scope, service: str, workload: Source | None = None) -> None:
+    def __init__(
+        self,
+        scope: _Scope,
+        service: str,
+        workload: Source | None = None,
+        publisher: str | None = None,
+    ) -> None:
         service_name(service)
         session = scope.selected
         self._workload = workload
@@ -1147,6 +1173,7 @@ class ConnectionAcquisition:
         self._lifetime = _Session(session.scope)
         self._lifetime.attached = session
         self._service = service
+        self._publisher = publisher
 
     def __repr__(self) -> str:
         return "<tnl connection acquisition (private)>"
@@ -1172,6 +1199,7 @@ class ConnectionAcquisition:
                 raise _error("closed")
             preparation = _Session(self._session.scope)
             preparation.initial_session = unprepared
+            preparation.publisher = self._publisher
             self._lifetime.preparations.add(preparation)
         try:
             connection, session = await asyncio.to_thread(

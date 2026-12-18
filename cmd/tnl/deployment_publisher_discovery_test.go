@@ -3,14 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
-	"path/filepath"
 	"testing"
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
-	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
-	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/testutil/deploymentdiscovery"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -21,9 +19,10 @@ func TestDeploymentPublisherDiscoveryForegroundUsesNativeTLS(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	var result error
+	runtime := fixture.Runtime(t)
 	go func() {
 		defer close(done)
-		result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil, nil)
+		result = (&commandApp{errOut: io.Discard}).serveHost(ctx, runtime)
 	}()
 	defer func() { cancel(); <-done }()
 	deadline := time.NewTimer(5 * time.Second)
@@ -59,7 +58,7 @@ func TestDeploymentPublisherDiscoveryForegroundUsesNativeTLS(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("foreground deployment did not join")
 	}
-	if fixture.Requests.Load() != 1 || fixture.Stops.Load() != 1 {
+	if fixture.Requests.Load() != 1 || fixture.Registrations.Load() != 1 || fixture.Closes.Load() != 1 {
 		t.Fatal("foreground deployment did not own one shared discovery lifetime")
 	}
 }
@@ -71,9 +70,12 @@ func TestDeploymentPublisherDiscoveryRetainsHeartbeatFailureBeforeCancellation(t
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	var result error
+	runtime := fixture.Runtime(t)
+	var reported error
+	runtime.PublicationFailed = func(_ string, err error) { reported = err }
 	go func() {
 		defer close(done)
-		result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil, nil)
+		result = runtime.Serve(ctx)
 	}()
 	defer func() { cancel(); <-done }()
 	select {
@@ -94,6 +96,9 @@ func TestDeploymentPublisherDiscoveryRetainsHeartbeatFailureBeforeCancellation(t
 	cancel()
 	select {
 	case <-done:
+		// the worker may already have reported the failure to the supervisor
+		// when cancellation arrives. a pending join returns it instead.
+		result = errors.Join(result, reported)
 		var problem *clientcontrol.ProblemError
 		if !errors.Is(result, clientcontrol.ErrUnavailable) || !errors.As(result, &problem) ||
 			problem.Status != http.StatusServiceUnavailable || problem.Problem.Code != controlv1.Unavailable {
@@ -123,7 +128,7 @@ func TestDeploymentPublisherDiscoveryRetainsHeartbeatFailureBeforeCancellation(t
 	case <-time.After(3 * time.Second):
 		t.Fatal("foreground deployment did not join after heartbeat failure")
 	}
-	if fixture.Requests.Load() != 1 || fixture.Stops.Load() != 1 {
+	if fixture.Requests.Load() != 1 || fixture.Registrations.Load() != 1 || fixture.Closes.Load() != 1 {
 		t.Fatal("failed foreground deployment left discovery or process ownership behind")
 	}
 }
@@ -141,30 +146,13 @@ func TestDeploymentPublisherDiscoveryShutdownJoinsAWSLookupsAndWorkers(t *testin
 			done := make(chan struct{})
 			var result error
 			if installed {
-				parent, err := filepath.EvalSymlinks(t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
-				registry, err := installedjobs.Open(t.Context(), installedjobs.OpenOptions{Root: filepath.Join(parent, "registry"), User: true})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer registry.Close()
-				if _, err := registry.InstallDeployment(t.Context(), fixture.Job, *fixture.Job.DeploymentMember, fixture.Key); err != nil {
-					t.Fatal(err)
-				}
-				engine := installedjobs.Engine{Registry: registry, PollInterval: 5 * time.Millisecond, Deployment: func(ctx context.Context, job installedjobs.Job, telemetry *clienttelemetry.Collector, observe func(int64, bool) error, deadline func() time.Time, shutdown context.Context) error {
-					_, private, profile, err := registry.DeploymentIdentity(ctx, job)
-					if err != nil {
-						return err
-					}
-					return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, fixture, deadline, shutdown, nil)
-				}}
+				engine := fixture.Installed(t)
 				go func() { defer close(done); result = engine.Serve(ctx) }()
 			} else {
+				runtime := fixture.Runtime(t)
 				go func() {
 					defer close(done)
-					result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil, nil)
+					result = (&commandApp{errOut: io.Discard}).serveHost(ctx, runtime)
 				}()
 			}
 			defer func() { cancel(); <-done }()
@@ -189,7 +177,7 @@ func TestDeploymentPublisherDiscoveryShutdownJoinsAWSLookupsAndWorkers(t *testin
 			case <-time.After(time.Second):
 				t.Fatal("deployment returned with an AWS lookup still running")
 			}
-			if fixture.Requests.Load() != 1 || fixture.Stops.Load() != 1 || fixture.TargetHandshakes.Load() != 0 {
+			if fixture.Requests.Load() != 1 || fixture.Registrations.Load() != 1 || fixture.TargetHandshakes.Load() != 0 {
 				t.Fatal("unexpected target work or unjoined deployment lifetime")
 			}
 		})

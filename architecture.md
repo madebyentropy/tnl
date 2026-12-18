@@ -30,6 +30,25 @@ The SDK renews ownership while the app runs. `publisher/app` stops an old
 publication before replacing it. `publisher/local` runs that manager and the
 local API. All protocols use the same service-run code.
 
+On a paired host, `publisher/deployment` registers a fresh process for a
+native SDK and watches its selected environment. `publisher/local` serves a
+private app API for that process. Only HTTP services declared with `app: true`
+can use its listeners. `tnl publisher serve` handles the other targets.
+Both paths use the assignment's certificate store.
+
+Browser and Cloudflare handlers use the same `publisher/deployment` process
+in Go/Wasm. The application backend checks each registration and renewal
+before `tnl.AppAuthorizer` countersigns it on a paired host. The installation
+key stays on that host. The process key stays in the running Wasm instance.
+
+```text
+browser or Worker       app backend on paired host       control
+       |-- signed registration -->|                         |
+       |<-- host signature -------|                         |
+       |-- registration with both signatures -------------->|
+       |<-- process lease and one environment assignment ---|
+```
+
 ## how visitors reach the app
 
 Here is the relay path for a public endpoint:
@@ -83,6 +102,12 @@ region, rotating among them before considering other regions. Control supplies
 the connected relay regions and the service's routing setting. Exact publisher
 hostnames still select one run; existing visitor connections keep their publisher.
 
+Control also lists the exact public HTTP hostnames that can wake a publisher.
+On a cold connection, ingress checks the source IP and pending capacity, asks
+control to activate the service, then waits for the normal routing refresh.
+The publisher still verifies visitor access. A publisher-specific hostname
+never starts compute.
+
 ### services through a connector
 
 A local `tnl` connector reaches a service without ingress:
@@ -103,6 +128,11 @@ identify the exact process holding that publisher connection; connectors do not
 forward through another relay process.
 Public endpoint access starts at ingress and can also use a direct publisher
 path. Making an endpoint public does not remove its access rules.
+
+Go, Node, Bun and Python use the same native connector owner. An application
+can start `tnl` for a remote environment or borrow the job's private handle.
+Only the owner stops the listeners. Local service selection resolves the
+configured listener without contacting control.
 
 PostgreSQL records changes to routing and publisher watch inputs in the same
 transaction as each edit. Control reads those counters through its existing
@@ -137,7 +167,7 @@ project records, feedback, and locks. Feedback content stays with the local
 publisher; control checks access and authorship. A cached credential is not
 proof of current permission.
 
-The customer lab uses the same `client/state/certificatestore` transitions
+Publishers use the same `client/state/certificatestore` transitions
 with one shared record per assignment and certificate plan. A protected
 directory or `client/state/s3certificates` provides conditional writes. Each
 process owns its runtime identity. Service TLS private keys stay in the
@@ -148,14 +178,35 @@ An installation proves ownership before a team administrator pairs it.
 the customer and control. AWS confirms the role session and stack or task;
 a self-managed host signs with its installation key. Control binds each
 process key to the approved installation and returns its current assignments.
-An assignment authorizes publication in one environment.
+An assignment authorizes publication in one environment. `tnl push` resolves
+the environment's `via` name to an integration in control. The assignment
+follows that integration across renames. Reassigning the environment retires
+the old assignment and its service runs.
+
+An integration is a security boundary. Its projects and environments share
+the publishers' network access and cloud permissions. Cloud IAM governs
+discovery. A manual host and port need no discovery, so network rules must
+isolate destinations that projects should not reach.
+
+Registered keys can manage or connect to selected services. They cannot
+publish. A temporary HTTP service belongs to the signed-in developer's
+namespace. Retrying its invocation recovers the same service; only its
+original publisher and namespace grant can clean it up.
+
+`tnl status` reads saved observations. `tnl connect` asks control to select
+a service run. A publisher display ID restricts selection to one process;
+it also prevents cold starts and automatic handoff to another process.
 
 `deploy/aws` owns the CloudFormation template and its Pulumi and Terraform
-wrappers. Control reads regional artifact pins at startup and serves setup
-downloads from those embedded sources. The pairing function reports the stack
+wrappers. Project initialization writes those sources offline. A bundled
+catalog lets CloudFormation select builds by deployment region. Control reads
+regional artifact pins at startup and serves setup downloads from the same
+sources. The pairing function reports the stack
 to control. Only an authorized visitor selection can ask the customer launcher
-to start a MicroVM. ECS tasks start independently and watch their own service
-for replacement. Both runtimes use `publisher/deployment` to serve assignments.
+to wake an idle ECS service. The launcher sets the desired count from zero
+to one. Service Auto Scaling adjusts it after that, including back to zero.
+Each Fargate task proves its identity, serves assignments through
+`publisher/deployment` and watches its own service for replacement.
 
 External ingress and relay processes enroll directly with private control using
 keys restricted to one role, region, and ingress pool or relay service. Control
@@ -260,11 +311,11 @@ Some boundaries worth knowing:
 
 - `control/state` owns transactional permission checks and updates; it never
   imports HTTP handlers. Ingress and relay use control API clients, not state.
-- `control/state` records on-demand work for one assigned environment. After
-  commit, `control/activation` calls the customer's AWS launcher. The launcher
-  chooses the image, role and network. It confirms termination before control
-  can replace a MicroVM early. `transport/microvm` defines the launcher and
-  run hook messages shared by control and customer infrastructure.
+- `control/state` coalesces demand across the environments sharing an integration.
+  After commit, `control/activation` calls the customer's AWS launcher using
+  `transport/publisherwake`. Control can invoke the approved function. Only
+  the customer launcher needs ECS access for startup. The customer's stack
+  fixes the image, role, network and scaling bounds.
 - `publisher/local` composes `app`, `localapi`, and `invocation`; the API does
   not call back into the process owner.
 - `publisher/service` composes `httpaccess`, `requestlimit`, and `service/stream`

@@ -41,7 +41,7 @@ func TestIntegrationRuntimeHTTPRestoredAuthorityLossPreservesEvidence(t *testing
 			request := func(action string, epoch int64, at time.Time) PublisherRuntimeRequest {
 				t.Helper()
 				assertion, err := publisherproof.Sign(publisher.ID, publisher.KeyID,
-					publisherproof.RuntimeScope(publisher.GrantID, action, process, epoch, ""), audience, private, at)
+					publisherproof.RuntimeScope(publisher.GrantID, action, process, epoch), audience, private, at)
 				if err != nil {
 					t.Fatal(err)
 				}

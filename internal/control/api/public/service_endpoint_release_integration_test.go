@@ -54,6 +54,7 @@ func TestIntegrationServiceEndpointReleaseHTTPContract(t *testing.T) {
 	}
 	protocol := controlv1.Tcp
 	body := controlv1.ApplyProjectConfigurationRequest{Deployment: "production", TeamId: session.Identity.Memberships[0].TeamID, Source: &testProjectSource,
+		Via:                 new(controltest.PairHost(t, d, session.Identity.Memberships[0].TeamID, session.Identity.Identity.ID).Name),
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol},
 		Configuration:       controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Protocol: &protocol, Target: "localhost:3000", Public: new(true)}}, Webhooks: map[string]controlv1.ProjectWebhook{}}}
 	applied, err := owner.ApplyProjectConfiguration(ctx, resolved.ProjectKey, body)

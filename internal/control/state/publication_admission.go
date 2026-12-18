@@ -39,7 +39,7 @@ func (c PublicationAdmissionConfig) admission(connections int32) (*publicationAd
 // defaults keep at most pool_max_conns-2 selected transactions active (at least
 // one), with at most 64*pool_max_conns outstanding calls including active work.
 // excess calls fail before acquiring a connection; queued calls retain their
-// original context and authorization clock. run renewals, enrollment creation,
+// original context and authorization clock. run renewals, new publishers,
 // and publisher revocation share this budget with lifecycle work and audit.
 // watches and process leases bypass it. other operations still share the pool;
 // this is headroom for that lock queue, not a dedicated connection reserve.

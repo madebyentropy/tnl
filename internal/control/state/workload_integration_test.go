@@ -321,27 +321,23 @@ func TestIntegrationWorkloadPrivateAndPublicAdmission(t *testing.T) {
 		binding.Public = new(true)
 		r.Configuration.Services[name] = binding
 	}
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, e, now)
+	access, env := host.assigned(t, d, r, false)
 	var a DeploymentPublisherServiceAssignment
-	for _, candidate := range replica.assignments.Services {
+	for _, candidate := range env.Services {
 		if candidate.Configuration.Protocol == "postgres" {
 			a = candidate
 		}
 	}
-	access := deploymentAssignmentAccess(t, d, replica, a, now)
 	service, err := d.GetServiceForPublisher(ctx, a.ServiceID, access.PublisherIdentity, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := readyAppliedServiceRun(t, d, access, replica.private, service, netip.MustParseAddr("127.0.0.1"), leases, now)
+	run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), leases, now)
 	exchange, key := workloadExchange(t, r, now)
 	session, err := d.ExchangeWorkload(ctx, exchange, now)
 	if err != nil {

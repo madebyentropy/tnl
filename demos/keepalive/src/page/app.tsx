@@ -18,7 +18,7 @@ import type { HostState } from "../hosting/tab.ts";
 import { HEARTBEAT_MS } from "../peers/presence.ts";
 import { fleet } from "../fleet.ts";
 import { NoReachableHost } from "../network.ts";
-import { turnSounds, turnWarning, protectHostingTab } from "./attention.ts";
+import { turnSounds, turnWarning } from "./attention.ts";
 import { createVisitorCheck, type Observation } from "./visitor.ts";
 
 const visitorKey = ["visitor"] as const;
@@ -30,8 +30,7 @@ const labels = {
   hosting: "This tab is hosting.",
   stopping: "Stopping hosting…",
 } as const;
-const pluralRequests = (requests: number) =>
-  `${requests.toLocaleString()} ${requests === 1 ? "request" : "requests"}`;
+const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
 
 const TurnView = lazy(() => import("./turn.tsx"));
 const PathView = lazy(() => import("./path.tsx"));
@@ -147,10 +146,6 @@ function App(props: { bootstrap: boolean }) {
     if (!ticking()) return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     onCleanup(() => clearInterval(timer));
-  });
-  const active = createMemo(() => hosting() !== undefined);
-  createEffect(() => {
-    if (active()) onCleanup(protectHostingTab());
   });
   createEffect(() => {
     if (!unavailable()) return;
@@ -323,14 +318,14 @@ function App(props: { bootstrap: boolean }) {
               ? `You can close this tab or ${props.bootstrap ? "host" : "volunteer"} again.`
               : "You can close this tab."}
           </p>
-          <p>{pluralRequests(finished() ?? 0)} handled</p>
+          <p>{count(finished() ?? 0, "request")} handled</p>
         </Show>
         <p>
           {unavailable()
             ? "0 reachable hosts"
             : hosts() === 0
               ? "— tabs · — hosts"
-              : `~${visitors().toLocaleString()} ${visitors() === 1 ? "tab" : "tabs"} · ${hosts().toLocaleString()} ${hosts() === 1 ? "host" : "hosts"}`}
+              : `~${count(visitors(), "tab")} · ${count(hosts(), "host")}`}
         </p>
         <Show when={hosting()?.saturated ?? observed()?.saturated}>
           <p>Some hosts aren’t shown.</p>

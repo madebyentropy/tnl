@@ -7,7 +7,7 @@ export type TnlErrorCode =
   | "sdk.registration_stale"
   | "sdk.authentication_required"
   | "sdk.publisher_setup_required"
-  | "sdk.publisher_credential_file_invalid"
+  | "sdk.publisher_credentials_retired"
   | "sdk.configuration_invalid"
   | "sdk.service_unprepared"
   | "sdk.connection_unavailable"
@@ -83,13 +83,13 @@ const definitions: Record<TnlErrorCode, { class: FailureClass; retry: Retry; mes
   "sdk.publisher_setup_required": {
     class: "invalid",
     retry: "after_change",
-    message:
-      "no namespace publisher is set up; run tnl publisher setup --namespace, then try again",
+    message: "run tnl auth login before publishing a temporary URL",
   },
-  "sdk.publisher_credential_file_invalid": {
+  "sdk.publisher_credentials_retired": {
     class: "invalid",
     retry: "after_change",
-    message: "the selected publisher file is invalid; check the file and its permissions",
+    message:
+      "unset TNL_ENROLL_KEY, TNL_PUBLISHER_IDENTITY_ID and TNL_PUBLISHER_CREDENTIAL_FILE before publishing with your sign-in",
   },
   "sdk.configuration_invalid": {
     class: "invalid",

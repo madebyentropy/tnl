@@ -39,7 +39,8 @@ type selectedServiceRun struct {
 func (s *Server) selectPublicRun(ctx context.Context, lease ingressv1.IngressLease, source, destination netip.AddrPort, hostname string, capacity *visitorAdmission) (selected selectedServiceRun, result error) {
 	// one original budget bounds local scanning and every native admit/close.
 	// candidate rejection never restarts it.
-	ctx, cancel := context.WithDeadline(ctx, privateMinTime(capacity.deadline, lease.ServingUntil))
+	parent := ctx
+	ctx, cancel := context.WithDeadline(parent, privateMinTime(capacity.deadline, lease.ServingUntil))
 	defer cancel()
 	if err := context.Cause(ctx); err != nil {
 		return selected, err
@@ -64,10 +65,37 @@ func (s *Server) selectPublicRun(ctx context.Context, lease ingressv1.IngressLea
 				selected.denialReason = controlv1.ObservationCapacity
 				return selected, ErrServiceAdmission
 			}
-			if err := s.services.waitForEndpoint(ctx, hostname, lease); err != nil {
-				return selected, err
+			addr := source.Addr().Unmap()
+			// measure from admission, not the last routing refresh or retry.
+			cold, stop := context.WithDeadline(parent, privateMinTime(capacity.activationDeadline, lease.ServingUntil))
+			defer stop()
+			runs, result = s.services.waitForEndpoint(ctx, cold, hostname, lease, addr, func(target ingressv1.HTTPActivationTarget) (bool, error) {
+				current, err := s.lease(time.Now())
+				if err != nil || !samePrivateLease(current, lease) {
+					return false, ErrServiceAdmission
+				}
+				if reason := capacity.admitActivation(target.ServiceId, addr); reason != "" {
+					s.rejectCapacity(reason)
+					selected.denialReason = controlv1.ObservationCapacity
+					return false, ErrServiceAdmission
+				}
+				capacity.deadline, _ = cold.Deadline()
+				return s.config.Control.RequestHTTPActivation(cold, lease.IngressId, ingressv1.HTTPActivationRequest{
+					Lease:  ingressv1.IngressLeaseIdentity{IngressId: lease.IngressId, IngressRunId: lease.IngressRunId, IngressLeaseRevision: lease.IngressLeaseRevision},
+					Target: target, ObservedSourceIp: addr.String(),
+				})
+			})
+			if result != nil {
+				return selected, result
 			}
-			runs = s.services.candidates(hostname, 443, lease, time.Now())
+			if capacity.activating != "" {
+				// a fast startup does not give an unauthenticated visitor
+				// the rest of the cold-start allowance to present credentials.
+				capacity.deadline = privateMinTime(capacity.deadline, time.Now().Add(s.config.Pending.Timeout))
+				var finish context.CancelFunc
+				ctx, finish = context.WithDeadline(cold, capacity.deadline)
+				defer finish()
+			}
 		}
 		if len(runs) == 0 {
 			return selected, ErrServiceAdmission

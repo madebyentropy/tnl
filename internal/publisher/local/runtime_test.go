@@ -83,7 +83,7 @@ func TestPublicationOwnerBypassesConfigurationAndIsolatesLocalApps(t *testing.T)
 	if err := os.WriteFile(filepath.Join(directory, "tnl.config.ts"), []byte(`throw new Error("must not evaluate")`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	options := Options{Directory: directory, StateDir: state, Publications: true}
+	options := Options{Directory: directory, StateDir: state, sdkPublisher: &sdkPublisher{}}
 	project, root, err := ResolveProject(t.Context(), options)
 	if err != nil {
 		t.Fatal(err)
@@ -92,19 +92,23 @@ func TestPublicationOwnerBypassesConfigurationAndIsolatesLocalApps(t *testing.T)
 		t.Fatal("publication adopted local configuration or Git")
 	}
 	repeated, again, err := ResolveProject(t.Context(), options)
-	if err != nil || repeated.Root != project.Root || again != root {
+	if err != nil || repeated.Root != project.Root || again != root || repeated.LocalPublicationIdentity() != project.LocalPublicationIdentity() {
 		t.Fatal("publication owner identity changed", err)
 	}
 	snapshot, _, err := project.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, _, err := ResolveProject(t.Context(), Options{Directory: project.Root, StateDir: root, Snapshot: bytes.NewReader(snapshot)})
-	if err != nil || child.Root != project.Root {
-		t.Fatal("child lost private snapshot", err)
+	child, err := clientproject.ReadSnapshot(bytes.NewReader(snapshot))
+	if err != nil || child.Root != project.Root || child.LocalPublicationIdentity() != project.LocalPublicationIdentity() {
+		t.Fatal("private snapshot lost its publisher identity", err)
 	}
 	if _, err := Endpoint(t.Context(), options, "web", ""); err == nil {
 		t.Fatal("configuration-free owner selected a local app")
+	}
+	options.Snapshot = bytes.NewReader(snapshot)
+	if _, _, err := ResolveProject(t.Context(), options); err == nil {
+		t.Fatal("paired owner accepted a project snapshot")
 	}
 }
 

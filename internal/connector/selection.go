@@ -76,6 +76,9 @@ func Select(ctx context.Context, control ServiceReader, project clientproject.Pr
 		if err != nil && config.SelectedDeployment(project.Config) == "local" {
 			return service, failure.Wrap("select local service", failure.LocalServiceUnavailable, err)
 		}
+		if err == nil && string(service.Protocol) != config.Protocol(project.Config.Services[key]) {
+			return controlv1.ServiceSummary{}, connectModeError(failure.ConnectProtocolMismatch)
+		}
 		return service, err
 	}
 	return selectInventoryService(services, selector, team)
@@ -113,10 +116,17 @@ func configuredService(project clientproject.Project, selector naming.ServiceSel
 	}
 	name := selector.Name
 	if project.Declared != nil {
-		_, declared := project.Declared.Services[name]
-		_, bound := project.Config.Services[name]
+		protocols, err := project.Declared.ServiceProtocols()
+		if err != nil {
+			return "", publisherCLIError(err.Error())
+		}
+		protocol, declared := protocols[name]
+		service, bound := project.Config.Services[name]
 		if declared && !bound {
-			return "", publisherCLIError(fmt.Sprintf("service %q has no binding in deployment %q", name, config.SelectedDeployment(project.Config)))
+			return "", publisherCLIError(fmt.Sprintf("service %q has no binding in environment %q", name, config.SelectedDeployment(project.Config)))
+		}
+		if declared && config.Protocol(service) != protocol {
+			return "", publisherCLIError(fmt.Sprintf("service %q must use %s in environment %q", name, protocol, config.SelectedDeployment(project.Config)))
 		}
 	}
 	selected := ""

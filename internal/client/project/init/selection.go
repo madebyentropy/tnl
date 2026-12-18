@@ -96,33 +96,21 @@ func staticInitProject(path string) (config.Project, bool) {
 	if !ok {
 		return config.Project{}, false
 	}
-	export, ok := syntax.defaultExport()
+	open, ok := syntax.projectObject()
 	if !ok {
 		return config.Project{}, false
 	}
-	define, _ := syntax.imported("@madebyentropy/tnl/config", "defineConfig")
-	// factories can select different services for each invocation. only
-	// inspect object exports here, never execute or infer factory results.
-	export = syntax.unwrap(export)
-	if define != "" && syntax.text(export.start) == define && syntax.text(export.start+1) == "(" && syntax.tokens[export.start+1].close == export.end-1 {
-		export = syntax.unwrap(configRange{export.start + 2, export.end - 1})
-	}
-	if syntax.text(export.start) != "{" || syntax.tokens[export.start].close != export.end-1 {
-		return config.Project{}, false
-	}
-	members, ok := syntax.members(export.start)
+	members, ok := syntax.members(open)
 	if !ok {
 		return config.Project{}, false
 	}
 	value := map[string]any{}
-	for _, field := range []string{"services", "deployments"} {
-		if member, found := members[field]; found {
-			literal, ok := syntax.literal(member)
-			if !ok {
-				return config.Project{}, false
-			}
-			value[field] = literal
+	if member, found := members["environments"]; found {
+		literal, ok := syntax.literal(member)
+		if !ok {
+			return config.Project{}, false
 		}
+		value["environments"] = literal
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -133,6 +121,21 @@ func staticInitProject(path string) (config.Project, bool) {
 		return config.Project{}, false
 	}
 	return project, true
+}
+
+// factories can select different services for each invocation. only inspect
+// object exports here, never execute or infer factory results.
+func (s *configSyntax) projectObject() (int, bool) {
+	export, ok := s.defaultExport()
+	if !ok {
+		return 0, false
+	}
+	define, _ := s.imported("@madebyentropy/tnl/config", "defineConfig")
+	export = s.unwrap(export)
+	if define != "" && s.text(export.start) == define && s.text(export.start+1) == "(" && s.tokens[export.start+1].close == export.end-1 {
+		export = s.unwrap(configRange{export.start + 2, export.end - 1})
+	}
+	return export.start, s.text(export.start) == "{" && s.tokens[export.start].close == export.end-1
 }
 
 func (s *configSyntax) literal(r configRange) (any, bool) {

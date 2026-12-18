@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"sync"
 	"time"
 
@@ -34,10 +33,7 @@ type Options struct {
 	PathSelection       pathselection.Mode
 	TargetSecurity      config.TargetSecurity
 	ControlURL          string
-	HTTPClient          *http.Client
 	State               *clientstate.Store
-	EnrollmentKey       string
-	PublisherIdentityID string
 	Publisher           *publisheridentity.Native
 	InvocationID        string
 	ExpiresAt           *time.Time

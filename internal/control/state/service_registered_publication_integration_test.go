@@ -12,29 +12,31 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 )
 
-func registeredServicePublisher(t *testing.T, d *Database, request ApplyProjectConfigurationRequest, now time.Time, capability string) (DeploymentCredential, PublisherAccess, DeploymentScope) {
+func assignedHTTPPublisher(t *testing.T) (*Database, time.Time, ApplyProjectConfigurationRequest, ServiceRecord, PublisherAccess) {
 	t.Helper()
-	editor := DeploymentScope{TeamID: request.TeamID, ProjectKey: request.ProjectKey, ActorID: request.ActorID}
-	deployment, err := d.GetDeployment(t.Context(), editor, "production")
+	d, now, _, _ := newPublishRunPrerequisites(t)
+	r := appliedProjectRequest(t, d, now)
+	domain := deploymentCustomDomain(t, d, r, now)
+	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{DomainID: domain.ID}, Services: map[string]ProjectServiceConfiguration{
+		"app": {Protocol: "http", Target: "localhost:3000", Public: new(true), Hostname: "app.custom.example.test", DomainID: domain.ID},
+	}}
+	r = selectedProjectRequest(r, "production")
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.ApplyProjectConfiguration(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	registration, private := managementRegistration(t, editor, now)
-	registration.Permissions = map[string][]string{capability: {"app"}}
-	registration.AllDeployments, registration.DeploymentIDs = false, []string{deployment.ID}
-	credential, err := d.RegisterDeploymentCredential(t.Context(), registration)
+	service, err := d.GetService(t.Context(), applied.Services[0].ServiceID, r.ActorID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	access := managementAccess(t, d, credential, private, now)
-	return credential, access, DeploymentScope{TeamID: request.TeamID, ProjectKey: request.ProjectKey, AccessToken: access.Token}
+	return d, now, r, service, host.access(t, d, r, false)
 }
 
 func TestIntegrationRegisteredServicePendingAdmissionRechecksPermission(t *testing.T) {
 	for _, mutation := range []string{"approval", "key", "service-deadline"} {
 		t.Run(mutation, func(t *testing.T) {
-			d, now, request, _, service := serviceReleaseProject(t, "http", false)
-			credential, access, _ := registeredServicePublisher(t, d, request, now, "publish")
+			d, now, _, service, access := assignedHTTPPublisher(t)
 			ctx := t.Context()
 			prepared, err := d.PrepareServiceRun(ctx, service.ID, access.PublisherIdentity, "pending-admission", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 			if err != nil {
@@ -74,9 +76,10 @@ func TestIntegrationRegisteredServicePendingAdmissionRechecksPermission(t *testi
 			deadline := now.Truncate(time.Microsecond).Add(5 * time.Second)
 			switch mutation {
 			case "approval":
-				_, err = d.pool.Exec(ctx, `UPDATE control.deployment_management_services SET revoked_at=$2 WHERE grant_id=$1 AND capability='publish'`, credential.GrantID, now)
+				_, err = d.pool.Exec(ctx, `UPDATE control.integration_assignments SET revoked_at=$2
+					WHERE id=(SELECT assignment_id FROM control.integration_publisher_scopes WHERE grant_id=$1)`, access.GrantID, now)
 			case "key":
-				_, err = d.pool.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, credential.KeyID, now)
+				_, err = d.pool.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, access.KeyID, now)
 			case "service-deadline":
 				_, err = d.pool.Exec(ctx, `UPDATE control.services SET expires_at=$2 WHERE id=$1`, service.ID, deadline)
 			}
@@ -96,18 +99,17 @@ func TestIntegrationRegisteredServicePendingAdmissionRechecksPermission(t *testi
 }
 
 func TestIntegrationRegisteredServicePublicationRetainsGrantDeadlineAndExactCertificate(t *testing.T) {
-	d, now, request, _, service := serviceReleaseProject(t, "http", false)
-	credential, access, scope := registeredServicePublisher(t, d, request, now, "publish")
+	d, now, request, service, access := assignedHTTPPublisher(t)
 	ctx := t.Context()
 	deadline := now.Truncate(time.Microsecond).Add(10 * time.Second)
-	if _, err := d.pool.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, credential.GrantID, deadline); err != nil {
+	if _, err := d.pool.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, access.GrantID, deadline); err != nil {
 		t.Fatal(err)
 	}
 	var before int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, credential.ClientID).Scan(&before); err != nil {
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, access.ID).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	selected, err := d.GetDeploymentPublication(ctx, scope, "production", "app", now)
+	selected, err := d.GetServiceForPublisher(ctx, service.ID, access.PublisherIdentity, now)
 	if err != nil || selected.ID != service.ID {
 		t.Fatal("named selection did not return the ordinary service", err)
 	}
@@ -115,8 +117,8 @@ func TestIntegrationRegisteredServicePublicationRetainsGrantDeadlineAndExactCert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared.PublisherGrantID != credential.GrantID || prepared.PublisherKeyID != credential.KeyID ||
-		prepared.PublisherIdentityID != credential.ClientID || !prepared.ExpiresAt.Equal(deadline) ||
+	if prepared.PublisherGrantID != access.GrantID || prepared.PublisherKeyID != access.KeyID ||
+		prepared.PublisherIdentityID != access.ID || !prepared.ExpiresAt.Equal(deadline) ||
 		prepared.CertificatePlan.Scope != service.Endpoint.Hostname ||
 		!slices.Equal(prepared.CertificatePlan.Identifiers, []string{service.Endpoint.Hostname}) {
 		t.Fatal("preparation changed the original grant, deadline, or exact-host certificate plan")
@@ -134,25 +136,38 @@ func TestIntegrationRegisteredServicePublicationRetainsGrantDeadlineAndExactCert
 		t.Fatal("renewal extended the registered grant deadline", err)
 	}
 	var after int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, credential.ClientID).Scan(&after); err != nil || after != before {
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, access.ID).Scan(&after); err != nil || after != before {
 		t.Fatal("registered publication created child grants", err)
 	}
-	if err := d.RevokePublisherGrant(ctx, request.TeamID, credential.ClientID, credential.GrantID, request.ActorID, now.Add(2*time.Second)); err != nil {
+	if err := d.RevokePublisherGrant(ctx, request.TeamID, access.ID, access.GrantID, request.ActorID, now.Add(2*time.Second)); !errors.Is(err, ErrProjectManaged) {
+		t.Fatal("changed an assignment grant independently", err)
+	}
+	if err := d.RevokePublisherIdentity(ctx, request.TeamID, access.ID, request.ActorID, now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := controlstatedb.New(d.pool).LockServiceRun(ctx, controlstatedb.LockServiceRunParams{ID: run.RunID, ServiceID: selected.ID})
-	if err != nil || !stored.ClosedAt.Valid || stored.PublisherGrantID != credential.GrantID {
-		t.Fatal("root grant revocation did not close its ordinary run", err)
+	if err != nil || !stored.ClosedAt.Valid || stored.PublisherGrantID != access.GrantID {
+		t.Fatal("publisher revocation did not close its assignment run", err)
 	}
 }
 
 func TestIntegrationRegisteredServicePublicationCapabilityAndEndpointIndependence(t *testing.T) {
-	for _, capability := range []string{"manage", "connect", "publish"} {
+	for _, capability := range []string{"manage", "connect", "assignment"} {
 		t.Run(capability, func(t *testing.T) {
-			d, now, request, _, service := serviceReleaseProject(t, "http", false)
-			_, access, scope := registeredServicePublisher(t, d, request, now, capability)
-			selected, err := d.GetDeploymentPublication(t.Context(), scope, "production", "app", now)
-			if capability != "publish" {
+			d, now, request, service, access := assignedHTTPPublisher(t)
+			scope := DeploymentScope{TeamID: request.TeamID, ProjectKey: request.ProjectKey, ActorID: request.ActorID}
+			if capability != "assignment" {
+				registration, private := managementRegistration(t, scope, now)
+				registration.Permissions = map[string][]string{capability: {"app"}}
+				credential, err := d.RegisterDeploymentCredential(t.Context(), registration)
+				if err != nil {
+					t.Fatal(err)
+				}
+				access = managementAccess(t, d, credential, private, now)
+			}
+			scope.ActorID, scope.AccessToken = "", access.Token
+			selected, err := d.GetServiceForPublisher(t.Context(), service.ID, access.PublisherIdentity, now)
+			if capability != "assignment" {
 				if err == nil || selected.ID != "" {
 					t.Fatal("another capability implied publication")
 				}
@@ -184,35 +199,30 @@ func TestIntegrationRegisteredServicePublicationCapabilityAndEndpointIndependenc
 }
 
 func TestIntegrationRegisteredServicePermissionRetirementAndKeyChecks(t *testing.T) {
-	for _, mutation := range []string{"identity", "grant", "key", "protocol-rollback"} {
+	for _, mutation := range []string{"identity", "grant", "key", "lease"} {
 		t.Run(mutation, func(t *testing.T) {
-			d, now, request, _, service := serviceReleaseProject(t, "http", false)
-			credential, access, scope := registeredServicePublisher(t, d, request, now, "publish")
+			d, now, _, service, access := assignedHTTPPublisher(t)
 			ctx := t.Context()
 			switch mutation {
 			case "identity":
-				_, err := d.pool.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, credential.ClientID, now)
+				_, err := d.pool.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, access.ID, now)
 				if err != nil {
 					t.Fatal(err)
 				}
 			case "grant":
-				_, err := d.pool.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, credential.GrantID, now)
+				_, err := d.pool.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, access.GrantID, now)
 				if err != nil {
 					t.Fatal(err)
 				}
 			case "key":
-				_, err := d.pool.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, credential.KeyID, now)
+				_, err := d.pool.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, access.KeyID, now)
 				if err != nil {
 					t.Fatal(err)
 				}
-			case "protocol-rollback":
-				for _, protocol := range []string{"tcp", "http"} {
-					if _, err := d.pool.Exec(ctx, `UPDATE control.project_services SET protocol=$3 WHERE team_id=$1 AND project_key=$2 AND name='app'`, request.TeamID, request.ProjectKey, protocol); err != nil {
-						t.Fatal(err)
-					}
-				}
+			case "lease":
+				now = now.Add(2 * time.Minute)
 			}
-			if selected, err := d.GetDeploymentPublication(ctx, scope, "production", "app", now); err == nil || selected.ID != "" {
+			if selected, err := d.AssignedEnvironment(ctx, access.Token, now); err == nil || len(selected.Services) != 0 {
 				t.Fatal("named selection retained retired authority")
 			}
 			if _, err := d.GetServiceForPublisher(ctx, service.ID, access.PublisherIdentity, now); err == nil {
@@ -225,8 +235,7 @@ func TestIntegrationRegisteredServicePermissionRetirementAndKeyChecks(t *testing
 func TestIntegrationRegisteredServiceSelectionRechecksAfterLockWait(t *testing.T) {
 	for _, mutation := range []string{"identity", "grant", "key", "deadline"} {
 		t.Run(mutation, func(t *testing.T) {
-			d, now, request, _, _ := serviceReleaseProject(t, "http", false)
-			credential, _, scope := registeredServicePublisher(t, d, request, now, "publish")
+			d, now, _, _, access := assignedHTTPPublisher(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			workers := newIntegrationWorkers(t, cancel)
 			defer workers.stop()
@@ -235,19 +244,21 @@ func TestIntegrationRegisteredServiceSelectionRechecksAfterLockWait(t *testing.T
 				t.Fatal(err)
 			}
 			defer rollbackTestTransaction(t, gate)
-			if _, err := controlstatedb.New(gate).LockLocalTeamForMutation(ctx, request.TeamID); err != nil {
+			if _, err := gate.Exec(ctx, `SELECT id FROM control.deployments WHERE id=(
+				SELECT a.environment_id FROM control.integration_assignments a
+				JOIN control.integration_publisher_scopes s ON s.assignment_id=a.id WHERE s.grant_id=$1) FOR UPDATE`, access.GrantID); err != nil {
 				t.Fatal(err)
 			}
 			started := time.Now()
 			if mutation == "deadline" {
-				if _, err := gate.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, credential.GrantID, now.Add(150*time.Millisecond)); err != nil {
+				if _, err := gate.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, access.GrantID, now.Add(150*time.Millisecond)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			done := make(chan error, 1)
 			workers.Go(func() {
-				selected, err := d.GetDeploymentPublication(ctx, scope, "production", "app", now)
-				if selected.ID != "" {
+				selected, err := d.AssignedEnvironment(ctx, access.Token, now)
+				if len(selected.Services) != 0 {
 					err = errors.Join(err, errors.New("denied read returned service"))
 				}
 				done <- err
@@ -255,11 +266,11 @@ func TestIntegrationRegisteredServiceSelectionRechecksAfterLockWait(t *testing.T
 			waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
 			switch mutation {
 			case "identity":
-				_, err = gate.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, credential.ClientID, now)
+				_, err = gate.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, access.ID, now)
 			case "grant":
-				_, err = gate.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, credential.GrantID, now)
+				_, err = gate.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, access.GrantID, now)
 			case "key":
-				_, err = gate.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, credential.KeyID, now)
+				_, err = gate.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, access.KeyID, now)
 			case "deadline":
 				timer := time.NewTimer(max(0, time.Until(started.Add(250*time.Millisecond))))
 				defer timer.Stop()

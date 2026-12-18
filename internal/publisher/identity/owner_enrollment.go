@@ -18,6 +18,7 @@ import (
 type enrollmentSelection struct {
 	kind, team, id, namespace string
 	managedDomain, membership string
+	projectScoped             bool
 }
 
 func (s enrollmentSelection) matches(kind, team string, service, domain, namespace *string) bool {
@@ -41,8 +42,8 @@ func (s enrollmentSelection) matches(kind, team string, service, domain, namespa
 }
 
 // ensureSelectedEnrollment keeps selection, pending-key recovery, and promotion
-// under one scope lock. explicit namespace setup alone also records a default;
-// exact-service setup selects its saved service, while trust stays above it.
+// under one scope lock. a project's selection must not change the developer's
+// default namespace for other applications.
 func ensureSelectedEnrollment(ctx context.Context, state *clientstate.Store, control OwnerControl, nativeControl NativeControl, authority EnrollmentAuthority, scope enrollmentSelection) (*Native, authorityv1.PublisherEnrollmentResult, error) {
 	if state == nil || control == nil || nativeControl.Services == nil || authority == nil {
 		return nil, authorityv1.PublisherEnrollmentResult{}, ErrScope
@@ -111,7 +112,7 @@ func ensureSelectedEnrollment(ctx context.Context, state *clientstate.Store, con
 		return nil, identity, ErrScope
 	}
 	if scope.kind == "namespace" {
-		if _, err = native.Access(ctx); err == nil {
+		if _, err = native.Access(ctx); err == nil && !scope.projectScoped {
 			err = saveDefaultNamespace(ctx, state, identity)
 		}
 	}

@@ -33,7 +33,7 @@ func TestIntegrationPublicVisitorsProgressDuringSiblingPreparation(t *testing.T)
 
 func testPublicVisitorsDuringPreparation(t *testing.T, replacement bool) {
 	t.Helper()
-	f, project := newNativeServiceAdmissionProjectFixture(t)
+	f, project, host := newNativeServiceAdmissionProjectFixture(t)
 	d := f.database
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -65,7 +65,8 @@ func testPublicVisitorsDuringPreparation(t *testing.T, replacement bool) {
 		f.service.Endpoint.Port, source, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	publisher := serviceReleasePublisher(t, d, project, time.Now())
+	project.Now = time.Now()
+	publisher := host.access(t, d, project, false).PublisherIdentity
 	if replacement {
 		before, err := d.PrepareServiceRun(ctx, f.service.ID, publisher, "before-replacement", time.Now(),
 			ServiceRunRequest{Metadata: f.service.ServiceMetadata})
@@ -265,8 +266,8 @@ func TestIntegrationServiceReadersProgressDuringSiblingPreparation(t *testing.T)
 func TestIntegrationDeploymentPublicationProgressDuringSiblingPreparation(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
 	d := f.d
-	_, _, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "")
-	_, _, startup, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "")
+	access := f.host.access(t, d, f.project, true)
+	startup := f.host.access(t, d, f.project, true)
 	serviceID := f.production.Services["web"].ID
 	publisher := startup.PublisherIdentity
 	service, err := d.GetService(t.Context(), serviceID, f.project.ActorID)
@@ -294,7 +295,7 @@ func TestIntegrationDeploymentPublicationProgressDuringSiblingPreparation(t *tes
 	waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), prepared)
 	call, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	got, err := d.GetDeploymentPublication(call, f.scope(access), "production", "web", time.Now())
+	got, err := d.GetServiceForPublisher(call, serviceID, access.PublisherIdentity, time.Now())
 	if err != nil || got.ID != serviceID {
 		t.Fatal("preparation excluded deployment publication selection", got.ID, err)
 	}

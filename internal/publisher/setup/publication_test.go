@@ -15,6 +15,8 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
+var errLostReply = errors.New("setup reply lost")
+
 type publicationControl struct {
 	publisheridentity.ServiceOwnerControl
 	t                *testing.T

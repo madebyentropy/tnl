@@ -12,14 +12,11 @@ import {
 import { publisherHandler } from "./handler.ts";
 
 const fixture = fixtureSchema.parse({
-  version: 1,
+  version: 2,
   project: "team/project",
   deployment: "preview",
   token: "private-fixture-token",
-  publisher_identity_id: `pub_${"A".repeat(22)}`,
-  sibling_token: "private-sibling-fixture-token",
-  sibling_publisher_identity_id: `pub_${"B".repeat(22)}`,
-  enrollment: "disposable-enrollment-fixture",
+  reference: `setup_${"A".repeat(22)}`,
   control_url: "https://control.fixture.test",
   control_dial_address: "127.0.0.1:1234",
   control_root_pem: "fixture-control-ca",
@@ -150,7 +147,8 @@ test("workerd uses persisted SQLite, static Go/WASM, and no node compatibility m
   expect(config).not.toContain("preventEviction");
   expect(config).toContain('(name = "POST_QUANTUM", service = "post-quantum")');
   expect(config).toContain('address = "127.0.0.1:10005"');
-  expect(config.match(/certificateHost = "localhost"/g)).toHaveLength(3);
+  expect(config).toContain('address = "127.0.0.1:1237"');
+  expect(config.match(/certificateHost = "localhost"/g)).toHaveLength(4);
 });
 
 // these prove fixture synchronization only, not Go/WASM publication. the opt-in

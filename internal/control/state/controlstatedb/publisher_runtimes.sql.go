@@ -47,19 +47,17 @@ JOIN control.teams t ON t.id=r.team_id AND t.id=p.team_id
 WHERE r.publisher_identity_id=$1 AND r.process_run_id=$2 AND r.epoch=$3
 AND r.stopped_at IS NULL AND r.lease_expires_at>$4
 AND control.active_publisher(p.id,$4) AND k.retired_at IS NULL AND t.deleted_at IS NULL
-AND (EXISTS(SELECT 1 FROM control.deployment_publisher_members m JOIN control.deployments g ON g.id=m.deployment_id WHERE m.publisher_identity_id=p.id AND m.key_id=k.id AND g.team_id=p.team_id AND g.id=r.scope_id AND g.deleted_at IS NULL)
- OR EXISTS(SELECT 1 FROM control.publisher_grants g
+AND EXISTS(SELECT 1 FROM control.publisher_grants g
   LEFT JOIN control.services s ON s.id=g.service_id
   LEFT JOIN control.domains d ON d.id=COALESCE(g.domain_id,s.domain_id)
  WHERE g.id=r.scope_id AND g.publisher_identity_id=p.id AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at>$4)
   AND ((g.kind='service' AND EXISTS(SELECT 1 FROM control.publisher_service_permission(p.id,g.id,s.id,$4)))
-     OR (g.kind='deployment_credential' AND EXISTS (
-         SELECT 1 FROM control.integration_publisher_environment(p.id,g.id,$4)))
-     OR (g.kind='deployment_credential' AND control.deployment_credential_available(g.id)
-        AND EXISTS(SELECT 1 FROM control.services selected WHERE EXISTS(
-            SELECT 1 FROM control.publisher_service_permission(p.id,g.id,selected.id,$4))))
+    OR (g.kind='deployment_credential' AND EXISTS (
+        SELECT 1 FROM control.integration_publisher_environment(p.id,g.id,$4)))
     OR (g.kind='namespace' AND d.state='ready' AND d.released_at IS NULL
-        AND (d.kind='managed' OR d.team_id=p.team_id))))))::boolean
+        AND NOT EXISTS(SELECT 1 FROM control.publisher_grants registered
+            WHERE registered.publisher_identity_id=p.id AND registered.kind='deployment_credential')
+        AND (d.kind='managed' OR d.team_id=p.team_id)))))::boolean
 `
 
 type PublisherRuntimeActiveParams struct {
@@ -128,25 +126,22 @@ func (q *Queries) RenewPublisherRuntime(ctx context.Context, arg RenewPublisherR
 }
 
 const startPublisherRuntime = `-- name: StartPublisherRuntime :one
-INSERT INTO control.publisher_runtimes(publisher_identity_id,team_id,key_id,scope_id,process_run_id,epoch,address_family,started_at,observed_at,last_seen_at,lease_expires_at,deployment_report,deployment_id,deployment_first_observed_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8,$8,$9,convert_from($10::bytea,'UTF8')::jsonb,$11,$12)
-ON CONFLICT(publisher_identity_id) DO UPDATE SET key_id=EXCLUDED.key_id,scope_id=EXCLUDED.scope_id,process_run_id=EXCLUDED.process_run_id,epoch=EXCLUDED.epoch,address_family=EXCLUDED.address_family,started_at=EXCLUDED.started_at,observed_at=EXCLUDED.observed_at,last_seen_at=EXCLUDED.last_seen_at,lease_expires_at=EXCLUDED.lease_expires_at,stopped_at=NULL,deployment_report=EXCLUDED.deployment_report,deployment_id=EXCLUDED.deployment_id,deployment_first_observed_at=COALESCE(control.publisher_runtimes.deployment_first_observed_at,EXCLUDED.deployment_first_observed_at)
+INSERT INTO control.publisher_runtimes(publisher_identity_id,team_id,key_id,scope_id,process_run_id,epoch,address_family,started_at,observed_at,last_seen_at,lease_expires_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8,$8,$9)
+ON CONFLICT(publisher_identity_id) DO UPDATE SET key_id=EXCLUDED.key_id,scope_id=EXCLUDED.scope_id,process_run_id=EXCLUDED.process_run_id,epoch=EXCLUDED.epoch,address_family=EXCLUDED.address_family,started_at=EXCLUDED.started_at,observed_at=EXCLUDED.observed_at,last_seen_at=EXCLUDED.last_seen_at,lease_expires_at=EXCLUDED.lease_expires_at,stopped_at=NULL
 RETURNING publisher_identity_id, team_id, key_id, scope_id, process_run_id, epoch, address_family, evidence, started_at, observed_at, last_seen_at, lease_expires_at, stopped_at, deployment_report, deployment_id, deployment_first_observed_at
 `
 
 type StartPublisherRuntimeParams struct {
-	PublisherIdentityID       string
-	TeamID                    string
-	KeyID                     string
-	ScopeID                   string
-	ProcessRunID              string
-	Epoch                     int64
-	AddressFamily             string
-	Now                       pgtype.Timestamptz
-	LeaseExpiresAt            pgtype.Timestamptz
-	DeploymentReport          []byte
-	DeploymentID              pgtype.Text
-	DeploymentFirstObservedAt pgtype.Timestamptz
+	PublisherIdentityID string
+	TeamID              string
+	KeyID               string
+	ScopeID             string
+	ProcessRunID        string
+	Epoch               int64
+	AddressFamily       string
+	Now                 pgtype.Timestamptz
+	LeaseExpiresAt      pgtype.Timestamptz
 }
 
 func (q *Queries) StartPublisherRuntime(ctx context.Context, arg StartPublisherRuntimeParams) (ControlPublisherRuntime, error) {
@@ -160,9 +155,6 @@ func (q *Queries) StartPublisherRuntime(ctx context.Context, arg StartPublisherR
 		arg.AddressFamily,
 		arg.Now,
 		arg.LeaseExpiresAt,
-		arg.DeploymentReport,
-		arg.DeploymentID,
-		arg.DeploymentFirstObservedAt,
 	)
 	var i ControlPublisherRuntime
 	err := row.Scan(

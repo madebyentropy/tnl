@@ -18,7 +18,7 @@ func TestControlAdmissionMetricsExcludeRequestValues(t *testing.T) {
 	m.ObserveControlAdmissionContext(ctx, ControlAdmissionKind(255), ControlAdmissionAdmitted, time.Second)
 	m.ObserveControlAdmissionContext(ctx, ControlAdmissionPrepare, ControlAdmissionOutcome(255), time.Second)
 	family := metricFamily(t, m, "tnl_control_publication_admission_duration_seconds")
-	if len(family.Metric) != 32 {
+	if len(family.Metric) != 7*4 {
 		t.Fatal("admission metrics lost a bounded class/result or accepted an invalid value", family)
 	}
 	for _, sample := range family.Metric {

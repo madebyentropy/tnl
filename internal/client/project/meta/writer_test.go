@@ -100,8 +100,7 @@ func TestRuntimeWriterRejectsUnsafePaths(t *testing.T) {
 }
 
 func TestPortableDeclarationsNeverUseRuntimeValues(t *testing.T) {
-	protocol := "postgres"
-	configuration := config.Project{Services: map[string]config.ServiceDeclaration{"database": {Protocol: &protocol}}}
+	configuration := config.Project{Environments: map[string]config.Environment{"local": {Services: map[string]config.Binding{"database": {Postgres: &config.ProtocolTarget{Address: new(config.Target("localhost:5432"))}}}}}}
 	for _, root := range []string{"/checkout/one", "/another/checkout"} {
 		data, err := Declarations(configuration, root+"/tnl.config.ts", root+"/.tnl/generated")
 		if err != nil {

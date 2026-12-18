@@ -72,9 +72,9 @@ func testProjectRuntimePreparation(t *testing.T, public, opaque bool, corrupt fu
 				TLS: &config.TargetTLS{CA: new("system")}}},
 			"private": {},
 		}},
-		Declared: &config.Project{Services: map[string]config.ServiceDeclaration{"web": {}, "other": {}, "private": {}, "remote": {}},
-			Deployments: map[string]config.Deployment{"production": {Targets: map[string]config.DeploymentBinding{
-				"remote": {ServiceTarget: config.ServiceTarget{Type: "address", Address: new(config.Target("https://remote.internal:443")),
+		Declared: &config.Project{
+			Environments: map[string]config.Environment{"production": {Via: new("office"), Services: map[string]config.Binding{
+				"remote": {HTTP: &config.ProtocolTarget{Address: new(config.Target("https://remote.internal:443")),
 					TLS: &config.TargetTLS{CA: new("invalid remote trust")}}},
 			}}}},
 	}

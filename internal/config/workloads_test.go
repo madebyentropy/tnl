@@ -43,9 +43,9 @@ func TestWorkloadProviderDeclarationsAndLegacyRejection(t *testing.T) {
 				t.Fatal("unknown service accepted")
 			}
 			configuration.Workloads["storefront"] = p
-			declared := Project{Services: map[string]ServiceDeclaration{"inventory": {}, "models": {Protocol: new("postgres")}},
-				Deployments: map[string]Deployment{"production": {Targets: map[string]DeploymentBinding{
-					"inventory": {ServiceTarget: *services["inventory"].Target}, "models": {ServiceTarget: *services["models"].Target},
+			declared := Project{
+				Environments: map[string]Environment{"production": {Via: new("office"), Services: map[string]Binding{
+					"inventory": {HTTP: &ProtocolTarget{Address: services["inventory"].Target.Address}}, "models": {Postgres: &ProtocolTarget{Address: services["models"].Target.Address}},
 				}}}, Workloads: map[string]DeploymentWorkload{"storefront": {Deployment: "production", Workload: p}}}
 			document := Document{Version: new(1), TNL: &declared}
 			b, err := json.Marshal(document)
@@ -69,11 +69,11 @@ func TestWorkloadProviderDeclarationsAndLegacyRejection(t *testing.T) {
 		t.Fatal("legacy ci alias accepted")
 	}
 	for _, policy := range []string{
-		`{"deployment":"production","provider":"fly","fly":{"app":"worker"},"services":["db"]}`,
-		`{"deployment":"production","fly":{"app":"worker","app_id":"123"},"services":["db"]}`,
-		`{"deployment":"production","oidc":{"issuer":"https://issuer.example","claims":{"sub":"worker"}},"token_file":"/run/token","services":["db"]}`,
+		`{"environment":"production","provider":"fly","fly":{"app":"worker"},"services":["db"]}`,
+		`{"environment":"production","fly":{"app":"worker","app_id":"123"},"services":["db"]}`,
+		`{"environment":"production","oidc":{"issuer":"https://issuer.example","claims":{"sub":"worker"}},"token_file":"/run/token","services":["db"]}`,
 	} {
-		data := `{"version":1,"tnl":{"services":{"db":{"protocol":"postgres"}},"deployments":{"production":{"targets":{"db":{"address":"localhost:5432"}}}},"workloads":{"worker":` + policy + `}}}`
+		data := `{"version":1,"tnl":{"environments":{"production":{"via":"office","services":{"db":{"postgres":"localhost:5432"}}}},"workloads":{"worker":` + policy + `}}}`
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}

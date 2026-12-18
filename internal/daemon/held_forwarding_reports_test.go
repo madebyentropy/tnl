@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -18,6 +20,16 @@ type heldForwardingHistory struct {
 func validateHeldForwardingReport(report operationalReport, history heldForwardingHistory) error {
 	if report.operation != "forward through relay" && report.operation != "serve ingress connection" {
 		return errors.New("callback did not originate at the forwarding report owners")
+	}
+	if report.phase == "before_header" {
+		// a canceled opening can end after the peer probe, before the relay
+		// receives a service, visitor or peer identity. it has no durable history.
+		if report.operation != "forward through relay" || report.service != "" || report.run != "" || report.number != 0 ||
+			report.peer != "" || report.visitor != "" || report.candidate != "" || report.admitted || report.copyMethodsObserved ||
+			report.result.truncated || len(report.result.nodes) != 2 || !report.result.nodes[1].eof || len(report.copyResult.nodes) != 0 {
+			return errors.New("empty relay opening borrowed a forwarding history")
+		}
+		return nil
 	}
 	if report.peer != "" {
 		return validateHeldPeerReport(report, history)
@@ -150,7 +162,9 @@ func assertHeldForwardingReports(t *testing.T, recorder *eventRecorder[operation
 		if history.kind == "source-denied" && report.peer == "" {
 			denials[report.visitor]++
 		}
-		if report.peer != "" && validateHeldPeerReport(report, history) == nil {
+		if report.phase == "before_header" {
+			t.Logf("current forwarding report index=%d origin=%s phase=before_header", index, origin)
+		} else if report.peer != "" && validateHeldPeerReport(report, history) == nil {
 			t.Logf("current forwarding report index=%d origin=%s service_id=%s service_run_id=%s run_number=%d peer_id=%s peer_revision=%d peer_mode=%s ingress_run_id=%s relay_run_id=%s publisher_connection_id=%s connection_slot=%d connection_assignment_revision=%d phase=%s reason=%s copy_methods_observed=%t",
 				index, origin, report.service, report.run, report.number, report.peer, report.peerRevision, report.peerMode,
 				report.ingressRun, report.relayRun, report.publisher, report.slot, report.assignmentRevision, report.phase, report.reason, report.copyMethodsObserved)
@@ -183,6 +197,27 @@ func assertHeldForwardingReports(t *testing.T, recorder *eventRecorder[operation
 		}
 	}
 	t.Logf("current forwarding reports joined=%t relay=%d ingress=%d total=%d", complete, relayReports, ingressReports, len(reports))
+}
+
+func TestHeldForwardingEmptyOpeningHasNoVisitorScope(t *testing.T) {
+	snapshot := func(err error) operationalReport {
+		return snapshotOperationalReport("forward through relay", failure.ServerRelayFailed, err)
+	}
+	empty := &tunnel.StreamHeaderError{Kind: "service forwarding", BeforeHeader: true, Err: io.EOF}
+	report := snapshot(empty)
+	if err := validateHeldForwardingReport(report, heldForwardingHistory{}); err != nil {
+		t.Fatal(err)
+	}
+	report.visitor = "vc_aaaaaaaaaaaaaaaaaaaaaa"
+	for _, invalid := range []operationalReport{
+		report, snapshot(io.EOF), snapshot(errors.Join(empty, errors.New("independent failure"))),
+		snapshot(&tunnel.StreamHeaderError{Kind: "service forwarding", Err: io.EOF}),
+		snapshot(&tunnel.StreamHeaderError{Kind: "service forwarding", Err: io.ErrUnexpectedEOF}),
+	} {
+		if validateHeldForwardingReport(invalid, heldForwardingHistory{}) == nil {
+			t.Fatal("accepted a scoped or truncated opening as empty")
+		}
+	}
 }
 
 func TestHeldForwardingPeerReportDoesNotBorrowVisitorScope(t *testing.T) {

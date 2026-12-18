@@ -1,4 +1,31 @@
 paths:
+  /internal/v1/ingresses/{ingress_id}/services/activate:
+    post:
+      operationId: requestHTTPActivation
+      summary: Request an on-demand HTTP publisher
+      description: |-
+        Send the exact public hostname and assignment from the current routing
+        snapshot after checking the visitor's source IP and pending capacity.
+        Control checks the lease, endpoint, assignment and source again.
+        Wait for a routable service run within the original connection deadline.
+        This request does not grant visitor access or select a service run.
+      tags:
+        - services
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/HTTPActivationRequest"
+      responses:
+        "202":
+          description: Recheck demand after a routing refresh if the same endpoint and assignment are still pending within the original deadline. A publisher can stop before its route reaches ingress.
+        "204":
+          description: Control accepted the demand or a publisher is already preparing the service.
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /internal/v1/ingresses/{ingress_id}/services:
     post:
       operationId: readIngressServices

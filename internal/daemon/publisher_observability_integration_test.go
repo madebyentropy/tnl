@@ -363,8 +363,9 @@ func TestIntegrationPublisherObservabilityPublicService(t *testing.T) {
 			process := startSeparatedPrivateIngress(t, f, 0, transport, nil)
 			target := startPrivateEchoTarget(t, f.owner)
 			group, protocol, public := "trace", controlv1.Tcp, true
+			pair, publisher := pairedRuntime(t, f)
 			applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{
-				Deployment: group, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"echo": protocol},
+				Deployment: group, Via: &pair.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"echo": protocol},
 				TeamId: f.identity.teamID, Source: &testProjectSource,
 				Configuration: controlv1.ProjectConfiguration{
 					Settings: &controlv1.DeploymentSettings{},
@@ -375,7 +376,7 @@ func TestIntegrationPublisherObservabilityPublicService(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			startWorkloadPublishers(t, f, group, transport)
+			startWorkloadPublisher(t, f, publisher, transport)
 			service, err := f.identity.routes.GetService(t.Context(), *applied.Services[0].ServiceId)
 			if err != nil || service.Endpoint == nil {
 				t.Fatal("public service endpoint", err)

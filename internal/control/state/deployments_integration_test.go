@@ -14,6 +14,33 @@ import (
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 )
 
+func assignStagedTargets(t *testing.T, d *Database, host publicationHost, r ApplyProjectConfigurationRequest, create CreateDeploymentRequest, staged Deployment) (Deployment, PublisherAccess, AssignedEnvironment) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, staged.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Deployment, r.Via, r.ExpectedRevision = staged.Name, host.integration.Name, project.Revision
+	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{}}
+	for name, target := range create.Targets {
+		s, err := normalizeDeploymentTarget(ctx, name, r.ServiceDeclarations[name], target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Configuration.Services[name] = s
+	}
+	if _, err := d.PushEnvironment(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	current, err := d.GetDeployment(ctx, create.DeploymentScope, staged.ID)
+	if err != nil || current.Via != r.Via || !reflect.DeepEqual(current.Targets, staged.Targets) || !reflect.DeepEqual(current.Services, staged.Services) {
+		t.Fatal("assigning infrastructure changed the staged targets or saved services", err)
+	}
+	access, env := host.assigned(t, d, r, false)
+	return current, access, env
+}
+
 func TestIntegrationDeploymentCRUDSharesSavedBindingsWithApply(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "deployment_crud")
 	ctx := t.Context()
@@ -26,7 +53,8 @@ func TestIntegrationDeploymentCRUDSharesSavedBindingsWithApply(t *testing.T) {
 		}},
 	}
 	r = selectedProjectRequest(r, "production")
-	project, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	project, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,15 +93,12 @@ func TestIntegrationDeploymentCRUDSharesSavedBindingsWithApply(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(selected, customer) {
 		t.Fatal("ID selection did not read the same deployment", err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "customer", r.ActorID, 1, time.Hour, now)
+	customer, access, env := assignStagedTargets(t, d, host, r, request, customer)
+	if len(env.Services) != 1 || env.Services[0].ServiceID != customer.Services["db"].ID {
+		t.Fatal("publisher received another environment's binding")
+	}
+	project, err = d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, "production")
 	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	if len(replica.assignments.Services) != 1 || replica.assignments.Services[0].ServiceID != customer.Services["db"].ID {
-		t.Fatal("publisher enrolled for another deployment's binding", replica.assignments)
-	}
-	if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, replica.lease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now); err != nil {
 		t.Fatal(err)
 	}
 	update := UpdateDeploymentRequest{DeploymentScope: scope, Selector: "production", ExpectedRevision: 1, Now: now,
@@ -101,12 +126,9 @@ func TestIntegrationDeploymentCRUDSharesSavedBindingsWithApply(t *testing.T) {
 	if err != nil || production.Targets["db"].Address != "production.internal:5432" || production.Revision != 3 {
 		t.Fatal("manager apply did not restore its selected saved target", production, err)
 	}
-	assignments, err := d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now)
-	if err != nil || !reflect.DeepEqual(assignments, replica.assignments) {
+	assignments, err := d.AssignedEnvironment(ctx, access.Token, now)
+	if err != nil || !reflect.DeepEqual(assignments, env) {
 		t.Fatal("manager apply swept a same-named customer binding", err)
-	}
-	if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, replica.lease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now); err != nil {
-		t.Fatal("manager apply invalidated customer acknowledgement", err)
 	}
 	// declarations used by another deployment cannot silently change protocol.
 	r.ExpectedRevision = project.Revision
@@ -144,7 +166,7 @@ func TestIntegrationDeploymentCRUDSharesSavedBindingsWithApply(t *testing.T) {
 	if err = d.DeleteDeployment(ctx, scope, customer.ID, customer.Revision, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.AssignedEnvironment(ctx, access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("deleted deployment retained a live publisher", err)
 	}
 	if _, err = d.GetDeployment(ctx, scope, customer.ID); !errors.Is(err, ErrDeploymentNotFound) {
@@ -179,11 +201,8 @@ func TestIntegrationDeploymentRejectsKubernetesTargetWithoutTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal("rejected creation reserved its name or request key", err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "customer", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+	host := pairPublicationHost(t, d, &r)
+	created, access, env := assignStagedTargets(t, d, host, r, request, created)
 	update := UpdateDeploymentRequest{DeploymentScope: scope, Selector: created.ID, ExpectedRevision: created.Revision, Now: now,
 		Targets: map[string]DeploymentTarget{"kube": {Address: "replacement.example:6443"}}}
 	if _, err := d.UpdateDeployment(ctx, update); !errors.Is(err, ErrProjectConfigurationInvalid) {
@@ -193,8 +212,8 @@ func TestIntegrationDeploymentRejectsKubernetesTargetWithoutTLS(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(current, created) {
 		t.Fatal("rejected update changed the saved deployment", current, err)
 	}
-	assignments, err := d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now)
-	if err != nil || !reflect.DeepEqual(assignments, replica.assignments) {
+	assignments, err := d.AssignedEnvironment(ctx, access.Token, now)
+	if err != nil || !reflect.DeepEqual(assignments, env) {
 		t.Fatal("rejected update changed publisher assignments or grants", err)
 	}
 	update.Targets["kube"] = DeploymentTarget{Address: "replacement.example:6443", TLS: &DeploymentTargetTLS{}}

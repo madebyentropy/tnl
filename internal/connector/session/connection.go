@@ -13,6 +13,7 @@ import (
 	"time"
 
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -44,20 +45,28 @@ type preparedSession interface {
 }
 
 func (d *Deployment) Connect(lifetime, setup context.Context, name string, config connectorstream.Config) (_ *Connection, result error) {
-	setup, finish := context.WithTimeout(setup, 30*time.Second)
+	return d.ConnectPublisher(lifetime, setup, name, "", config)
+}
+
+func (d *Deployment) ConnectPublisher(lifetime, setup context.Context, name, publisher string, config connectorstream.Config) (_ *Connection, result error) {
+	setup, finish := context.WithTimeout(setup, trafficlimits.ActivationTimeout)
 	defer finish()
-	service, err := d.SelectService(setup, name)
+	service, err := d.SelectService(setup, name, publisher)
 	if err != nil {
 		return nil, err
 	}
-	control, err := d.ControlFor(name, service.Id)
+	control, err := d.ControlFor(name, service.Id, publisher)
 	if err != nil {
 		return nil, err
 	}
-	config.Control, config.ServiceID, config.Protocol = control, service.Id, string(service.Protocol)
-	config.ControlURL = d.request.ControlURL
-	config.Endpoint, config.TrustRevision = service.Endpoint, service.TrustRevision
+	config.Control, config.ControlURL = control, d.request.ControlURL
 	config.MaxConnections = MaxStreams
+	return prepareConnection(lifetime, setup, service, config)
+}
+
+func prepareConnection(lifetime, setup context.Context, service controlv1.ServiceSummary, config connectorstream.Config) (*Connection, error) {
+	config.ServiceID, config.Protocol = service.Id, string(service.Protocol)
+	config.Endpoint, config.TrustRevision = service.Endpoint, service.TrustRevision
 	// the retained session must outlive each stream's abort and terminal join.
 	// parent cancellation enters Connection.Close instead of closing carriers.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(lifetime))

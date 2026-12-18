@@ -12,6 +12,7 @@ import (
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/visitorsubject"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -22,6 +23,7 @@ type controlAdapter struct {
 	client     *clientcontrol.Client
 	profile    *clientstate.Store
 	identityID string
+	publisher  string
 	deviceMu   sync.Mutex
 }
 
@@ -31,10 +33,14 @@ func (*controlAdapter) GoString() string { return "private connector control" }
 // NewControl borrows the signed-in identity's protected, server-scoped device.
 // each connector connection creates its own signed owner key at preparation.
 func NewControl(client *clientcontrol.Client, profile *clientstate.Store, identityID string) (Control, error) {
-	if client == nil || profile == nil || !opaqueid.Valid(identityID, opaqueid.IdentityPrefix) {
+	return NewPublisherControl(client, profile, identityID, "")
+}
+
+func NewPublisherControl(client *clientcontrol.Client, profile *clientstate.Store, identityID, publisher string) (Control, error) {
+	if client == nil || profile == nil || !opaqueid.Valid(identityID, opaqueid.IdentityPrefix) || publisher != "" && !naming.ValidPublisherDisplayID(publisher) {
 		return nil, ErrServiceConnection
 	}
-	return &controlAdapter{client: client, profile: profile, identityID: identityID}, nil
+	return &controlAdapter{client: client, profile: profile, identityID: identityID, publisher: publisher}, nil
 }
 
 func (c *controlAdapter) ConnectorSigner(ctx context.Context, identity string) (Signer, error) {
@@ -61,14 +67,14 @@ func (c *controlAdapter) ResolveService(ctx context.Context, service string) (Ru
 	if err != nil {
 		return Run{}, err
 	}
-	selected, err := c.client.SelectServiceRun(ctx, service, signer.Subject.DeviceID)
+	selected, err := c.client.SelectPublisherRun(ctx, service, signer.Subject.DeviceID, c.publisher)
 	if err != nil {
 		return Run{}, err
 	}
 	if selected.Endpoint == nil || selected.ServiceId != service || !visitorsubject.Equal(selected.Subject, signer.Subject) || !opaqueid.Valid(selected.ServiceRunId, opaqueid.ServiceRunPrefix) || selected.RunNumber < 1 || selected.TrustRevision < 1 || !selected.ExpiresAt.After(time.Now()) || !validProtocol(string(selected.Protocol)) {
 		return Run{}, ErrServiceConnection
 	}
-	return Run{ServiceID: service, ServiceRunID: selected.ServiceRunId, RunNumber: uint64(selected.RunNumber), ValidUntil: selected.ExpiresAt, Protocol: string(selected.Protocol), TrustRevision: selected.TrustRevision, Endpoint: selected.Endpoint, PairReady: selected.PairReady}, nil
+	return Run{ServiceID: service, ServiceRunID: selected.ServiceRunId, RunNumber: uint64(selected.RunNumber), ValidUntil: selected.ExpiresAt, Protocol: string(selected.Protocol), TrustRevision: selected.TrustRevision, Endpoint: selected.Endpoint, PairReady: selected.PairReady, Pinned: c.publisher != ""}, nil
 }
 
 func (c *controlAdapter) PrepareConnectorPeerPair(ctx context.Context, service string, body controlv1.ConnectorPeerPairRequest) (controlv1.ConnectorPeerPair, error) {

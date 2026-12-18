@@ -195,10 +195,10 @@ Run a `tnl` publisher inside your private network. Traffic between the `tnl` cli
 └────────────────────────────────┘
 ```
 
-Once a publisher is running in your network and a PostgreSQL service named `orders` is configured in your `production` deployment, connect from your project's directory:
+Once your team has pushed the `production` environment with a PostgreSQL service named `orders`, connect from your project's directory:
 
 ```bash
-pnpm exec tnl connect orders --deployment production
+pnpm exec tnl connect orders --env production
 ```
 
 Team members use the printed connection settings with `psql` or their database driver and their normal database credentials. Kubernetes works with `kubectl` and your cluster's existing credentials.

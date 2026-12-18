@@ -41,7 +41,8 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := session.Identity.Memberships[0].TeamID
-	_, err = d.ApplyProjectConfiguration(ctx, controlstate.ApplyProjectConfigurationRequest{TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "example", SourceFingerprint: strings.Repeat("a", 64), Now: now,
+	_, err = d.PushEnvironment(ctx, controlstate.ApplyProjectConfigurationRequest{TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "example", SourceFingerprint: strings.Repeat("a", 64), Now: now,
+		Via:        controltest.PairHost(t, d, team, session.Identity.Identity.ID).Name,
 		Deployment: "production", ServiceDeclarations: map[string]string{"db": "postgres", "web": "http"},
 		Configuration: controlstate.ProjectConfiguration{Settings: &controlstate.DeploymentSettings{}, Services: map[string]controlstate.ProjectServiceConfiguration{
 			"db": {Protocol: "postgres", Target: "db.internal:5432"}, "web": {Target: "web.internal:3000"},
@@ -103,6 +104,16 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		{"all_deployments", false}, {"deployment_ids", []string{}}, {"expires_in", 9223372036854775807},
 		{"permissions", map[string]any{"manage": []string{"db", "db"}}}, {"permissions", map[string]any{"connect": []string{"undeclared"}}}, {"public_key", "invalid"},
 		{"permissions", map[string]any{}}, {"permissions", map[string]any{"manage": []string{}}}, {"permissions", map[string]any{"publish": []string{"web"}}}, {"services", []string{"db"}},
+		{"permissions", json.RawMessage(`{"publish":{}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":[]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":["web","web"]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":["unapproved"]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"temporary":"public"}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"temporary":"restricted","anonymous":true}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":["web"]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"temporary":"anonymous"}}`)},
+		{"permissions", json.RawMessage(`{"connect":["db"],"publish":{"temporary":"restricted"}}`)},
+		{"permissions", json.RawMessage(`{"manage":["web"],"publish":{"services":["web"]}}`)},
 	} {
 		invalid := maps.Clone(valid)
 		invalid[test.field] = test.value
@@ -129,6 +140,12 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		t.Fatal("runtime read exposed unrelated target", read, err)
 	}
 	production := read.JSON200
+	redirect, err := api.UpdateDeploymentWithResponse(ctx, "example", production.Id, &controlv1.UpdateDeploymentParams{
+		TeamId: team, IfMatch: new(read.HTTPResponse.Header.Get("ETag")),
+	}, controlv1.UpdateDeploymentRequest{Targets: controlv1.DeploymentTargets{"db": {Address: "different.internal:5432"}}}, runtime)
+	if err != nil || redirect.StatusCode() != http.StatusForbidden {
+		t.Fatal("management credential redirected its issuer's integration", err)
+	}
 	for _, call := range []func() (int, error){
 		func() (int, error) {
 			r, e := api.RegisterDeploymentCredentialWithResponse(ctx, "example", params, body, runtime)
@@ -168,12 +185,23 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		t.Fatal("management implied service publication", err)
 	}
 	createdDeployment, err := api.CreateDeploymentWithResponse(ctx, "example", &controlv1.CreateDeploymentParams{TeamId: team, IdempotencyKey: "customer"}, controlv1.CreateDeploymentRequest{Name: "customer", Targets: map[string]controlv1.DeploymentTarget{"db": {Address: "customer.internal:5432"}}}, runtime)
-	if err != nil || createdDeployment.JSON201 == nil {
+	if err != nil || createdDeployment.JSON201 == nil || createdDeployment.JSON201.Via != nil {
 		t.Fatalf("runtime create: %+v %v", createdDeployment, err)
 	}
-	setup, err := api.CreateDeploymentPublisherEnrollmentWithResponse(ctx, "example", createdDeployment.JSON201.Id, &controlv1.CreateDeploymentPublisherEnrollmentParams{TeamId: team, IdempotencyKey: "setup"}, controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{"db"}}, runtime)
-	if err != nil || setup.JSON201 == nil || setup.JSON201.ExpiresAt.After(credential.ExpiresAt) {
-		t.Fatalf("runtime setup: %+v %v", setup, err)
+	setup, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/projects/example/deployments/"+createdDeployment.JSON201.Id+"/publisher-enrollments?team_id="+team, strings.NewReader(`{"services":["db"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup.Header.Set("Authorization", "Bearer "+token)
+	setup.Header.Set("Content-Type", "application/json")
+	setup.Header.Set("Idempotency-Key", "setup")
+	reply, err := server.Client().Do(setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply.Body.Close()
+	if reply.StatusCode != http.StatusNotFound {
+		t.Fatal("management credential reached retired publisher setup", reply.StatusCode)
 	}
 	t.Run("connect only and combined registration", func(t *testing.T) {
 		if err := d.PrepareVisitorSigningKeys(ctx, visitorIssuer, now); err != nil {

@@ -9,7 +9,6 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/madebyentropy/tnl/internal/client/project/resolve"
 	"github.com/madebyentropy/tnl/internal/clioutput"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
@@ -19,6 +18,14 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
+func (flags publishCommand) publicationReadinessPath() string {
+	service := flags.project.Config.Services[flags.Service]
+	if service.HTTP != nil && service.HTTP.Readiness != nil {
+		return service.HTTP.Readiness.Path
+	}
+	return ""
+}
+
 func runPublicationInstall(ctx context.Context, flags publishCommand, output, diagnostics io.Writer) error {
 	if flags.Service != "" {
 		effective, err := flags.project.EffectiveService(flags.Service)
@@ -27,12 +34,6 @@ func runPublicationInstall(ctx context.Context, flags publishCommand, output, di
 		}
 		applyServiceConfiguration(&flags.tunnelFlags, effective.Service)
 		applyBuiltInHostname(&flags.tunnelFlags, flags.Service, flags.project.Worktree)
-		if flags.Team == "" {
-			flags.selectedTeam, err = resolve.TeamForServer(flags.ServerURL, effective.Server, effective.Team)
-			if err != nil {
-				return err
-			}
-		}
 	}
 	if flags.Name == "" && flags.PublicURL == "" || flags.Demo || flags.Ephemeral || flags.Open || flags.Protocol != "" && flags.Protocol != "http" {
 		return failure.Wrap("select installed publication", failure.PublisherInstallOptions, errors.New("unsupported installation options"))

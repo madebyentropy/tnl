@@ -10,8 +10,8 @@ func TestInstalledJobKindProtocolMatrix(t *testing.T) {
 	// these expected values are independent of protocol.Valid and the validator.
 	// kubernetes connectors serve kubeconfig clients; kubeconfig is not a job kind.
 	protocols := []struct {
-		value                          string
-		service, connector, deployment bool
+		value                           string
+		service, connector, integration bool
 	}{
 		{"", false, false, true},
 		{"http", true, true, false},
@@ -27,7 +27,7 @@ func TestInstalledJobKindProtocolMatrix(t *testing.T) {
 		{"postgresql", false, false, false},
 		{"kubeconfig", false, false, false},
 	}
-	for _, kind := range []Kind{KindService, KindConnector, KindDeployment} {
+	for _, kind := range []Kind{KindService, KindConnector, KindIntegration} {
 		t.Run(string(kind), func(t *testing.T) {
 			for _, test := range protocols {
 				name := test.value
@@ -49,8 +49,8 @@ func TestInstalledJobKindProtocolMatrix(t *testing.T) {
 					switch kind {
 					case KindConnector:
 						want = test.connector
-					case KindDeployment:
-						want = test.deployment
+					case KindIntegration:
+						want = test.integration
 					}
 					err := installKind(t, registry, kind, job, identity, key)
 					if !want {
@@ -72,7 +72,7 @@ func TestInstalledJobKindProtocolMatrix(t *testing.T) {
 }
 
 func TestInstalledProtocolMatrixRestorationRejectsUnknownJobKinds(t *testing.T) {
-	for _, kind := range []Kind{"kubeconfig", "unknown"} {
+	for _, kind := range []Kind{"kubeconfig", "deployment", "unknown"} {
 		t.Run(string(kind), func(t *testing.T) {
 			registry := userRegistry(t)
 			job, identity, key := kindFixture(t, KindService)

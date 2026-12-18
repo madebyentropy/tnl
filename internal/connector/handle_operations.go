@@ -10,39 +10,25 @@ import (
 	"time"
 
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
-	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
 
 func ReadPrepared(ctx context.Context, path, service string) (connectorruntime.Prepared, error) {
-	return connectionSnapshot(ctx, path, service, "prepared", "")
+	return connectionSnapshot(ctx, path, "prepared", connectorruntime.Request{Service: service})
 }
 
 func Prepare(ctx context.Context, path, service string) (connectorruntime.Prepared, error) {
-	return connectionSnapshot(ctx, path, service, "prepare", "")
+	return connectionSnapshot(ctx, path, "prepare", connectorruntime.Request{Service: service})
 }
 
-func connectionSnapshot(ctx context.Context, path, service, operation, assertion string) (connectorruntime.Prepared, error) {
-	if !naming.ValidServiceName(service) {
-		return connectorruntime.Prepared{}, connectorruntime.ErrInvalid
-	}
+func connectionSnapshot(ctx context.Context, path, operation string, request connectorruntime.Request) (connectorruntime.Prepared, error) {
 	timeout := 5 * time.Second
 	if operation == "prepare" {
-		timeout = 30 * time.Second
+		timeout = trafficlimits.ActivationTimeout
 	}
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	handle, err := connectorruntime.ReadHandle(path)
-	if err != nil {
-		return connectorruntime.Prepared{}, err
-	}
-	var prepared connectorruntime.Prepared
-	if err := connectorruntime.Call(bounded, path, operation, connectorruntime.Request{Schema: 1, Directory: handle.Directory, ConfigDigest: handle.ConfigDigest, Service: service, Assertion: assertion}, &prepared); err != nil {
-		return connectorruntime.Prepared{}, err
-	}
-	if err := prepared.Validate(); err != nil {
-		return connectorruntime.Prepared{}, err
-	}
-	return prepared, nil
+	return connectorruntime.Snapshot(bounded, path, operation, request, nil)
 }
 
 func Attach(ctx context.Context, path string, input io.Reader) (json.RawMessage, error) {

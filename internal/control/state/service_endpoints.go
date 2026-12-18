@@ -18,7 +18,8 @@ func deploymentServicePlacement(s ProjectServiceConfiguration) ServicePlacement 
 
 // endpoint identity is durable across runs, publisher replicas and deployment-key
 // renames. deployment moves never silently broaden certificate authority.
-func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service, deployment, actor string, placement ServicePlacement, public, automation bool, now time.Time) error {
+func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service, deployment, actor string, namespaces deploymentNamespaces, binding ProjectServiceConfiguration, automation bool, now time.Time) error {
+	placement, public := deploymentServicePlacement(binding), projectServicePublic(binding)
 	if err := placement.Validate(); err != nil || placement.WorktreeKey != "" || placement.WorktreeLabel != "" {
 		return errors.Join(ErrProjectConfigurationInvalid, err)
 	}
@@ -29,6 +30,9 @@ func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service
 	}
 	if placement.DomainID != "" {
 		domain = placement.DomainID
+	}
+	if placement.Hostname == "" && namespaces[domain] != "" {
+		namespace = namespaces[domain]
 	}
 	// a desired deployment move changes the endpoint, not the service's identity or
 	// visitor grants. the apply transaction has already revoked old publishers.
@@ -105,6 +109,19 @@ func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service
 		}
 		if !hostnameWithin(namespace, selected.CanonicalDomain) {
 			return ErrProjectConfigurationInvalid
+		}
+		// the namespace lock also fences earlier explicit endpoints and DNS
+		// cleanup on the connector name, including a change in the same push.
+		if alias := naming.DatabaseConnectorHostname(binding.Protocol, hostname); alias != "" {
+			var claimed bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.service_endpoints
+			    WHERE hostname=$1 AND (retired_at IS NULL OR reusable_after>$2 OR dns_state NOT IN ('unmanaged','removed')))
+			    OR EXISTS(SELECT 1 FROM control.operator_nameserver_hostnames WHERE hostname=$1)`, alias, now).Scan(&claimed); err != nil {
+				return err
+			}
+			if claimed {
+				return ErrServiceConflict
+			}
 		}
 	}
 	canonical, err := naming.CanonicalizeHostname(hostname)

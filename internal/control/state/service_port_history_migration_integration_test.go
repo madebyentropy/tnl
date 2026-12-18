@@ -2,7 +2,6 @@ package state
 
 import (
 	"testing"
-	"time"
 )
 
 func TestIntegrationServicePortHistoryMigrationPreservesAuthority(t *testing.T) {
@@ -14,17 +13,13 @@ func TestIntegrationServicePortHistoryMigrationPreservesAuthority(t *testing.T) 
 		"old": {Protocol: "tcp", Target: "localhost:3001", Public: new(true)},
 	}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	old := replica.assignments.Services[1]
-	access := deploymentAssignmentAccess(t, d, replica, old, now)
+	access, env := host.assigned(t, d, r, false)
+	old := env.Services[1]
 	if _, err := d.PrepareServiceRun(ctx, old.ServiceID, access.PublisherIdentity, "before-retirement", now,
 		ServiceRunRequest{Metadata: ServiceMetadata{Protocol: old.Configuration.Protocol, TrustRevision: old.TrustRevision}}); err != nil {
 		t.Fatal(err)

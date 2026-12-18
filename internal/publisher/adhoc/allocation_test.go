@@ -147,10 +147,10 @@ func TestAllocationRequestKeepsDefaultAndExplicitHostnameProvenance(t *testing.T
 
 type allocationControl struct {
 	publisheridentity.ServiceControl
-	allocate                        func(controlv1.AllocateServiceRequest) (controlv1.Service, error)
-	read                            func() (controlv1.Service, error)
-	remove                          func(string) error
-	namespaceCalls, deploymentCalls int
+	allocate       func(controlv1.AllocateServiceRequest) (controlv1.Service, error)
+	read           func() (controlv1.Service, error)
+	remove         func(string) error
+	namespaceCalls int
 }
 
 func (*allocationControl) ControlURL() string { return "https://control.example.test" }
@@ -159,14 +159,6 @@ func (c *allocationControl) AllocatePublisherService(_ context.Context, access s
 	c.namespaceCalls++
 	if access != "signed-allocation-token" {
 		return controlv1.Service{}, errors.New("allocation used a human credential")
-	}
-	return c.allocate(body)
-}
-
-func (c *allocationControl) AllocateDeploymentPublication(_ context.Context, access, team, project, deployment string, body controlv1.AllocateServiceRequest) (controlv1.Service, error) {
-	c.deploymentCalls++
-	if access != "signed-allocation-token" || team != "team" || project != "project" || deployment != "production" {
-		return controlv1.Service{}, publisheridentity.ErrScope
 	}
 	return c.allocate(body)
 }
@@ -198,19 +190,6 @@ func allocationNative(t *testing.T, control *allocationControl) *publisheridenti
 			GrantId: opaqueid.PublisherGrantPrefix + strings.Repeat("G", 22), KeyId: opaqueid.PublisherIdentityKeyPrefix + strings.Repeat("K", 22),
 			Kind: authorityv1.Namespace, TeamId: "team", DomainId: new(opaqueid.DomainPrefix + strings.Repeat("D", 22)), Namespace: new("member.example.test")},
 		publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return native
-}
-
-func deploymentAllocationNative(t *testing.T, control *allocationControl) *publisheridentity.Native {
-	t.Helper()
-	native, err := publisheridentity.NewDeploymentAllocator(control, allocationAuthority{},
-		controlv1.DeploymentCredential{ClientId: opaqueid.PublisherIdentityPrefix + strings.Repeat("I", 22),
-			GrantId: opaqueid.PublisherGrantPrefix + strings.Repeat("G", 22), KeyId: opaqueid.PublisherIdentityKeyPrefix + strings.Repeat("K", 22),
-			TeamId: "team", ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)},
-		publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize)), "production")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,10 +526,10 @@ func TestAllocationRequestKeepsHTTPBudgetAndTargetTLSSeparate(t *testing.T) {
 	}
 }
 
-func TestDeploymentPreparationLostReplyCleanupRetriesWithoutReselection(t *testing.T) {
+func TestNamespacePreparationLostReplyCleanupRetriesWithoutReselection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		control := &allocationControl{}
-		native := deploymentAllocationNative(t, control)
+		native := allocationNative(t, control)
 		options := allocationOptions(native)
 		options.ExpiresAt = new(time.Now().Add(time.Minute))
 		options.Limits = applicationlimits.Limits{Requests: 7}
@@ -599,18 +578,18 @@ func TestDeploymentPreparationLostReplyCleanupRetriesWithoutReselection(t *testi
 				t.Fatal("cleanup did not retain its exact retry or terminal success", err)
 			}
 		}
-		if len(declarations) != 2 || declarations[0] != declarations[1] || control.namespaceCalls != 0 || control.deploymentCalls != 2 ||
+		if len(declarations) != 2 || declarations[0] != declarations[1] || control.namespaceCalls != 2 ||
 			!reflect.DeepEqual(deleted, []string{saved.Id, saved.Id}) || prepared.Config.Control != nil || prepared.Service.Id != "" {
 			t.Fatal("cleanup changed authority, original declaration, or confirmed completion", declarations, deleted)
 		}
 	})
 }
 
-func TestDeploymentPreparationUsesSharedSavedFactValidation(t *testing.T) {
+func TestNamespacePreparationValidatesSavedFacts(t *testing.T) {
 	for _, fact := range []string{"valid", "protocol", "endpoint", "target_trust", "post_quantum", "expiration", "http_limits"} {
 		t.Run(fact, func(t *testing.T) {
 			control := &allocationControl{}
-			native := deploymentAllocationNative(t, control)
+			native := allocationNative(t, control)
 			options := allocationOptions(native)
 			options.Target, options.RequirePostQuantum = "https://app.example.test:8443", true
 			options.ExpiresAt = new(time.Now().Add(time.Minute))
@@ -643,15 +622,15 @@ func TestDeploymentPreparationUsesSharedSavedFactValidation(t *testing.T) {
 			control.remove = func(id string) error { deleted = append(deleted, id); return nil }
 			prepared, err := Prepare(t.Context(), options)
 			if prepared == nil || (err == nil) != (fact == "valid") {
-				t.Fatal("deployment preparation bypassed shared saved-fact validation", fact, err)
+				t.Fatal("preparation bypassed saved-fact validation", fact, err)
 			}
 			if fact == "valid" && (prepared.Config.ServiceID != saved.Id || prepared.Config.PublisherIdentityID != native.PublisherIdentityID() ||
 				prepared.Config.PublisherGrantID != native.PublisherGrantID() || prepared.Config.PublisherKeyID != native.PublisherKeyID()) {
 				t.Fatal("preparation replaced its registered identity or exact service")
 			}
-			if err := prepared.Cleanup(t.Context()); err != nil || control.namespaceCalls != 0 || control.deploymentCalls != 1 ||
+			if err := prepared.Cleanup(t.Context()); err != nil || control.namespaceCalls != 1 ||
 				!reflect.DeepEqual(deleted, []string{saved.Id}) {
-				t.Fatal("validation lost cleanup ownership or used namespace allocation", err, deleted)
+				t.Fatal("validation lost cleanup ownership or repeated allocation", err, deleted)
 			}
 		})
 	}

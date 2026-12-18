@@ -41,43 +41,42 @@ func TestForegroundServingClientCannotSupplyManagementAuthority(t *testing.T) {
 	}
 }
 
-func TestForegroundSelectedSignedIdentityRejectsSpoofedCallerSelection(t *testing.T) {
+func TestForegroundForkRetainsOnlyTheSelectedSignedIdentity(t *testing.T) {
 	f := newForegroundFixture(t)
 	native, _, _, err := prepareForegroundService(t.Context(), f.services, PublicOptions{}, resolvedVisitorAccess{}, foregroundPlan())
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := f.requests
-	selected, err := publisheridentity.Resolve(t.Context(), f.services.state, publisheridentity.NativeControl{},
-		f.services.authenticated.Authority, "", serviceTestID(t, opaqueid.PublisherIdentityPrefix), native)
-	if !errors.Is(err, publisheridentity.ErrSelection) || selected != nil || f.requests != before {
-		t.Fatal("caller identity overrode the selected signed publisher", err)
-	}
-	selected, err = publisheridentity.Resolve(t.Context(), f.services.state, publisheridentity.NativeControl{},
-		f.services.authenticated.Authority, "", "", native)
-	if err != nil || selected.PublisherIdentityID() != native.PublisherIdentityID() ||
+	selected, err := native.Fork()
+	if err != nil || selected == native || f.requests != before || selected.PublisherIdentityID() != native.PublisherIdentityID() ||
 		selected.PublisherGrantID() != native.PublisherGrantID() || selected.PublisherKeyID() != native.PublisherKeyID() {
 		t.Fatal("explicit signed publisher selection changed its authority", err)
 	}
 	assertNamespaceAuthorityRun(t, selected, f.saved)
 }
 
-func TestEnrolledPolicyOverrideCannotIssueManagementRequests(t *testing.T) {
+func TestServingClientCannotOverrideSavedVisitorPolicy(t *testing.T) {
 	f := newForegroundFixture(t)
 	native, _, _, err := prepareForegroundService(t.Context(), f.services, PublicOptions{}, resolvedVisitorAccess{}, foregroundPlan())
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := native.SavedService(t.Context())
+	_, err = native.SavedService(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	before, _ := json.Marshal(f.declaration)
 	requests, updates := f.requests, f.updates
-	_, err = enrolledServicePlan(t.Context(), EnrolledOptions{PublicOptions: PublicOptions{Target: foregroundPlan().Target, Anonymous: true}}, saved)
-	reason, _ := failure.ReasonOf(err)
+	serving, err := clientcontrol.New(f.services.authenticated.ServerEndpoint, testutil.HTTPClient(t, serviceSetupTransport(f.serve)), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := f.services
+	selected.routes = serving
+	_, _, _, err = prepareForegroundService(t.Context(), selected, PublicOptions{Anonymous: true}, resolvedVisitorAccess{explicit: true}, foregroundPlan())
 	after, _ := json.Marshal(f.declaration)
-	if reason != failure.PublisherSavedPolicy || f.requests != requests || f.updates != updates || !bytes.Equal(before, after) {
+	if !errors.Is(err, clientcontrol.ErrUnauthenticated) || f.requests != requests || f.updates != updates || !bytes.Equal(before, after) {
 		t.Fatal("serving-only policy override mutated or managed the saved service", err)
 	}
 }

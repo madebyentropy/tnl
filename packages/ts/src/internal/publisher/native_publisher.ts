@@ -6,16 +6,12 @@ import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { launchEnvironment } from "../tracing.js";
 import { serviceNameSchema } from "../values.js";
+import { publisherEnvironmentSchema, publisherProjectSchema } from "../publisher_selection.js";
 import {
   publisherResourcesSchema,
   publisherResourceEnvironment,
   type PublisherResources,
 } from "../runtime_resources.js";
-import {
-  bindEnrollment,
-  enrollmentSourceSchema,
-  type PublisherEnrollment,
-} from "../enrollment_source.js";
 import type { FetchHandler } from "./fetch_types.js";
 import { parseOwnerEndpoint, publisherInvocationEndpoint } from "./local.js";
 import {
@@ -45,26 +41,29 @@ const controlSchema = z
 const optionsSchema = z.strictObject({
   pathSelection: pathSelectionSchema.exactOptional(),
   resources: publisherResourcesSchema.exactOptional(),
-  instance: serviceNameSchema.exactOptional(),
+  project: publisherProjectSchema,
+  environment: publisherEnvironmentSchema,
+  integration: serviceNameSchema.exactOptional(),
   controlUrl: controlSchema.exactOptional(),
-  enrollment: enrollmentSourceSchema.exactOptional(),
   signal: z.instanceof(AbortSignal).exactOptional(),
 });
 const readySchema = z.strictObject({
   type: z.literal("ready"),
   publisher_identity_id: z.string().regex(/^pub_[A-Za-z0-9]{22}$/),
-  deployment_id: z.string().regex(/^dpl_[A-Za-z0-9]{22}$/),
+  environment_id: z.string().regex(/^dpl_[A-Za-z0-9]{22}$/),
   control_url: controlSchema,
   endpoint: z.unknown(),
 });
-const challengeSchema = z.strictObject({ type: z.literal("enrollment") });
 
 export interface PublisherOptions {
   readonly pathSelection?: PathSelection;
   readonly resources?: PublisherResources;
   readonly controlUrl?: string;
-  readonly instance?: string;
-  readonly enrollment?: PublisherEnrollment;
+  /** TEAM/PROJECT assigned to the paired host. */
+  readonly project: string;
+  readonly environment: string;
+  /** required when this host has more than one pairing. */
+  readonly integration?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -72,7 +71,7 @@ declare const nativePublisher: unique symbol;
 export interface Publisher {
   readonly [nativePublisher]: true;
   readonly publisherIdentityID: string;
-  readonly deploymentID: string;
+  readonly environmentID: string;
   readonly controlUrl: string;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
@@ -89,7 +88,7 @@ export function nativePublisherOperation(owner: object): PublishService | undefi
   return owners.get(owner);
 }
 
-export async function publisher(options: PublisherOptions = {}): Promise<Publisher> {
+export async function publisher(options: PublisherOptions): Promise<Publisher> {
   const parsed = optionsSchema.safeParse(options);
   if (!parsed.success) throw new TnlError("sdk.configuration_invalid");
   const selected = parsed.data;
@@ -100,14 +99,17 @@ export async function publisher(options: PublisherOptions = {}): Promise<Publish
   if (selected.resources !== undefined) {
     Object.assign(environment, publisherResourceEnvironment(selected.resources));
   }
-  delete environment.TNL_ENROLLMENT_KEY;
+  if (environment.TNL_ENROLLMENT_KEY) throw new TnlError("sdk.configuration_invalid");
   const child = spawn(
     resolveNativeBinary(),
     [
       "runtime",
       "publisher",
-      "--instance",
-      selected.instance ?? "default",
+      "--project",
+      selected.project,
+      "--env",
+      selected.environment,
+      ...(selected.integration === undefined ? [] : ["--integration", selected.integration]),
       ...(selected.controlUrl === undefined ? [] : ["--control-url", selected.controlUrl]),
       ...(selected.pathSelection === undefined ? [] : ["--path-selection", selected.pathSelection]),
     ],
@@ -147,38 +149,24 @@ export async function publisher(options: PublisherOptions = {}): Promise<Publish
   let opened: z.output<typeof readySchema> | undefined;
   try {
     let pending = Buffer.alloc(0);
-    let requested = false;
     for await (const data of child.stdout.iterator({ destroyOnReturn: false })) {
       startup.throwIfAborted();
       if (!Buffer.isBuffer(data) || pending.length + data.length > 8192)
         throw new TnlError("sdk.response_invalid");
       pending = Buffer.concat([pending, data]);
-      let newline: number;
-      while ((newline = pending.indexOf(10)) !== -1) {
-        const record: unknown = JSON.parse(pending.subarray(0, newline).toString("utf8"));
-        pending = pending.subarray(newline + 1);
-        if (!requested && challengeSchema.safeParse(record).success) {
-          requested = true;
-          if (selected.enrollment === undefined) throw new TnlError("sdk.publisher_setup_required");
-          const key = await bindEnrollment(selected.enrollment, startup)();
-          await new Promise<void>((resolve, reject) =>
-            child.stdin.write(`${JSON.stringify(key)}\n`, (error) =>
-              error ? reject(error) : resolve(),
-            ),
-          );
-          continue;
-        }
-        const result = readySchema.safeParse(record);
-        if (
-          !result.success ||
-          pending.length !== 0 ||
-          (selected.controlUrl !== undefined && result.data.control_url !== selected.controlUrl)
-        )
-          throw new TnlError("sdk.response_invalid");
-        opened = result.data;
-        break;
-      }
-      if (opened !== undefined) break;
+      const newline = pending.indexOf(10);
+      if (newline === -1) continue;
+      const result = readySchema.safeParse(
+        JSON.parse(pending.subarray(0, newline).toString("utf8")),
+      );
+      if (
+        !result.success ||
+        newline !== pending.length - 1 ||
+        (selected.controlUrl !== undefined && result.data.control_url !== selected.controlUrl)
+      )
+        throw new TnlError("sdk.response_invalid");
+      opened = result.data;
+      break;
     }
     if (opened === undefined) throw new TnlError("sdk.dev_unavailable");
     startup.throwIfAborted();
@@ -213,7 +201,7 @@ export async function publisher(options: PublisherOptions = {}): Promise<Publish
     let deadline: string | undefined;
     const handle = Object.freeze({
       publisherIdentityID: opened.publisher_identity_id,
-      deploymentID: opened.deployment_id,
+      environmentID: opened.environment_id,
       controlUrl: opened.control_url,
       close,
       [Symbol.asyncDispose]: close,
@@ -230,7 +218,7 @@ export async function publisher(options: PublisherOptions = {}): Promise<Publish
         ...(options.signal === undefined ? [] : [options.signal]),
       ]);
       const selection: PublicationSelection = {
-        kind: "enrolled",
+        kind: "assigned",
         service,
         environment,
         shutdownDeadline: () => deadline,

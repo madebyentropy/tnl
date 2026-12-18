@@ -4,6 +4,8 @@ const messages = {
   TNL_ACTION_SETUP_FAILED: "tnl action setup failed",
   TNL_ACTION_PLATFORM_UNSUPPORTED: "tnl connect currently supports Linux GitHub-hosted jobs",
   TNL_ACTION_WORKLOAD_INVALID: "workload must be a project workload key",
+  TNL_ACTION_ENVIRONMENT_INVALID: "environment must match the workload's remote environment",
+  TNL_ACTION_PUBLISHER_INVALID: "publisher must be a live publisher ID from tnl status",
   TNL_ACTION_TIMEOUT_INVALID: "timeout must be 1-300 seconds",
   TNL_ACTION_SERVICES_INVALID: "services must contain distinct newline-separated service keys",
   TNL_ACTION_DIRECTORY_INVALID: "could not resolve the project directory; check working-directory",

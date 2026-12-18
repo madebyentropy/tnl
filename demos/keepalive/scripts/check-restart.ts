@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { parseArgs } from "node:util";
@@ -105,8 +105,7 @@ try {
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
   console.log(JSON.stringify({ event: "network_budget", ...network.snapshot() }));
-  // retain the new profile until the external owner verifies revocation.
-  console.log(JSON.stringify({ event: "volunteer_profile_retained", path: fresh }));
+  await rm(fresh, { recursive: true, force: true });
 }
 const reason: unknown = network.lifetime.signal.reason;
 if (reason instanceof SmokeError && !failures.includes(reason)) failures.push(reason);

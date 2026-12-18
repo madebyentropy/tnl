@@ -214,7 +214,7 @@ func testCLIWalkthrough(t *testing.T, f *cliWorkflow, directory string, target *
 		t.Fatal(err)
 	}
 	job := publish(port, "--name", "walkthrough", "--anonymous")
-	t.Log("tnl connect orders --deployment staging --client psql -- -At -c 'select 1'")
+	t.Log("tnl connect orders --env staging --client psql -- -At -c 'select 1'")
 	query(t)
 
 	if stdout := invoke(false, "share", "revoke", receipt.ShareID); string(stdout) != "Revoked share "+receipt.ShareID+"\n" {

@@ -32,7 +32,7 @@ export function installPublisherFixtureHost(fixture: PublisherFixture): void {
         typeof bridge === "object" &&
           bridge !== null &&
           (("createDeployment" in bridge && typeof bridge.createDeployment === "function") ||
-            ("publish" in bridge && typeof bridge.publish === "function")),
+            ("openPublisher" in bridge && typeof bridge.openPublisher === "function")),
         "actual Go/WASM bridge was not registered",
       );
       starts++;

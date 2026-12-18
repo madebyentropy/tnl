@@ -112,7 +112,7 @@ func runJobStatus(ctx context.Context, options jobStatusOptions, output io.Write
 		if err != nil {
 			return options.lookupError(err)
 		}
-		return writeInstalledJobStatus(ctx, registry, options.Output, options.System, output, job)
+		return writeSelectedJobStatus(output, options.Output, installedJobStatus(job, options.System))
 	}
 
 	jobs := []jobStatus{}
@@ -138,11 +138,7 @@ func runJobStatus(ctx context.Context, options jobStatusOptions, output io.Write
 			return err
 		}
 		for _, entry := range entries {
-			job, err := readInstalledJobStatus(ctx, registry, entry, options.System)
-			if err != nil {
-				return err
-			}
-			jobs = append(jobs, job)
+			jobs = append(jobs, installedJobStatus(entry, options.System))
 		}
 	case !errors.Is(err, installedjobs.ErrRegistryMissing):
 		return err
@@ -215,17 +211,6 @@ func backgroundJobStatus(entry background.Entry) jobStatus {
 	return job
 }
 
-func readInstalledJobStatus(ctx context.Context, registry *installedjobs.Registry, entry installedjobs.Job, system bool) (jobStatus, error) {
-	if entry.Kind == installedjobs.KindDeployment {
-		member, _, _, err := registry.DeploymentIdentity(ctx, entry)
-		if err != nil {
-			return jobStatus{}, err
-		}
-		entry.Name = member.DeploymentName + "-" + entry.DeploymentInstance
-	}
-	return installedJobStatus(entry, system), nil
-}
-
 func installedJobStatus(entry installedjobs.Job, system bool) jobStatus {
 	scope := "user"
 	if system {
@@ -243,14 +228,6 @@ func installedJobStatus(entry installedjobs.Job, system bool) jobStatus {
 		job.Address = entry.Status.Address
 	}
 	return job
-}
-
-func writeInstalledJobStatus(ctx context.Context, registry *installedjobs.Registry, mode statusOutputMode, system bool, output io.Writer, entry installedjobs.Job) error {
-	job, err := readInstalledJobStatus(ctx, registry, entry, system)
-	if err != nil {
-		return err
-	}
-	return writeSelectedJobStatus(output, mode, job)
 }
 
 func (job jobStatus) displayState() string {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/madebyentropy/tnl/internal/client/state/certificatestore"
 	"github.com/madebyentropy/tnl/internal/failure"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -27,37 +28,35 @@ func TestPublisherStoragePersistsPendingKeysAcrossAdapters(t *testing.T) {
 		};
 	})()`)
 	plan := controlv1.CertificatePlan{CacheKey: "web.example.test", Scope: "web.example.test", Identifiers: []string{"web.example.test"}, ChallengeMethod: controlv1.Dns01}
-	store, err := newPublisherHostStore(host, "https://control.example.test")
+	const team, assignment = "tm_0123456789abcdefghijkl", "ia_0123456789abcdefghijkl"
+	open := func(team, assignment string) *certificatestore.CertificateCache {
+		t.Helper()
+		files, err := newPublisherHostFiles(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache, err := certificatestore.NewShared(certificatestore.FileRecords{Files: files}, "https://control.example.test", team, assignment, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cache
+	}
+	first, err := open(team, assignment).Pending(t.Context(), "web.example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache, err := store.CertificatesForPublisher("team", "pub_0123456789abcdefghijkl", plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := cache.Pending(t.Context(), "web.example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err = newPublisherHostStore(host, "https://control.example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache, err = store.CertificatesForPublisher("team", "pub_0123456789abcdefghijkl", plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := cache.Pending(t.Context(), "web.example.test")
+	second, err := open(team, assignment).Pending(t.Context(), "web.example.test")
 	if err != nil || !bytes.Equal(first.CSRDER, second.CSRDER) || first.Key.D.Cmp(second.Key.D) != 0 {
 		t.Fatal("host adapter replaced an existing pending CSR or signing key", err)
 	}
-	other, err := store.CertificatesForPublisher("other-team", "pub_0123456789abcdefghijkl", plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	third, err := other.Pending(t.Context(), "web.example.test")
-	if err != nil || bytes.Equal(first.CSRDER, third.CSRDER) {
-		t.Fatal("host adapter shared private material across ownership scopes", err)
+	for _, other := range []*certificatestore.CertificateCache{
+		open("tm_1123456789abcdefghijkl", assignment),
+		open(team, "ia_1123456789abcdefghijkl"),
+	} {
+		third, err := other.Pending(t.Context(), "web.example.test")
+		if err != nil || bytes.Equal(first.CSRDER, third.CSRDER) {
+			t.Fatal("host adapter shared private material across ownership scopes", err)
+		}
 	}
 }
 
@@ -148,11 +147,11 @@ func TestPublisherStorageConstructorGuardsGettersOnce(t *testing.T) {
 			write() {}, sync() {}, lock() {return () => {}}
 		}};
 	})()`)
-	if _, err := newPublisherHostStore(state.Get("storage"), "https://control.example.test"); err != nil || state.Get("reads").Int() != 1 {
+	if _, err := newPublisherHostFiles(state.Get("storage")); err != nil || state.Get("reads").Int() != 1 {
 		t.Fatal("host constructor evaluated a method getter more than once", err)
 	}
 	host := publisherFunction(t, `({get read() {throw Error("private provider settings")}})`)
-	if _, err := newPublisherHostStore(host, "https://control.example.test"); err == nil {
+	if _, err := newPublisherHostFiles(host); err == nil {
 		t.Fatal("host constructor accepted a throwing method getter")
 	}
 }

@@ -149,26 +149,15 @@ func TestShareCheckoutCorrectionKeepsScopeAndOmitsCredentials(t *testing.T) {
 	configPath := filepath.Join(root, "project config.yml")
 	source := `version: 1
 tnl:
-  services:
-    accounts: {}
-    account: {}
-    acount: {}
-    billing: {}
-    billings: {}
-    list: {}
-  deployments:
+  environments:
     local:
-      targets:
-        accounts:
-          public: true
-        account: {}
-        acount: {}
-        billing:
-          public: true
-        billings:
-          public: true
-        list:
-          public: true
+      services:
+        accounts: {http: {app: true}, public: true}
+        account: {http: {app: true}}
+        acount: {http: {app: true}}
+        billing: {http: {app: true}, public: true}
+        billings: {http: {app: true}, public: true}
+        list: {http: {app: true}, public: true}
 `
 	if err := os.WriteFile(configPath, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
@@ -383,7 +372,18 @@ func TestShareCheckoutCreatesCapturedScopeAndKeepsExactURLCommandsNarrow(t *test
 	t.Cleanup(func() { http.DefaultTransport = original })
 	root := t.TempDir()
 	configPath := filepath.Join(root, "tnl.yml")
-	source := "version: 1\ntnl:\n  server: " + server.URL + "\n  team: " + teamID + "\n  services:\n    web: {}\n    api: {}\n    private: {}\n    database:\n      protocol: postgres\n  deployments:\n    local:\n      targets:\n        web:\n          public: true\n          hostname: web.example.test\n        api:\n          public: true\n          hostname: api.example.test\n        private: {}\n    remote:\n      targets:\n        database:\n          address: database.internal:5432\n"
+	source := "version: 1\ntnl:\n  server: " + server.URL + "\n  team: " + teamID + `
+  environments:
+    local:
+      services:
+        web: {http: {app: true}, public: true, hostname: web.example.test}
+        api: {http: {app: true}, public: true, hostname: api.example.test}
+        private: {http: {app: true}}
+    remote:
+      via: office
+      services:
+        database: {postgres: "database.internal:5432"}
+`
 	if err := os.WriteFile(configPath, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}

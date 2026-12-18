@@ -4,59 +4,32 @@ package deployment
 
 import (
 	"context"
+	"errors"
 	"slices"
-	"time"
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
-	"github.com/madebyentropy/tnl/internal/policy/pathselection"
-	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
 	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
-	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-// AssignmentPublisher publishes an authenticated deployment service assignment using
-// its exact grant, target, and trust revision. the surrounding deployment runtime owns
-// cancellation and joins; its shared discovery resolver outlives every worker.
-// installed jobs and foreground callers compose this operation without giving it
-// a registry or transferring their process lifetime to it.
-type AssignmentPublisher struct {
+// a worker receives its service identity from the current assignment watch.
+// the shared discovery resolver outlives every worker in this process.
+type assignmentPublisher struct {
 	Demo            *demo.Options
 	Telemetry       *clienttelemetry.Collector
-	Member          controlv1.DeploymentPublisherIdentity
-	Private         publisherproof.PrivateKey
 	State           *clientstate.Store
-	Control         publisheridentity.NativeControl
-	Authority       publisheridentity.AssertionExchanger
 	Discovery       *publisherdiscovery.Resolver
 	ServerDiscovery ServerDiscovery
-	ShutdownContext context.Context
-	PathSelection   pathselection.Mode
 }
 
-type ServerDiscovery interface {
-	Discovery(context.Context) (controlv1.ControlDiscovery, error)
-}
-
-func (AssignmentPublisher) String() string   { return "deployment publications" }
-func (AssignmentPublisher) GoString() string { return "deployment publications" }
-
-func (p AssignmentPublisher) Publish(ctx context.Context, assignment controlv1.DeploymentPublisherServiceAssignment, health func(bool), deadline func() time.Time) error {
-	if p.Member.DeploymentId == "" || p.Member.DeploymentName == "" || p.Member.DeploymentName == "local" {
-		return ErrAssignment
-	}
-	return p.publish(ctx, assignment, health, publisherservice.RunConfig{State: p.State, ShutdownDeadline: deadline, ShutdownContext: p.ShutdownContext}, nil)
-}
-
-func (p AssignmentPublisher) publish(ctx context.Context, assignment controlv1.DeploymentPublisherServiceAssignment, health func(bool), run publisherservice.RunConfig, native *publisheridentity.Native) error {
+func (p assignmentPublisher) publish(ctx context.Context, assignment controlv1.DeploymentPublisherServiceAssignment, run publisherservice.RunConfig, native *publisheridentity.Native) error {
 	if assignment.Configuration.Protocol == nil || !assignment.Configuration.Protocol.Valid() || assignment.Configuration.Target == "app" || assignment.TrustRevision < 1 {
 		return ErrAssignment
 	}
@@ -75,23 +48,7 @@ func (p AssignmentPublisher) publish(ctx context.Context, assignment controlv1.D
 			return err
 		}
 	}
-	var err error
-	if native == nil {
-		identity := authorityv1.PublisherEnrollmentResult{ClientId: p.Member.PublisherIdentityId, KeyId: p.Member.KeyId, TeamId: p.Member.TeamId, GrantId: assignment.GrantId, Kind: authorityv1.Service, ServiceId: &assignment.ServiceId}
-		native, err = publisheridentity.NewNative(p.Control, p.Authority, identity, p.Private)
-		if err != nil {
-			return err
-		}
-	}
-	var traffic *trafficlimits.Selection
-	if selected := assignment.Configuration.Traffic; selected != nil {
-		traffic = &trafficlimits.Selection{
-			Connections: selected.Connections, Rate: selected.Rate, RatePer: selected.RatePer, Burst: selected.Burst,
-			UploadBytes: selected.UploadBytes, DownloadBytes: selected.DownloadBytes,
-			TotalConnections: selected.TotalConnections, TotalUploadBytes: selected.TotalUploadBytes, TotalDownloadBytes: selected.TotalDownloadBytes,
-		}
-	}
-	native, err = native.WithTraffic(traffic)
+	native, err := native.WithTraffic(assignmentTraffic(assignment))
 	if err != nil {
 		return err
 	}
@@ -110,16 +67,10 @@ func (p AssignmentPublisher) publish(ctx context.Context, assignment controlv1.D
 			return err
 		}
 	}
-	if health != nil {
-		defer health(false)
-	}
+	run.State = p.State
 	run.Telemetry, run.Control, run.Access = p.Telemetry, native, native.Access
 	run.PublisherIdentityID, run.PublisherGrantID, run.PublisherKeyID = native.PublisherIdentityID(), native.PublisherGrantID(), native.PublisherKeyID()
 	run.ServiceID, run.Metadata = service.Id, publisheridentity.ServiceMetadata(service)
-	if health != nil {
-		run.ObserveReadiness = func(status publisherservice.RunStatus) { health(status.Ready) }
-	}
-	run.PathSelection = p.PathSelection
 	if p.Demo != nil {
 		if service.Protocol != controlv1.ServiceProtocolHTTP || service.TargetTls != nil || assignment.Configuration.TargetTls != nil || assignment.Configuration.TargetDiscovery != nil {
 			return ErrAssignment
@@ -169,4 +120,58 @@ func (p AssignmentPublisher) publish(ctx context.Context, assignment controlv1.D
 	}
 	run.Target = plan.Target
 	return targetplan.PublishPrivate(ctx, plan, run)
+}
+
+type IntegrationRuntime struct {
+	IntegrationProcess
+	host            *Host
+	Demo            *demo.Options
+	Telemetry       *clienttelemetry.Collector
+	TargetDiscovery publisherdiscovery.Provider
+}
+
+func (r IntegrationRuntime) ServeApps(ctx context.Context, project, environment string, serve func(context.Context, *AppPublisher) error) (result error) {
+	if r.host == nil || r.Demo != nil {
+		return ErrAssignment
+	}
+	process, err := r.host.track(ctx, &r)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, process.close()) }()
+	return r.IntegrationProcess.ServeApps(ctx, project, environment, serve)
+}
+
+// Serve composes socket targets and their native discovery and host state.
+func (r IntegrationRuntime) Serve(ctx context.Context) (result error) {
+	if r.host != nil {
+		process, err := r.host.track(ctx, &r)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, process.close()) }()
+	}
+	resolver, err := publisherdiscovery.New(r.TargetDiscovery, publisherdiscovery.Options{})
+	if err != nil {
+		return err
+	}
+	defer resolver.Close()
+	p := assignmentPublisher{ServerDiscovery: r.Control, Discovery: resolver, Demo: r.Demo, Telemetry: r.Telemetry}
+	if r.Demo != nil {
+		// the demo toolbar keeps its feedback in host state. service TLS
+		// still uses the assignment's certificate store.
+		if r.host == nil {
+			return ErrAssignment
+		}
+		db, err := clientstate.Open(ctx, r.host.StateDir)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, db.Close()) }()
+		p.State, err = db.Server(ctx, r.Control.ControlURL())
+		if err != nil {
+			return err
+		}
+	}
+	return r.serve(ctx, p.publish)
 }

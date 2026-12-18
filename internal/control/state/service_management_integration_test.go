@@ -310,30 +310,21 @@ func TestIntegrationServiceManagementNamedAndSharedRemainAdminOnly(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	production, err := d.GetDeployment(t.Context(), DeploymentScope{TeamID: team.ID, ProjectKey: request.ProjectKey, ActorID: member.IdentityID}, "production")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := deploymentPublicationFixture{d: d, now: now, project: request, production: production}
-	_, _, access, _ := f.approve(t, nil, "restricted")
-	shared, err := f.d.AllocateDeploymentPublication(t.Context(), f.allocation(t, access))
-	if err != nil {
-		t.Fatal(err)
-	}
+	shared := historicalSharedAllocation(t, d, request, applied.Deployments[0].ID)
 	if _, err := d.SetMembershipRole(t.Context(), owner, team.ID, member.ID, TeamRoleMember, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.GetService(t.Context(), applied.Services[0].ServiceID, member.IdentityID); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("creator identity managed a named deployment after demotion", err)
 	}
-	if _, err := d.GetService(t.Context(), shared.ID, member.IdentityID); !errors.Is(err, ErrServiceAccess) {
-		t.Fatal("ordinary member managed a deployment allocation", err)
+	if _, err := d.GetService(t.Context(), shared, member.IdentityID); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("ordinary member managed a shared service", err)
 	}
 	if _, err := d.GetService(t.Context(), applied.Services[0].ServiceID, owner); err != nil {
 		t.Fatal("team owner lost named deployment management", err)
 	}
-	if _, err := d.GetService(t.Context(), shared.ID, owner); err != nil {
-		t.Fatal("team owner lost shared allocation management", err)
+	if _, err := d.GetService(t.Context(), shared, owner); err != nil {
+		t.Fatal("team owner lost shared service management", err)
 	}
 }
 

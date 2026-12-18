@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -13,29 +14,61 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/client/auth"
 	controlclient "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/client/state/certificatestore"
+	connectorsession "github.com/madebyentropy/tnl/internal/connector/session"
+	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	controldns "github.com/madebyentropy/tnl/internal/control/dns"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/integrationproof"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-// this tests the real HTTPS publisher path, not the demo's browser copy code.
-func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
-	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+type wildcardCertificates struct {
+	records            certificatestore.Records
+	origin, assignment string
+}
+
+func registeredConnector(t *testing.T, f *privateSeparatedFixture, project, environment, deploymentID, service string) *connectorsession.Deployment {
+	t.Helper()
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := controlv1.RegisterDeploymentCredentialRequest{
+		Name: "connector", PublicKey: base64.RawURLEncoding.EncodeToString(public),
+		ExpiresIn: 600, DeploymentIds: new([]string{deploymentID}),
+	}
+	request.Permissions.Connect = new(controlv1.DeploymentCredentialServiceSelection{service})
+	approval, err := f.identity.routes.RegisterDeploymentCredential(t.Context(), f.identity.teamID, project, "connector", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := (auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: "acme", Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdk, err := connectorsession.NewDeployment(connectorsession.DeploymentOptions{
+		Project: "acme/" + project, Deployment: environment, Credential: token, Services: []string{service},
+	}, f.publicHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sdk
+}
+
+func (c wildcardCertificates) CertificatesForPublisher(team, _ string, plan controlv1.CertificatePlan) (*certificatestore.CertificateCache, error) {
+	return certificatestore.NewShared(c.records, c.origin, team, c.assignment, plan)
+}
+
+func publisherCustomDomain(t *testing.T, f *privateSeparatedFixture, domainName string) string {
+	t.Helper()
 	ctx := t.Context()
-	f := newServiceRuntimeFixture(t, false, nil)
-	const (
-		domainName = "hosts.keepalive.example.test"
-		parent     = "live." + domainName
-		canonical  = "prod." + parent
-		project    = "wildcard-fixture"
-		deployment = "keepalive"
-		name       = "production"
-	)
 	f.dns.mu.Lock()
 	f.dns.customDomain = domainName
 	f.dns.mu.Unlock()
@@ -57,6 +90,23 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 		authority, err := f.database.GetDNSAuthority(ctx, domain.DNSAuthorityReference)
 		return authority.State == controlstate.DNSAuthorityReady, err
 	})
+	return domain.ID
+}
+
+// this tests the real HTTPS publisher path, not the demo's browser copy code.
+func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
+	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+	ctx := t.Context()
+	f := newServiceRuntimeFixture(t, false, nil)
+	const (
+		domainName = "hosts.keepalive.example.test"
+		canonical  = "prod.live." + domainName
+		parent     = "publishers." + canonical
+		project    = "wildcard-fixture"
+		deployment = "keepalive"
+		name       = "production"
+	)
+	domainID := publisherCustomDomain(t, f, domainName)
 	ingress := startSeparatedPrivateIngress(t, f, 0, "wss", nil)
 	dial := workloadPublicEndpointDialer(t, ingress.ingresses[0].server, 443)
 	transport := &http.Transport{
@@ -79,13 +129,14 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	t.Cleanup(transport.CloseIdleConnections)
 	visitor := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	mode, protocol := controlv1.Anonymous, controlv1.ServiceProtocolHTTP
+	pair, runtime := pairedRuntime(t, f)
 	// same saved shape as the Keepalive production-hosts config: an app
 	// descriptor, anonymous public HTTPS, and a dedicated child of a custom domain.
 	applied, err := f.identity.routes.ApplyProjectConfiguration(ctx, project, controlv1.ApplyProjectConfigurationRequest{
-		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment,
+		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment, Via: &pair.Name,
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{name: protocol},
 		Configuration: controlv1.ProjectConfiguration{
-			Settings: &controlv1.DeploymentSettings{DomainId: &domain.ID},
+			Settings: &controlv1.DeploymentSettings{DomainId: &domainID},
 			Services: map[string]controlv1.ProjectServiceConfiguration{
 				name: {Hostname: new(canonical), PublisherAliasParent: new(parent), CertificateScope: new(parent),
 					Target: "app", Protocol: &protocol, Public: new(true), Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
@@ -95,8 +146,8 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// check the actual claims generated by apply, before enrolling any publisher.
-	if applied.Deployments == nil || len(*applied.Deployments) != 1 || len(applied.Services) != 1 || applied.Services[0].ServiceId == nil {
+	// check both claims before any process registers.
+	if applied.AssignmentId == nil || applied.Deployments == nil || len(*applied.Deployments) != 1 || len(applied.Services) != 1 || applied.Services[0].ServiceId == nil {
 		t.Fatal("apply did not save the fixture deployment and service")
 	}
 	deploymentID, serviceID := (*applied.Deployments)[0].Id, *applied.Services[0].ServiceId
@@ -104,7 +155,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	if err := f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM control.service_namespace_claims
 	    WHERE namespace IN ($1,$2) AND domain_id=$3 AND deployment_id=$4
 	    AND retired_at IS NULL AND local_source_key='' AND membership_id IS NULL AND owner_team_id IS NULL`,
-		parent, canonical, domain.ID, deploymentID).Scan(&claims); err != nil || claims != 2 {
+		parent, canonical, domainID, deploymentID).Scan(&claims); err != nil || claims != 2 {
 		t.Fatal("apply did not reserve both the canonical hostname and its dedicated parent", claims, err)
 	}
 	var queued bool
@@ -119,33 +170,45 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 		err := f.inspect.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM control.publisher_alias_wildcards WHERE parent=$1 AND verified_until>now())`, parent).Scan(&verified)
 		return verified, err
 	})
-	enroll := func(idempotencyKey string) *publisheridentity.Native {
+	origin := runtime.Control.ControlURL()
+	team, err := f.identity.authority.GetTeam(ctx, pair.Team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &controlv1.IntegrationAppSelection{Team: team.DisplayName, Project: project, Environment: deployment}
+	records := wildcardCertificates{runtime.Certificates, origin, *applied.AssignmentId}
+	display := map[string]string{}
+	register := func() *publisheridentity.Native {
 		t.Helper()
-		enrollment, err := f.identity.routes.CreateDeploymentPublisherEnrollment(ctx, f.identity.teamID, project, deployment, idempotencyKey,
-			controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{name}, MaxMembers: new(1), ExpiresIn: new(180)})
+		_, key, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
-		pub, key, err := publisherproof.GenerateKey(rand.Reader)
+		now := time.Now()
+		body, err := integrationproof.Registration(origin, runtime.Reference, app, key, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		member, err := f.identity.routes.RedeemDeploymentPublisherEnrollment(ctx, enrollment.EnrollmentKey, pub)
+		body.Evidence, err = runtime.Evidence(ctx, origin, body, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		owner, err := publisheridentity.NewDeployment(publisheridentity.NativeControl{Services: f.identity.routes},
-			f.identity.routes, f.identity.authority, f.identity.routes.ControlURL(), member, key)
+		lease, err := runtime.Control.RegisterIntegrationPublisher(ctx, body)
+		if err != nil || len(lease.Assignments) != 1 || lease.Assignments[0].AssignmentId != *applied.AssignmentId {
+			t.Fatal("register wildcard publisher", err)
+		}
+		display[lease.PublisherIdentityId] = lease.DisplayId
+		native, err := publisheridentity.NewAssignedService(runtime.Control, runtime.Authority, key, lease.TeamId, lease.PublisherIdentityId, lease.KeyId, lease.Assignments[0].GrantId, serviceID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		native, saved, err := owner.HTTPApp(ctx, f.identity.routes, name)
+		saved, err := native.SavedService(ctx)
 		if err != nil || saved.Id != serviceID || !saved.PublisherPool {
 			t.Fatal("app descriptor did not save a shared publisher service", err)
 		}
 		return native
 	}
-	a, b := enroll("wildcard-first"), enroll("wildcard-second")
+	a, b := register(), register()
 	if a.PublisherIdentityID() == b.PublisherIdentityID() {
 		t.Fatal("expected two distinct publisher identities")
 	}
@@ -188,15 +251,18 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	start := func(native *publisheridentity.Native, body string) (*integrationPublisher, controlv1.ServiceRunPreparation) {
 		t.Helper()
 		handle := startOwnedIntegrationPublisher(t, f.owner, publisherservice.RunConfig{
-			Control: native, Access: native.Access, State: f.identity.state, ServiceID: service.Id,
+			Control: native, Access: native.Access, CertificateStore: records, ServiceID: service.Id,
 			PublisherIdentityID: native.PublisherIdentityID(), PublisherGrantID: native.PublisherGrantID(), PublisherKeyID: native.PublisherKeyID(),
 			Metadata:       publisheridentity.ServiceMetadata(service),
 			Handler:        http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }),
 			RelayWebSocket: tcp, WebSocketOnly: true, HeartbeatInterval: 100 * time.Millisecond, DrainTime: time.Second,
 		}, nil)
 		run := waitForPublisherReady(t, handle)
-		if run.RunHostname == nil || !strings.HasSuffix(*run.RunHostname, "."+parent) {
+		if run.RunHostname == nil || *run.RunHostname != display[native.PublisherIdentityID()]+"."+parent {
 			t.Fatal("run was not assigned an exact publisher hostname")
+		}
+		if run.CertificatePlan == nil || !slices.Equal(run.CertificatePlan.Identifiers, []string{"*." + parent, canonical}) || !strings.HasPrefix(run.CertificatePlan.CacheKey, "assignment/"+*applied.AssignmentId+"/") {
+			t.Fatal("publisher did not receive the shared canonical and wildcard certificate plan", run.CertificatePlan)
 		}
 		return handle, run
 	}
@@ -219,7 +285,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 			return result.StatusCode == http.StatusOK && slices.Contains(want, string(body)), err
 		})
 	}
-	unknown := "p-aaaaaaaaaaaaaaaaaaaaaaaaaa." + parent
+	unknown := "p-aaaaaaaaaaaa." + parent
 	if resolves, err := f.dns.VerifyAddress(ctx, unknown, []string{"127.0.0.1"}, nil, nil); err != nil || !resolves {
 		t.Fatal("unknown alias did not resolve by wildcard", err)
 	}
@@ -259,17 +325,58 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	visit(alias, "first workload")
 	visit(secondAlias, "second workload")
 	visit(canonical, "first workload", "second workload")
+	// the SDK uses the canonical hostname even when it requests one process.
+	// stop that process while its sibling is still serving the same hostname.
+	sdk := registeredConnector(t, f, project, deployment, deploymentID, name)
+	pinned := func(publisher, want string) {
+		t.Helper()
+		connection, err := sdk.ConnectPublisher(ctx, ctx, name, publisher, connectorstream.Config{
+			RelayWebSocket: tcp, WebSocketOnly: true, ServiceTLS: f.visitorRoots.Clone(),
+		})
+		if err != nil {
+			t.Fatal("connect to selected publisher", err)
+		}
+		defer func() {
+			if err := connection.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+canonical+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := connection.Fetch(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(io.LimitReader(response.Body, 128))
+		if err = errors.Join(err, response.Body.Close()); err != nil || response.StatusCode != http.StatusOK || string(body) != want {
+			t.Fatalf("pin %s: got %d %q, want %q: %v", publisher, response.StatusCode, body, want, err)
+		}
+	}
+	firstID, secondID := display[a.PublisherIdentityID()], display[b.PublisherIdentityID()]
+	pinned(firstID, "first workload")
+	pinned(secondID, "second workload")
 	stopIntegrationPublisher(t, first)
 	visit(alias)
 	visit(secondAlias, "second workload")
 	visit(canonical, "second workload")
+	if run, err := sdk.SelectRun(ctx, name, firstID); err == nil || run.ServiceRunId != "" {
+		t.Fatal("stopped publisher selected its ready sibling")
+	}
+	pinned(secondID, "second workload")
 
 	returning, returningRun := start(a, "returning workload")
 	if *returningRun.RunHostname != alias || returningRun.RunNumber <= secondRun.RunNumber {
 		t.Fatal("returning identity did not retain its hostname on a newer run")
 	}
 	visit(alias, "returning workload")
+	pinned(firstID, "returning workload")
 	visit(secondAlias, "second workload")
+	var orders int
+	if err := f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM control.acme_orders WHERE service_id=$1`, serviceID).Scan(&orders); err != nil || orders != 1 {
+		t.Fatal("publisher addresses did not reuse one certificate", orders, err)
+	}
 	stopIntegrationPublisher(t, returning)
 	stopIntegrationPublisher(t, second)
 	visit(alias)
@@ -280,20 +387,32 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	if exactA != 0 || exactB != 0 || shared == 0 {
 		t.Fatalf("DNS writes: %d and %d at publisher aliases, %d at canonical hostname", exactA, exactB, shared)
 	}
-	// a second service may share a dedicated parent, but it cannot make the
-	// same DNS name point to a different ingress pool.
+	// a second service cannot claim an address inside the publisher subtree.
 	const sibling = "spare." + parent
 	siblingConfig := applied.Configuration.Services[name]
 	siblingConfig.Hostname = new(sibling)
+	siblingConfig.PublisherAliasParent, siblingConfig.CertificateScope = nil, nil
 	siblingConfig.Name = new("spare")
 	applied.Configuration.Services["spare"] = siblingConfig
 	applied.ServiceDeclarations["spare"] = protocol
 	if _, err := f.identity.routes.ApplyProjectConfiguration(ctx, project, controlv1.ApplyProjectConfigurationRequest{
-		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment, ExpectedRevision: applied.Revision,
+		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment, ExpectedRevision: applied.Revision, Via: &pair.Name,
+		ServiceDeclarations: applied.ServiceDeclarations, Configuration: applied.Configuration,
+	}); err == nil {
+		t.Fatal("a sibling shared the first service's publisher subtree")
+	}
+	siblingConfig.Hostname = new("spare." + domainName)
+	siblingConfig.PublisherAliasParent = new("publishers." + *siblingConfig.Hostname)
+	siblingConfig.CertificateScope = siblingConfig.PublisherAliasParent
+	applied.Configuration.Services["spare"] = siblingConfig
+	if _, err := f.identity.routes.ApplyProjectConfiguration(ctx, project, controlv1.ApplyProjectConfigurationRequest{
+		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment, ExpectedRevision: applied.Revision, Via: &pair.Name,
 		ServiceDeclarations: applied.ServiceDeclarations, Configuration: applied.Configuration,
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// simulate a conflicting stored claim, including a different ingress pool.
+	exec(`UPDATE control.services SET certificate_scope=$1,run_alias_parent=$1 WHERE certificate_hostname=$2`, parent, *siblingConfig.Hostname)
 	var compatibleServices int
 	countFacts := func(want int) {
 		t.Helper()
@@ -306,7 +425,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	exec(`WITH moved AS (
 	    UPDATE control.services SET ingress_pool_id='fixture-other-pool' WHERE certificate_hostname=$1 RETURNING id
 	) UPDATE control.service_endpoints SET ingress_pool_id='fixture-other-pool' FROM moved
-	    WHERE service_id=moved.id AND hostname=$1`, sibling)
+	    WHERE service_id=moved.id AND hostname=$1`, *siblingConfig.Hostname)
 	countFacts(0)
 	_, err = a.PrepareServiceRun(ctx, service.Id, "conflicting-wildcard", access, publisheridentity.ServiceDeclaration(service))
 	if !errors.As(err, &problem) || problem.Status != http.StatusConflict || !strings.Contains(problem.Problem.Title, "publisher alias parent") {
@@ -315,7 +434,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	if _, err := f.inspect.ExecContext(ctx, `UPDATE control.services SET enabled=false WHERE id=$1`, service.Id); err != nil {
 		t.Fatal(err)
 	}
-	exec(`UPDATE control.services SET enabled=false WHERE certificate_hostname=$1`, sibling)
+	exec(`UPDATE control.services SET enabled=false WHERE certificate_hostname=$1`, *siblingConfig.Hostname)
 	if _, err := f.inspect.ExecContext(ctx, `UPDATE control.publisher_alias_wildcards SET available_at=now() WHERE parent=$1`, parent); err != nil {
 		t.Fatal(err)
 	}

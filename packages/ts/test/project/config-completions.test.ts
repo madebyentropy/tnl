@@ -52,8 +52,7 @@ describe.each([
         oauth: true,
         feedback: true,
         team: "tnl-dev",
-        services: { accounts: {} },
-        deployments: { local: { targets: { accounts: { ${target} } } } },
+        environments: { local: { services: { accounts: { ${target} } } } },
         webhooks: {
           "company-github": {
             service: "accounts",
@@ -69,7 +68,7 @@ describe.each([
 
   test("offers target properties before typing a name", () => {
     expect(completions(configuration(`public: true, ${cursor}`))).toEqual(
-      expect.arrayContaining(["http", "hostname", "tls"]),
+      expect.arrayContaining(["http", "hostname", "access"]),
     );
   });
 
@@ -92,7 +91,9 @@ describe.each([
   });
 
   test("completes target TLS properties", () => {
-    expect(completions(configuration(`tls: { host${cursor} }`))).toContain("hostname");
+    expect(completions(configuration(`http: {address: 3000, tls: { host${cursor} }}`))).toContain(
+      "hostname",
+    );
   });
 
   test("completes nested request rate limits", () => {
@@ -108,10 +109,7 @@ describe.each([
   });
 
   test("suggests service protocols", () => {
-    const input = configuration("public: true").replace(
-      "accounts: {}",
-      `accounts: { protocol: "${cursor}" }`,
-    );
+    const input = configuration(cursor);
     expect(completions(input)).toEqual(
       expect.arrayContaining(["http", "tcp", "postgres", "mysql", "kubernetes"]),
     );
@@ -119,16 +117,13 @@ describe.each([
 
   test.each([
     { type: "address", properties: ["address", "tls"] },
-    { type: "compose", properties: ["service", "port", "project", "file"] },
-    { type: "docker", properties: ["container", "port"] },
-  ])(
-    "offers $type fields before required target settings are filled in",
-    ({ type, properties }) => {
-      expect(completions(configuration(`type: "${type}", ${cursor}`))).toEqual(
-        expect.arrayContaining(properties),
-      );
-    },
-  );
+    { type: "compose", properties: ["compose", "port", "project", "file"] },
+    { type: "docker", properties: ["docker", "port"] },
+  ])("offers $type fields before required target settings are filled in", ({ properties }) => {
+    expect(completions(configuration(`http: { ${cursor} }`))).toEqual(
+      expect.arrayContaining(properties),
+    );
+  });
 
   test("keeps target suggestions when another service reference is invalid", () => {
     expect(
@@ -140,8 +135,8 @@ describe.each([
 
   test("keeps HTTP suggestions when a sibling target is invalid", () => {
     const input = configuration(`http: { acc${cursor} }`).replace(
-      "targets: { accounts:",
-      "targets: { missing: { address: 3000 }, accounts:",
+      "services: { accounts:",
+      "services: { missing: { address: 3000 }, accounts:",
     );
     expect(completions(input)).toContain("access");
   });
@@ -154,8 +149,7 @@ describe.each(["", "async "])("%sfactory context completions", (prefix) => {
         import { defineConfig } from "@madebyentropy/tnl/config";
         export default defineConfig(${prefix}() => {
           return {
-            services: { web: {} },
-            deployments: { local: { targets: { web: { htt${cursor} } } } },
+            environments: { local: { services: { web: { htt${cursor} } } } },
           };
         });
       `),
@@ -168,8 +162,7 @@ describe.each(["", "async "])("%sfactory context completions", (prefix) => {
         import { defineConfig } from "@madebyentropy/tnl/config";
         export default defineConfig(${prefix}(context) => ({
           name: context.${cursor},
-          services: { web: {} },
-          deployments: { local: { targets: { web: { unknownSetting: true } } } },
+          environments: { local: { services: { web: { unknownSetting: true } } } },
         }));
       `),
     ).toEqual(expect.arrayContaining(["worktree", "project", "cwd", "env"]));

@@ -33,7 +33,9 @@ paths:
 
         Device sources use a control-session bearer token. Workload and registered-key sources send their credential in the body and omit `Authorization`.
 
-        For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+        Omit `publisher` to select any ready publisher. For an on-demand service this can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+
+        Set `publisher` to require one current publisher. If it cannot accept the connection, selection fails without starting compute or choosing a replacement.
       requestBody:
         required: true
         content:
@@ -46,6 +48,10 @@ paths:
               properties:
                 source:
                   $ref: "../openapi.yaml#/components/schemas/VisitorTokenSource"
+                publisher:
+                  type: string
+                  pattern: "^p-[a-z2-7]{12}$"
+                  description: The exact publisher display ID shown by `tnl status --env NAME`.
               description: The visitor source authorizing selection of this deployment service.
       responses:
         "200":

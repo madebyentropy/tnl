@@ -39,7 +39,7 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 				return
 			}
 			resource.Store(&proof.ResourceID)
-			_ = json.NewEncoder(w).Encode(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/host/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
+			_ = json.NewEncoder(w).Encode(controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + ref, ApproveBefore: time.Now().Add(time.Hour)})
 		case "/v1/publisher/integrations":
 			var body controlv1.IntegrationPublisherRequest
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -62,7 +62,7 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(controlv1.IntegrationPublisherLease{
-				TeamId: "tm_" + id, PublisherIdentityId: "pub_" + id, KeyId: "pkey_" + id, DisplayId: "p-abc",
+				TeamId: "tm_" + id, PublisherIdentityId: "pub_" + id, KeyId: "pkey_" + id, DisplayId: "p-abcdefghijkl",
 				Assignments: []controlv1.IntegrationPublisherAssignment{}, ExpiresAt: time.Now().Add(time.Minute),
 			})
 		default:
@@ -84,7 +84,7 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := registry.InstallHost(ctx, host, deployment.HostCertificates{})
+	job, err := registry.InstallHost(ctx, host, deployment.HostCertificates{}, true)
 	if err != nil || job.Integration.Reference != ref || job.PublisherIdentityID != "" || job.GrantID != "" {
 		t.Fatal("install host", err)
 	}
@@ -97,13 +97,16 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 	}
 	defer registry.Close()
 	job, err = registry.ResolveJob(ctx, job.ID)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !job.TelemetryDisabled {
+		t.Fatal("restored job lost installer telemetry choice", err)
 	}
 	for i := range 2 {
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		engine := Engine{Registry: registry, Observe: func(_ Job, status Status) error {
 			if status.State == JobReady {
+				if err := host.Unpair(ctx); !errors.Is(err, deployment.ErrHostRunning) {
+					t.Fatal("installed publisher lost its installation lock", err)
+				}
 				cancel()
 			}
 			return nil
@@ -113,6 +116,9 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 		if err != nil || !ready {
 			t.Fatal("restored host did not register", err)
 		}
+		if status, err := host.Status(ctx); err != nil || len(status.Processes) != 0 {
+			t.Fatal("stopped job retained a local process", err)
+		}
 	}
 	if len(keys) != 2 {
 		t.Fatal("missing process registrations")
@@ -120,6 +126,11 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 	first, second := <-keys, <-keys
 	if first == second {
 		t.Fatal("supervisor reused a process key")
+	}
+	other := job
+	other.Server = "https://different.example.test"
+	if _, err := (Engine{Registry: registry}).serveHost(ctx, other, 3); !errors.Is(err, ErrUnsafeState) {
+		t.Fatal("restored a different control URL", err)
 	}
 	job.Integration.Reference = "setup_abcdefghijkl0123456789"
 	if _, err := (Engine{Registry: registry}).serveHost(ctx, job, 3); !errors.Is(err, ErrUnsafeState) {

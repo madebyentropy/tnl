@@ -4,31 +4,82 @@ import (
 	"context"
 	"io"
 	"net"
-	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 func TestConnectorTerminalAbortActiveTLSWithoutPriorStreamClose(t *testing.T) {
+	testConnectorTerminalAbortTLS(t, true)
+}
+
+func TestConnectorTerminalAbortImmediatelyAfterHandshake(t *testing.T) {
+	testConnectorTerminalAbortTLS(t, false)
+}
+
+func TestConnectorTerminalAbortDuringTLSReadBeforeCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, p, _, opening, _ := connectorPeerFixture(t, "127.0.0.1:1")
+		control := newModeledConnectorTerminal(t, p)
+		visitor, publisher := net.Pipe()
+		defer visitor.Close()
+		a, err := p.reserve(ctx, publisher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// pause the terminal worker after it claims the stop. let TLS observe
+		// retirement and finish its own cleanup before that worker can cancel.
+		abort := a.abort
+		var held atomic.Bool
+		a.abort = func(cause error) {
+			if !held.Swap(true) {
+				select {
+				case <-a.joined:
+				case <-ctx.Done():
+				}
+			}
+			abort(cause)
+		}
+		forwarded := make(chan error, 1)
+		go func() { defer p.workers.Done(); forwarded <- a.forwardPeer() }()
+		entry := opening("A")
+		if _, err := tunnelv1.WriteConnectorPeerVisitorOpening(visitor, entry, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := tunnelv1.ReadConnectorPeerVisitorAccepted(visitor, entry.VisitorConnectionID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait() // the server is reading the first TLS record
+		control.calls.Go(func() {
+			exchange, err := control.writer.Abort(ctx, a.terminalKey)
+			if err != nil || !exchange.Matched || !exchange.ObservedWritten || exchange.Result.Outcome != tunnelv1.ConnectorTerminalAccepted {
+				t.Error("Abort failed after TLS cleanup", exchange, err)
+			}
+		})
+		if dispatch := <-control.dispatched; dispatch.err != nil {
+			t.Fatal(dispatch.err)
+		}
+		synctest.Wait()
+		if _, err := visitor.Write([]byte{22}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-forwarded; !connectorAbortOnly(err) {
+			t.Errorf("TLS cleanup lost the claimed Abort: %v (cause: %v)", err, context.Cause(a.ctx))
+		}
+		control.calls.Wait()
+	})
+}
+
+func testConnectorTerminalAbortTLS(t *testing.T, echo bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	target, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workers sync.WaitGroup
-	t.Cleanup(func() { _ = target.Close(); workers.Wait() })
-	workers.Go(func() {
-		conn, err := target.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = io.Copy(conn, conn)
-	})
-	_, p, verification, opening, _ := connectorPeerFixture(t, target.Addr().String())
+	_, p, verification, opening, _ := connectorPeerFixture(t, permissionEchoTarget(t))
 	control := newModeledConnectorTerminal(t, p)
 	client, server := connectorInnerPair(t, ctx, verification)
 	raw, err := client.OpenStream(ctx)
@@ -56,12 +107,16 @@ func TestConnectorTerminalAbortActiveTLSWithoutPriorStreamClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	secured := connectorVisitorTLS(raw, verification, entry.VisitorConnectionID)
-	if _, err := io.WriteString(secured, "active"); err != nil {
+	if echo {
+		if _, err := io.WriteString(secured, "active"); err != nil {
+			t.Fatal(err)
+		}
+		reply := make([]byte, len("active"))
+		if _, err := io.ReadFull(secured, reply); err != nil || string(reply) != "active" {
+			t.Fatal("real publisher visitor TLS and target were not active", err)
+		}
+	} else if err := secured.HandshakeContext(ctx); err != nil {
 		t.Fatal(err)
-	}
-	echo := make([]byte, len("active"))
-	if _, err := io.ReadFull(secured, echo); err != nil || string(echo) != "active" {
-		t.Fatal("real publisher visitor TLS and target were not active", err)
 	}
 	// no connector reset, close-notify, or physical close precedes Abort.
 	key := tunnelv1.ConnectorVisitorTerminalKey{VisitorConnectionID: entry.VisitorConnectionID, DeliveryGeneration: entry.DeliveryGeneration}

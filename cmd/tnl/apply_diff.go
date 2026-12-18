@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/madebyentropy/tnl/internal/clioutput"
+	"github.com/madebyentropy/tnl/internal/config"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -25,17 +26,18 @@ type applyChange struct {
 	After    json.RawMessage `json:"after"`
 }
 type applyDiff struct {
-	Team       string        `json:"team_id"`
-	Deployment string        `json:"deployment"`
-	Base       int64         `json:"base_revision,string"`
-	Changes    []applyChange `json:"changes"`
+	Team           string                `json:"team_id"`
+	Environment    string                `json:"environment"`
+	Base           int64                 `json:"base_revision,string"`
+	Changes        []applyChange         `json:"changes"`
+	Infrastructure *infrastructureReview `json:"infrastructure,omitempty"`
 }
 
 type applyField struct{ resource, name, field string }
 type applyFacts map[applyField]json.RawMessage
 
-func compareApply(team authorityv1.Team, deployment string, saved controlv1.AppliedProjectConfiguration, desired controlv1.ProjectConfiguration, services controlv1.ProjectServiceDeclarations) (applyDiff, error) {
-	result := applyDiff{team.Id, deployment, saved.Revision, []applyChange{}}
+func compareApply(team authorityv1.Team, deployment string, saved controlv1.AppliedProjectConfiguration, desired controlv1.ProjectConfiguration, services controlv1.ProjectServiceDeclarations, via *string) (applyDiff, error) {
+	result := applyDiff{Team: team.Id, Environment: deployment, Base: saved.Revision, Changes: []applyChange{}}
 	before, err := declarationFacts(saved.Configuration, saved.ServiceDeclarations, "")
 	if err != nil {
 		return result, err
@@ -51,14 +53,35 @@ func compareApply(team authorityv1.Team, deployment string, saved controlv1.Appl
 			}
 		}
 	}
+	if saved.Via != nil && via != nil && *saved.Via == *via {
+		// an integration's region is immutable. compare omitted regions using
+		// the saved selection without changing the caller's declaration.
+		desired.Services = maps.Clone(desired.Services)
+		for name, service := range desired.Services {
+			previous := saved.Configuration.Services[name].TargetDiscovery
+			if discovery := service.TargetDiscovery; discovery != nil && discovery.Region == "" && previous != nil {
+				current := *discovery
+				current.Region = previous.Region
+				service.TargetDiscovery = &current
+				desired.Services[name] = service
+			}
+		}
+	}
 	after, err := declarationFacts(desired, services, domain)
 	if err != nil {
 		return result, err
 	}
+	key := applyField{"environment", deployment, "via"}
+	if saved.Via != nil {
+		before[key], _ = json.Marshal(*saved.Via)
+	}
+	if via != nil {
+		after[key], _ = json.Marshal(*via)
+	}
 	if saved.Revision == 0 || saved.RetiredAt != nil {
-		after[applyField{"deployment", deployment, "state"}] = json.RawMessage(`"active"`)
+		after[applyField{"environment", deployment, "state"}] = json.RawMessage(`"active"`)
 		if saved.RetiredAt != nil {
-			before[applyField{"deployment", deployment, "state"}] = json.RawMessage(`"retired"`)
+			before[applyField{"environment", deployment, "state"}] = json.RawMessage(`"retired"`)
 		}
 	}
 	keys := maps.Clone(before)
@@ -110,7 +133,7 @@ func declarationFacts(c controlv1.ProjectConfiguration, declarations controlv1.P
 			settings.DomainId = &fallbackDomain
 		}
 		domain = settings.DomainId
-		if err := fields("deployment", "", settings); err != nil {
+		if err := fields("environment", "", settings); err != nil {
 			return nil, err
 		}
 	}
@@ -123,6 +146,11 @@ func declarationFacts(c controlv1.ProjectConfiguration, declarations controlv1.P
 			reachability = "public endpoint requested"
 		}
 		s.Public = nil
+		if s.Hostname != nil && s.PublisherAliasParent != nil && s.CertificateScope != nil &&
+			config.ValidPublisherCertificateScope(*s.Hostname, *s.PublisherAliasParent, *s.CertificateScope) {
+			facts[applyField{"binding", name, "publisher_addresses"}] = json.RawMessage("true")
+			s.PublisherAliasParent, s.CertificateScope = nil, nil
+		}
 		if s.Ephemeral != nil && !*s.Ephemeral {
 			s.Ephemeral = nil
 		}
@@ -133,16 +161,7 @@ func declarationFacts(c controlv1.ProjectConfiguration, declarations controlv1.P
 			}
 			s.TargetTls = &t
 		}
-		if u, err := url.Parse(s.Target); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
-			port := u.Port()
-			if port == "" {
-				port = "80"
-				if u.Scheme == "https" {
-					port = "443"
-				}
-			}
-			s.Target = net.JoinHostPort(u.Hostname(), port)
-		}
+		s.Target = diffAddress(s.Target)
 		if err := fields("binding", name, s); err != nil {
 			return nil, err
 		}
@@ -167,6 +186,21 @@ func declarationFacts(c controlv1.ProjectConfiguration, declarations controlv1.P
 	return facts, nil
 }
 
+func diffAddress(target string) string {
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+		return target
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
 func displayDiffValue(v json.RawMessage) string {
 	if v == nil {
 		return "(absent)"
@@ -181,10 +215,7 @@ func (d applyDiff) write(out io.Writer, mode statusOutputMode, teamName string) 
 	if mode == statusOutputJSON {
 		return json.NewEncoder(out).Encode(d)
 	}
-	scope := d.Deployment + " (team " + teamName + ")"
-	if len(d.Changes) == 0 {
-		return writeResult(out, clioutput.Line("No changes to "+scope+"."))
-	}
+	scope := d.Environment + " (team " + teamName + ")"
 	rows := make([][]string, 0, len(d.Changes))
 	for _, c := range d.Changes {
 		label := strings.ReplaceAll(c.Field, "_", " ")
@@ -198,5 +229,12 @@ func (d applyDiff) write(out io.Writer, mode statusOutputMode, teamName string) 
 		}
 		rows = append(rows, []string{strings.TrimSpace(c.Resource + " " + c.Name), label, displayDiffValue(c.Before), displayDiffValue(c.After)})
 	}
-	return writeResult(out, clioutput.Line("Proposed changes to "+scope+":"), clioutput.Table([]string{"RESOURCE", "FIELD", "BEFORE", "AFTER"}, rows, ""))
+	blocks := []clioutput.Block{clioutput.Line("No changes to " + scope + ".")}
+	if len(rows) > 0 {
+		blocks = []clioutput.Block{clioutput.Line("Proposed changes to " + scope + ":"), clioutput.Table([]string{"RESOURCE", "FIELD", "BEFORE", "AFTER"}, rows, "")}
+	}
+	if d.Infrastructure != nil {
+		blocks = append(blocks, d.Infrastructure.blocks()...)
+	}
+	return writeResult(out, blocks...)
 }

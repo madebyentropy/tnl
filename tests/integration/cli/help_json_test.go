@@ -156,7 +156,7 @@ func TestIntegrationCLIHelpJSONOffline(t *testing.T) {
 		t.Fatalf("wait arguments: %+v", wait.Arguments)
 	}
 	connect := decode(read(nil, "help", "connect", "--output=json"), "connect")
-	wantChildArgv := []string{"tnl", "connect", "orders", "--deployment", "staging", "--client", "psql", "--", "-At", "-c", "select 1"}
+	wantChildArgv := []string{"tnl", "connect", "orders", "--env", "staging", "--client", "psql", "--", "-At", "-c", "select 1"}
 	if connect.Default != "start" || !connect.ChildArgs || len(connect.Arguments) != 1 || !connect.Arguments[0].Required ||
 		!slices.ContainsFunc(connect.Examples, func(e example) bool { return slices.Equal(e.Argv, wantChildArgv) }) {
 		t.Fatalf("connect shorthand reference: %+v", connect)

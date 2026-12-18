@@ -1,96 +1,71 @@
 package state
 
 import (
-	"crypto/rand"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/observability"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationDeploymentEnrollmentReusesOnlyValidatedBindings(t *testing.T) {
-	d, now := newControlStateIntegrationDatabase(t, "enrollment_bindings")
-	r, request := deploymentPublisherRequest(t, d, now)
-	r.Configuration.Services["cache"] = ProjectServiceConfiguration{Protocol: "tcp", Target: "cache.internal:6379"}
-	r.ServiceDeclarations["cache"] = "tcp"
-	if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
-		t.Fatal(err)
-	}
-	request.Services, request.MaxMembers = []string{"db", "web"}, 1
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newDeploymentPublicationFixture(t)
+	ctx, d, now := t.Context(), f.d, f.now
+	proof, key := testPublisherProof(t, f.host.installation, f.host.integration.ID, "socket", now)
 	metrics := observability.New("control")
 	d.Instrument(metrics)
-	member, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, now)
-	if err != nil {
-		t.Fatal(err)
+	p, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil || len(p.Assignments) != 2 {
+		t.Fatal("did not receive both environments", err)
 	}
-	// validation lists bindings once; the unchanged deployment-wide audit lists
-	// them once more. grant creation must not add a third list or inspect
-	// unapproved services. only captured services need a current protocol check.
-	families := exportedDurationMetrics(t, metrics)
-	for operation, count := range map[string]uint64{
-		"ListDeploymentPublisherServices": 2, "ListDeploymentPublisherEnrollmentServices": 1,
-		"DeploymentPublisherServiceAllowed": 2, "InsertPublisherGrant": 2,
-	} {
-		assertDurationCount(t, families, "tnl_database_query_duration_seconds", operation, "success", count)
-	}
+	// one expiring grant per assignment, regardless of service count.
 	q := controlstatedb.New(d.pool)
-	grants, err := q.ListPublisherGrants(t.Context(), member.PublisherIdentityID)
-	if err != nil || len(grants) != 2 {
-		t.Fatal("new member did not receive exactly its captured grants", len(grants), err)
-	}
-	var assignments int
-	if err := d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.deployment_publisher_service_grants WHERE publisher_identity_id=$1`,
-		member.PublisherIdentityID).Scan(&assignments); err != nil || assignments != len(grants) {
-		t.Fatal("new member assignments did not match its grants", assignments, err)
-	}
-	// the second binding list preserves audit records for every deployment
-	// service, including cache, without granting the member access to cache.
-	var audited int
-	if err := d.pool.QueryRow(t.Context(), `SELECT count(DISTINCT service_id) FROM control.service_audit_events
-		WHERE publisher_identity_id=$1 AND event_type='deployment.update'`,
-		member.PublisherIdentityID).Scan(&audited); err != nil || audited != 3 {
-		t.Fatal("enrollment lost deployment-wide audit records", audited, err)
+	grants, err := q.ListPublisherGrants(ctx, p.ID)
+	if err != nil || len(grants) != len(p.Assignments) {
+		t.Fatal("unexpected registration grants", len(grants), err)
 	}
 	for _, grant := range grants {
-		var name, service, deployment, protocol string
-		if err := d.pool.QueryRow(t.Context(), `SELECT assignment.service,g.service_id,assignment.deployment_id,scope.protocol
-			FROM control.deployment_publisher_service_grants assignment
-			JOIN control.publisher_grants g ON g.id=assignment.grant_id
-			JOIN control.deployment_publisher_enrollment_services scope ON scope.enrollment_id=$2 AND scope.service=assignment.service AND scope.service_id=g.service_id
-			WHERE assignment.publisher_identity_id=$1 AND assignment.grant_id=$3`,
-			member.PublisherIdentityID, enrollment.ID, grant.ID).Scan(&name, &service, &deployment, &protocol); err != nil {
-			t.Fatal(err)
-		}
-		if service != grant.ServiceID.String || deployment != enrollment.DeploymentID || enrollment.Services[name] != protocol ||
-			grant.Kind != "service" || !reflect.DeepEqual(grant.Protocols, []string{protocol}) || grant.ExpiresAt.Valid || grant.RevokedAt.Valid {
-			t.Fatal("new member grant lost its exact binding or captured protocol", name)
+		var exact bool
+		if err := d.pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM control.integration_publisher_scopes s
+			JOIN control.integration_assignments a ON a.id=s.assignment_id
+			WHERE s.publisher_identity_id=$1 AND s.integration_id=$2 AND s.grant_id=$3 AND a.revoked_at IS NULL
+			AND a.environment_id=ANY($4::text[]))`, p.ID, f.host.integration.ID, grant.ID,
+			[]string{f.production.ID, f.staging.ID}).Scan(&exact); err != nil || !exact ||
+			grant.Kind != DeploymentCredentialGrant || grant.ServiceID.Valid || grant.RevokedAt.Valid ||
+			!grant.ExpiresAt.Time.Equal(p.ExpiresAt) {
+			t.Fatal("process received authority outside its assignment or lease", err)
 		}
 	}
-	// a full enrollment still recovers the original identity and every grant.
-	replayed, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, now)
-	if err != nil || replayed != member {
-		t.Fatal("full-budget retry changed the original member", err)
+	retry, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil || retry.ID != p.ID || retry.KeyID != p.KeyID || retry.DisplayID != p.DisplayID ||
+		retry.TeamID != p.TeamID || retry.Team != p.Team || !retry.ExpiresAt.Equal(p.ExpiresAt) ||
+		!slices.Equal(retry.Assignments, p.Assignments) {
+		t.Fatal("same proof did not recover the original process and grants", err)
 	}
-	after, err := q.ListPublisherGrants(t.Context(), member.PublisherIdentityID)
+	after, err := q.ListPublisherGrants(ctx, p.ID)
 	if err != nil || !reflect.DeepEqual(after, grants) {
 		t.Fatal("retry replaced or duplicated the original grants", err)
 	}
-	fresh, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, fresh, now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("new member bypassed the captured max_members budget", err)
+	assertDurationCount(t, exportedDurationMetrics(t, metrics), "tnl_database_query_duration_seconds", "InsertPublisherGrant", "success", 2)
+	for index, expected := range []Deployment{f.production, f.staging} {
+		access := integrationPublisherAccess(t, d, p, index, key, now)
+		env, err := d.AssignedEnvironment(ctx, access.Token, now)
+		if err != nil || env.EnvironmentID != expected.ID || env.AssignmentID != p.Assignments[index].ID {
+			t.Fatal("grant selected another environment", err)
+		}
+		if index == 0 {
+			if len(env.Services) != 1 || env.Services[0].ServiceID != expected.Services["db"].ID ||
+				env.Services[0].Configuration.Protocol != "postgres" || env.Services[0].GrantID != access.GrantID {
+				t.Fatal("socket grant did not select the exact database binding")
+			}
+		} else if len(env.Services) != 0 {
+			t.Fatal("socket publisher received app-owned listeners")
+		}
+		if _, err := d.GetServiceForPublisher(ctx, expected.Services["web"].ID, access.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
+			t.Fatal("socket grant authorized an app-owned listener", err)
+		}
 	}
 }

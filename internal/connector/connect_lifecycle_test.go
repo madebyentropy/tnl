@@ -51,9 +51,9 @@ func TestConnectMetadataLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer listener.Close()
-			job := installedjobs.Job{ServiceID: "exact-approved-id", IdentityID: "identity", Name: "database", Protocol: "tcp", TrustRevision: 1, Target: listener.Addr().String()}
-			service := controlv1.ServiceSummary{Id: job.ServiceID, Name: job.Name, Protocol: "tcp", TrustRevision: 2}
-			requested := ""
+			job := installedjobs.Job{ServiceID: "svc_0123456789ABCDEFGHIJKL", IdentityID: "identity", Name: "database", Protocol: "tcp", TrustRevision: 1, Target: listener.Addr().String(), Publisher: "p-abcdefghijkl"}
+			service := controlv1.ServiceSummary{Id: job.ServiceID, Name: job.Name, Protocol: "tcp", Enabled: true, TrustRevision: 2,
+				Endpoint: &controlv1.ServiceEndpoint{Hostname: "database.example.test"}}
 			switch scenario {
 			case "tls-on-off":
 				job.Trust = &trust
@@ -62,14 +62,12 @@ func TestConnectMetadataLifecycle(t *testing.T) {
 				service.Endpoint = &controlv1.ServiceEndpoint{Hostname: "database.example.test", Port: 25443, Public: scenario == "private-to-public"}
 			case "protocol-change", "protocol-constraint":
 				service.Protocol = "postgres"
-				if scenario == "protocol-constraint" {
-					requested = "tcp"
-				}
+				job.ProtocolPinned = scenario == "protocol-constraint"
 			}
 			state := ""
 			calls, reads, readyCalls, publicationReadyCalls := 0, 0, 0, 0
 			stop := errors.New("ordinary runner failure")
-			err = runConnectorLifecycle(t.Context(), listener, job, requested, connectorLifecycle{
+			err = runConnectorLifecycle(t.Context(), listener, job, connectorLifecycle{
 				starting: func(context.Context) { state = "starting" },
 				publicationReady: func(context.Context) {
 					if state != "starting" || readyCalls != calls {
@@ -89,7 +87,7 @@ func TestConnectMetadataLifecycle(t *testing.T) {
 					return []controlv1.ServiceSummary{service}, nil
 				}),
 				listen: func(_ context.Context, next installedjobs.Job) (net.Listener, error) {
-					if next.Target != job.Target || next.ServiceID != job.ServiceID || next.IdentityID != job.IdentityID {
+					if next.Target != job.Target || next.ServiceID != job.ServiceID || next.IdentityID != job.IdentityID || next.Publisher != job.Publisher {
 						t.Fatal("refresh changed reserved listener identity")
 					}
 					return net.Listen("tcp", next.Target)

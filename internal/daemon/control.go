@@ -76,11 +76,12 @@ func newPublicAPIHandler(
 	route53Readiness func(context.Context) error,
 ) (http.Handler, error) {
 	controlConfig := controlAPIConfigFrom(cfg, httpClient)
-	catalog, err := awsstack.Load(cfg.AWSIntegrationCatalogFile)
+	catalog, err := awsstack.OfflineCatalog(controlConfig.ControlURL, cfg.AWSIntegrationCatalogFile)
 	if err != nil {
 		return nil, fmt.Errorf("load AWS integration catalog: %w", err)
 	}
 	controlConfig.AWSIntegrations = catalog
+	controlConfig.HostedAWSBuilds = cfg.AWSIntegrationCatalogFile == "" && len(catalog) != 0
 	controlConfig.StartedAt = startedAt
 	controlConfig.Metrics = metrics
 	controlConfig.Route53CredentialsReadiness = route53Readiness
@@ -88,7 +89,7 @@ func newPublicAPIHandler(
 	controlConfig.AcceptingNewWork = func() bool { return !d.draining.Load() }
 	if database != nil {
 		controlConfig.PublisherWatch = controlpublic.NewPublisherWatch(database)
-		controlConfig.DispatchMicroVM = activation.New(database).Dispatch
+		controlConfig.DispatchPublisher = activation.New().Dispatch
 	}
 	if cfg.Role == daemonconfig.RoleStandalone {
 		controlConfig.IngressReadiness = func() error { return d.readyIngress(time.Now()) }

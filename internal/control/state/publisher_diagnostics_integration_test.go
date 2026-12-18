@@ -9,7 +9,6 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/observability"
-	"github.com/madebyentropy/tnl/internal/policy/publisherprovenance"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
@@ -23,78 +22,60 @@ func TestIntegrationPublisherDiagnosticsFreshness(t *testing.T) {
 	r := appliedProjectRequest(t, d, now)
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"api": {Target: "localhost:3000"}}}
 	r = selectedProjectRequest(r, "remote")
-	project, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	project, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "remote", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+	p := host.register(t, d, r, false)
 	const audience = "https://control.example/v1/publisher-runtime"
-	const run = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	observe := func(action string, epoch int64) error {
-		proof, err := publisherproof.Sign(replica.member.PublisherIdentityID, replica.member.KeyID, publisherproof.RuntimeScope(replica.member.DeploymentID, action, run, epoch, publisherprovenance.Digest(nil)), audience, replica.private, now)
+	run := strings.Repeat("a", 32)
+	observe := func(action string, epoch int64, at time.Time) error {
+		proof, err := publisherproof.Sign(p.ID, p.KeyID, publisherproof.RuntimeScope(p.GrantID, action, run, epoch), audience, p.private, at)
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := d.PublisherRuntime(ctx, PublisherRuntimeRequest{PublisherIdentityID: replica.member.PublisherIdentityID, ScopeID: replica.member.DeploymentID, ProcessRunID: run, Action: action, Assertion: proof, Audience: audience, ExpectedEpoch: epoch, Now: now})
-		if err == nil && result.DeploymentLease != nil {
-			replica.lease = *result.DeploymentLease
-		}
+		_, err = d.PublisherRuntime(ctx, PublisherRuntimeRequest{PublisherIdentityID: p.ID, ScopeID: p.GrantID, ProcessRunID: run, Action: action, Assertion: proof, Audience: audience, ExpectedEpoch: epoch, Now: at})
 		return err
 	}
-	if err := observe("start", 0); err != nil {
+	if err := observe("start", 0, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := observe("renew", 0); !errors.Is(err, ErrPublisherRuntimeStale) {
+	if err := observe("renew", 0, now); !errors.Is(err, ErrPublisherRuntimeStale) {
 		t.Fatal("stale runtime was not rejected", err)
 	}
-	if err := d.AcknowledgeDeploymentPublisherConfiguration(ctx, replica.lease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now); err != nil {
-		t.Fatal(err)
-	}
-	read := func() DeploymentPublisherStatus {
+	read := func(revision, epoch int64, at time.Time) {
 		t.Helper()
 		status, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, "remote")
-		if err != nil || len(status.Members) != 1 {
-			t.Fatal(status, err)
+		if err != nil || status.Revision != revision || len(status.Publishers) != 1 || status.Publishers[0].Publisher == nil ||
+			*status.Publishers[0].Publisher != p.display || status.Publishers[0].State != "preparing" {
+			t.Fatal("a process observation cannot make a service ready", err)
 		}
-		return status.Members[0]
+		runtime, err := publisherRuntimeStatus(ctx, controlstatedb.New(d.pool), p.ID, at)
+		if err != nil || runtime == nil || !runtime.Active || runtime.Epoch != epoch || runtime.ProcessRunID != run ||
+			!runtime.LastSeenAt.Equal(at) || !runtime.LeaseExpiresAt.Equal(*p.ExpiresAt) {
+			t.Fatal("observation lost its epoch, receipt time or fixed process deadline", runtime, err)
+		}
 	}
-	status := read()
-	if !status.Healthy || status.CurrentRevision != 1 || status.ObservedRevision != 1 || status.AcknowledgedAt == nil || !status.AcknowledgedAt.Equal(now) || status.SnapshotAt.Before(now) || status.Runtime == nil || !status.Runtime.Active {
-		t.Fatal("fresh acknowledgement unavailable", status)
-	}
+	read(project.Revision, 1, now)
 	restartedAt := now.Add(time.Second)
-	const replacement = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	proof, err := publisherproof.Sign(replica.member.PublisherIdentityID, replica.member.KeyID, publisherproof.RuntimeScope(replica.member.DeploymentID, "start", replacement, 1, publisherprovenance.Digest(nil)), audience, replica.private, restartedAt)
-	if err != nil {
+	run = strings.Repeat("b", 32)
+	if err := observe("start", 1, restartedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.PublisherRuntime(ctx, PublisherRuntimeRequest{PublisherIdentityID: replica.member.PublisherIdentityID, ScopeID: replica.member.DeploymentID, ProcessRunID: replacement, Action: "start", Assertion: proof, Audience: audience, ExpectedEpoch: 1, Now: restartedAt}); err != nil {
-		t.Fatal(err)
-	}
-	status = read()
-	if status.Healthy || status.Runtime == nil || !status.Runtime.Active || status.AcknowledgedAt != nil {
-		t.Fatal("replacement runtime inherited its predecessor's healthy acknowledgement", status)
-	}
+	read(project.Revision, 2, restartedAt)
 	r.ExpectedRevision = project.Revision
 	r.Configuration.Settings = &DeploymentSettings{Description: "changed"}
-	if _, err := d.ApplyProjectConfiguration(ctx, r); err != nil {
+	if _, err := d.PushEnvironment(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	status = read()
-	if status.Healthy || status.CurrentRevision != 2 || status.ObservedRevision != 1 || status.AcknowledgedAt != nil {
-		t.Fatal("old acknowledgement became current", status)
+	read(project.Revision+1, 2, restartedAt)
+	if err := observe("renew", 2, *p.ExpiresAt); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("observation renewed an expired registration", err)
 	}
-	if _, err := d.pool.Exec(ctx, `UPDATE control.publisher_runtimes SET lease_expires_at=$2 WHERE publisher_identity_id=$1`, replica.member.PublisherIdentityID, restartedAt.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	// inspect at an expired deadline using the state reader's explicit clock.
-	status.Runtime, err = publisherRuntimeStatus(ctx, controlstatedb.New(d.pool), replica.member.PublisherIdentityID, restartedAt.Add(2*time.Second))
-	if err != nil || status.Runtime.Active || !status.Runtime.LastSeenAt.Equal(restartedAt) {
-		t.Fatal("expired runtime retained readiness or changed last seen", status.Runtime, err)
+	status, err := publisherRuntimeStatus(ctx, controlstatedb.New(d.pool), p.ID, *p.ExpiresAt)
+	if err != nil || status == nil || status.Active || !status.LastSeenAt.Equal(restartedAt) {
+		t.Fatal("expired runtime retained readiness or changed last seen", status, err)
 	}
 	w := httptest.NewRecorder()
 	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))

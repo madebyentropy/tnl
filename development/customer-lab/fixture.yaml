@@ -1,6 +1,20 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Private, disposable tnl customer-lab control, relays and PostgreSQL
 Parameters:
+  Samples:
+    Type: Number
+    Default: 0
+  ActivationSamples:
+    Type: Number
+    Default: 0
+  Warm:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  PublisherCPU:
+    Type: String
+    Default: "256"
+    AllowedValues: ["256", "512", "1024"]
   Image:
     Type: String
     AllowedPattern: "[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/[a-z0-9-]+@sha256:[0-9a-f]{64}"
@@ -9,6 +23,12 @@ Parameters:
   Run:
     Type: String
     AllowedPattern: "[a-z0-9]{6,12}"
+  ZoneId:
+    Type: String
+    Description: Availability Zone ID supporting ARM64 Fargate
+    AllowedPattern: "[a-z0-9]+-az[0-9]+"
+Conditions:
+  MeasureECS: !Not [!Equals [!Ref Samples, "0"]]
 Resources:
   Network:
     Type: AWS::EC2::VPC
@@ -20,6 +40,7 @@ Resources:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref Network
+      AvailabilityZoneId: !Ref ZoneId
       CidrBlock: 10.84.0.0/24
   Internet:
     Type: AWS::EC2::InternetGateway
@@ -79,6 +100,10 @@ Resources:
           ToPort: 5432
           SourceSecurityGroupId: !Ref Clients
         - IpProtocol: tcp
+          FromPort: 8443
+          ToPort: 8443
+          SourceSecurityGroupId: !Ref Clients
+        - IpProtocol: tcp
           FromPort: 9444
           ToPort: 9445
           SourceSecurityGroupId: !Ref Clients
@@ -132,12 +157,20 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: lambda:InvokeFunction
-                Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:tnl-vm-${Run}-Launcher-*"
+                Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:tnl-ecs-${Run}-Launcher-*"
               - Effect: Allow
-                Action: [ecs:UpdateService, ecs:DescribeServices]
+                Action: [ecs:UpdateService, ecs:DescribeServices, ecs:ListServiceDeployments]
                 Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/tnl-ecs-${Run}/tnl-ecs-${Run}"
               - Effect: Allow
-                Action: s3:PutObject
+                Action: ecs:StopServiceDeployment
+                Resource:
+                  - !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/tnl-ecs-${Run}/tnl-ecs-${Run}"
+                  - !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service-deployment/tnl-ecs-${Run}/tnl-ecs-${Run}/*"
+              - Effect: Allow
+                Action: [ecs:GetTaskProtection, ecs:DescribeTasks]
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task/tnl-ecs-${Run}/*"
+              - Effect: Allow
+                Action: [s3:PutObject, s3:GetObjectTagging, s3:PutObjectTagging]
                 Resource: !Sub "arn:aws:s3:::${Artifacts}/fixture/${Run}.json"
   Test:
     Type: AWS::ECS::TaskDefinition
@@ -145,8 +178,8 @@ Resources:
       RuntimePlatform: { CpuArchitecture: ARM64, OperatingSystemFamily: LINUX }
       RequiresCompatibilities: [FARGATE]
       NetworkMode: awsvpc
-      Cpu: "1024"
-      Memory: "2048"
+      Cpu: !If [MeasureECS, "2048", "1024"]
+      Memory: !If [MeasureECS, "4096", "2048"]
       TaskRoleArn: !GetAtt Fixture.Arn
       ExecutionRoleArn: !GetAtt Pull.Arn
       Volumes:
@@ -206,12 +239,16 @@ Resources:
           Command:
             - -test.v
             - -test.run=^TestIntegrationAWSPostgres$
-            - -test.timeout=35m
+            - -test.timeout=55m
             - -tnl-test-tier=customer-lab
             - -tnl-test-postgres-url=postgres://postgres@localhost/postgres?host=/var/run/postgresql&sslmode=disable
             - !Sub "-tnl-lab-run=${Run}"
             - !Sub "-tnl-lab-bucket=${Artifacts}"
             - !Sub "-tnl-lab-account=${AWS::AccountId}"
+            - !Sub "-tnl-lab-ecs-samples=${Samples}"
+            - !Sub "-tnl-lab-activation-samples=${ActivationSamples}"
+            - !Sub "-tnl-lab-warm=${Warm}"
+            - !Sub "-tnl-lab-ecs-cpu=${PublisherCPU}"
           LogConfiguration:
             LogDriver: awslogs
             Options:

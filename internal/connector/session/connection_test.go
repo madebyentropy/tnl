@@ -182,6 +182,53 @@ func TestSessionTLSRejectsWrongHostname(t *testing.T) {
 	_ = s.Close()
 }
 
+func TestVerifyMySQLVisitorTLSWithoutLogin(t *testing.T) {
+	certificate, roots := sessionCertificate(t)
+	s, server := testSessionConn(t, "mysql", roots)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if err := server.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer close(s.done)
+		greeting := []byte("\x00\x00\x00\x00\x0a8.4\x00")
+		greeting = append(greeting, make([]byte, 4+8+1)...)
+		greeting = binary.LittleEndian.AppendUint16(greeting, targettransport.MySQLClientProtocol41|targettransport.MySQLClientSSL)
+		greeting = append(greeting, 45)
+		greeting = append(greeting, make([]byte, 15)...)
+		greeting[0] = byte(len(greeting) - 4)
+		if _, err := server.Write(greeting); err != nil {
+			done <- err
+			return
+		}
+		request, err := targettransport.ReadMySQLPacket(server, 32)
+		if err != nil || !bytes.Equal(request, mysqlSSLRequest()) {
+			done <- errors.New("expected only a MySQL SSLRequest before TLS")
+			return
+		}
+		secured := tls.Server(server, &tls.Config{Certificates: []tls.Certificate{certificate}})
+		if err := secured.HandshakeContext(ctx); err != nil {
+			done <- err
+			return
+		}
+		if n, err := secured.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+			done <- errors.New("expected close without a MySQL login")
+			return
+		}
+		done <- nil
+	}()
+	if err := s.verifyTLS(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.raw.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSessionPipeHalfCloseKeepsResponseDirection(t *testing.T) {
 	left, right := newPipe()
 	defer left.Close()

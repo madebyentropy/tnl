@@ -37,7 +37,7 @@ func (c *handoffControl) RenewConnectorPeerPair(ctx context.Context, service str
 }
 
 func TestHandoffWithoutReplacementKeepsAdmittedStream(t *testing.T) {
-	for _, name := range []string{"failed selection", "pinned publisher"} {
+	for _, name := range []string{"failed selection", "pinned publisher", "pinned display ID"} {
 		transporttest.RunSimulated(t, name, func(t *testing.T) {
 			f := newSimulatedConnectorFixture(t, "quic", nil)
 			ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
@@ -51,7 +51,11 @@ func TestHandoffWithoutReplacementKeepsAdmittedStream(t *testing.T) {
 				return ctx
 			}
 			want, selections := c.failure, int32(2)
-			if name == "pinned publisher" {
+			switch name {
+			case "pinned display ID":
+				f.run.Pinned = true
+				want, selections = errWithdrawn, 1
+			case "pinned publisher":
 				cfg.PublisherIdentityID = f.run.PairReady.PublisherIdentityId
 				want, selections = errWithdrawn, 1
 				other := cfg

@@ -4,15 +4,56 @@ import (
 	"crypto/rand"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
+
+func TestIntegrationPublisherAllocationSimpleTeamName(t *testing.T) {
+	d, now, owner, team := newAuthorityTeam(t)
+	d.managedURLMode = naming.ManagedURLModeSimple
+	ctx := t.Context()
+	members, err := d.ListTeamMemberships(ctx, owner, team.ID)
+	if err != nil || len(members) != 1 {
+		t.Fatal("missing owner", err)
+	}
+	domain, err := controlstatedb.New(d.pool).FindManagedDomain(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := serviceTestAuthority{TeamID: team.ID, ActingIdentityID: owner, DomainID: domain.ID}
+	enrollment := publisherEnrollment(t, d, actor, PublisherScope{TeamID: team.ID, Kind: "namespace", DomainID: domain.ID}, now)
+	public, _, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := d.RedeemPublisherEnrollment(ctx, enrollment.Key, public, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := AllocateServiceRequest{Invocation: mustOpaqueID(t, opaqueid.InvocationPrefix), Configuration: ProjectServiceConfiguration{Target: "localhost:3000"}}
+	service, err := d.AllocatePublisherService(ctx, publisher, request, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns := members[0].MemberSlug + "." + team.DisplayName + "." + domain.CanonicalDomain
+	if publisher.Scope.Namespace != ns || !strings.HasSuffix(service.Endpoint.Hostname, "."+ns) {
+		t.Fatal("allocation escaped the member's namespace")
+	}
+	if _, err := d.pool.Exec(ctx, `UPDATE control.teams SET display_name='renamed' WHERE id=$1`, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AllocatePublisherService(ctx, publisher, request, now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("reused a grant under the old team name", err)
+	}
+}
 
 func TestIntegrationPublisherAllocationIntentAndLease(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "allocation_intent")
@@ -96,10 +137,10 @@ func TestIntegrationPublisherAllocationIntentAndLease(t *testing.T) {
 
 func TestIntegrationConnectorOnlyPublisherAllocationDoesNotQueueEndpointDNS(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
-	_, _, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "restricted")
-	request := f.allocation(t, access)
+	access := f.namespace(t)
+	request := temporaryRequest(t)
 	request.Configuration.Public = new(false)
-	saved, err := f.d.AllocateDeploymentPublication(t.Context(), request)
+	saved, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now)
 	if err != nil || saved.Endpoint == nil || saved.Endpoint.Public || saved.Endpoint.Port != 443 {
 		t.Fatal("private allocation did not preserve its logical HTTP endpoint", err)
 	}
@@ -110,12 +151,12 @@ func TestIntegrationConnectorOnlyPublisherAllocationDoesNotQueueEndpointDNS(t *t
 	if err != nil || public || automation || state != "unmanaged" {
 		t.Fatal("private allocation enabled public endpoint DNS", err)
 	}
-	retry, err := f.d.AllocateDeploymentPublication(t.Context(), request)
+	retry, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now)
 	if err != nil || !reflect.DeepEqual(saved, retry) {
 		t.Fatal("private allocation retry changed the service or exposure", err)
 	}
 	request.Configuration.Public = nil
-	if _, err := f.d.AllocateDeploymentPublication(t.Context(), request); !errors.Is(err, ErrServiceConflict) {
+	if _, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now); !errors.Is(err, ErrServiceConflict) {
 		t.Fatal("retry could change private allocation to public", err)
 	}
 	if err := f.d.DeletePublisherService(t.Context(), access.PublisherIdentity, saved.ID, f.now); err != nil {
@@ -125,14 +166,15 @@ func TestIntegrationConnectorOnlyPublisherAllocationDoesNotQueueEndpointDNS(t *t
 
 func TestIntegrationDeploymentAllocationFixedExpiryAndCurrentApproval(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
-	_, _, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "anonymous")
-	request := f.allocation(t, access)
+	access := f.namespace(t)
+	app := f.host.access(t, f.d, f.project, true)
+	request := temporaryRequest(t)
 	if _, err := f.d.pool.Exec(t.Context(), `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, access.GrantID, f.now.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	deadline := f.now.Add(15*time.Minute + 137*time.Nanosecond)
 	request.ExpiresAt = &deadline
-	service, err := f.d.AllocateDeploymentPublication(t.Context(), request)
+	service, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now)
 	if err != nil || service.ExpiresAt == nil || !service.ExpiresAt.Before(deadline) {
 		t.Fatal("caller deadline was not clipped to the parent grant", err)
 	}
@@ -140,34 +182,34 @@ func TestIntegrationDeploymentAllocationFixedExpiryAndCurrentApproval(t *testing
 	if _, err := f.d.pool.Exec(t.Context(), `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, access.GrantID, deadline.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	again, err := f.d.AllocateDeploymentPublication(t.Context(), request)
+	again, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now)
 	if err != nil || again.ExpiresAt == nil || !again.ExpiresAt.Equal(captured) {
 		t.Fatal("retry extended a captured fixed deadline", err)
 	}
 	changed := request
 	changed.ExpiresAt = nil
-	if _, err := f.d.AllocateDeploymentPublication(t.Context(), changed); !errors.Is(err, ErrServiceConflict) {
+	if _, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, changed, f.now); !errors.Is(err, ErrServiceConflict) {
 		t.Fatal("retry changed its requested fixed deadline", err)
 	}
-	anonymous := f.allocation(t, access)
+	anonymous := temporaryRequest(t)
 	anonymous.Configuration.HTTP = &config.HTTPService{Access: &config.Access{Mode: "anonymous"}}
-	public, err := f.d.AllocateDeploymentPublication(t.Context(), anonymous)
+	public, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, anonymous, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.d.pool.Exec(t.Context(), `UPDATE control.deployment_management_grants SET temporary_publication='restricted' WHERE grant_id=$1`, access.GrantID); err != nil {
+	if _, err := f.d.pool.Exec(t.Context(), `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, access.GrantID, f.now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.d.GetServiceForPublisher(t.Context(), public.ID, access.PublisherIdentity, f.now); err == nil {
-		t.Fatal("anonymous allocation survived restricted current approval")
+		t.Fatal("anonymous allocation survived namespace revocation")
 	}
 	if err := f.d.DeletePublisherService(t.Context(), access.PublisherIdentity, public.ID, f.now); err == nil {
 		t.Fatal("publisher deleted without current required temporary approval")
 	}
-	if _, err := f.d.GetServiceForPublisher(t.Context(), service.ID, access.PublisherIdentity, f.now); err != nil {
-		t.Fatal("restricted allocation depended on anonymous approval", err)
+	if _, err := f.d.GetServiceForPublisher(t.Context(), service.ID, access.PublisherIdentity, f.now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("restricted allocation survived namespace revocation", err)
 	}
-	if _, err := f.d.GetDeploymentPublication(t.Context(), f.scope(access), "production", "web", f.now); err != nil {
+	if _, err := f.d.GetServiceForPublisher(t.Context(), f.production.Services["web"].ID, app.PublisherIdentity, f.now); err != nil {
 		t.Fatal("temporary approval changed independent named approval", err)
 	}
 }

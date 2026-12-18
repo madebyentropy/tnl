@@ -2,7 +2,6 @@ package state
 
 import (
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -14,42 +13,43 @@ func TestIntegrationDeploymentIdentityVerificationPreservesLease(t *testing.T) {
 	r := appliedProjectRequest(t, d, now)
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(t.Context(), r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
+	p := host.register(t, d, r, false)
+	check := func(at time.Time, name string) PublisherAccess {
+		t.Helper()
+		proof, err := publisherproof.Sign(p.ID, p.KeyID, p.GrantID, publisherTestAudience, p.private, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exchange := func() (PublisherAccess, error) {
+			return d.ExchangePublisherAssertion(t.Context(), p.ID, p.GrantID, publisherTestAudience, proof, "", at)
+		}
+		access, err := exchange()
+		if err != nil || access.ID != p.ID || access.KeyID != p.KeyID || access.GrantID != p.GrantID || access.Until.After(*p.ExpiresAt) {
+			t.Fatal("assertion changed publisher identity or extended its lease", err)
+		}
+		if _, err := exchange(); !errors.Is(err, ErrPublisherIdentity) {
+			t.Fatal("verification replay accepted", err)
+		}
+		env, err := d.AssignedEnvironment(t.Context(), access.Token, at)
+		if err != nil || env.AssignmentID != applied.AssignmentID || env.Name != name || env.EnvironmentID != applied.Deployments[0].ID {
+			t.Fatal("verification lost exact environment assignment", err)
+		}
+		return access
 	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	const audience = "https://control.example/v1/deployment-runtime/verify"
-	proof, err := publisherproof.Sign(replica.member.PublisherIdentityID, replica.member.KeyID, replica.member.DeploymentID, audience, replica.private, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verified, err := d.VerifyDeploymentIdentity(t.Context(), replica.member.PublisherIdentityID, replica.member.DeploymentID, proof, audience, now)
-	if err != nil || verified.Member != replica.member || !slices.Equal(verified.DeploymentNames, []string{"production"}) {
-		t.Fatal("verification lost exact deployment membership", err)
-	}
-	if _, err := d.VerifyDeploymentIdentity(t.Context(), replica.member.PublisherIdentityID, replica.member.DeploymentID, proof, audience, now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("verification replay accepted", err)
-	}
-	if _, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now); err != nil {
-		t.Fatal("identity preflight invalidated the running publisher lease", err)
-	}
+	original := check(now, "production")
 	if _, err := d.RenameDeployment(t.Context(), r.TeamID, r.ProjectKey, "production", "live", r.ActorID, applied.Revision, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	proof, err = publisherproof.Sign(replica.member.PublisherIdentityID, replica.member.KeyID, replica.member.DeploymentID, audience, replica.private, now.Add(time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
-	verified, err = d.VerifyDeploymentIdentity(t.Context(), replica.member.PublisherIdentityID, replica.member.DeploymentID, proof, audience, now.Add(time.Second))
-	if err != nil || verified.Member.DeploymentID != replica.member.DeploymentID || verified.Member.DeploymentName != "live" || !slices.Equal(verified.DeploymentNames, []string{"live", "production"}) {
-		t.Fatal("verification did not return authoritative historical selectors", err)
-	}
-	if _, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now.Add(time.Second)); err != nil {
+	check(now.Add(time.Second), "live")
+	if env, err := d.AssignedEnvironment(t.Context(), original.Token, now.Add(time.Second)); err != nil || env.Name != "live" || env.AssignmentID != applied.AssignmentID {
 		t.Fatal("renamed identity verification invalidated the current lease", err)
+	}
+	if _, err := d.AssignedEnvironment(t.Context(), original.Token, *p.ExpiresAt); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("assertion extended the process deadline", err)
 	}
 }

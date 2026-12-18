@@ -9,7 +9,7 @@ import (
 )
 
 func TestIntegrationServiceConfigurationBatchKeepsCanonicalOwners(t *testing.T) {
-	d, now, project, applied, remote := serviceReleaseProject(t, "http", false)
+	d, now, project, applied, remote, _ := serviceReleaseProject(t, "http", false)
 	ctx := t.Context()
 	project.ExpectedRevision = applied.Revision
 	project.ServiceDeclarations["worker"] = "http"

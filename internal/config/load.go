@@ -25,6 +25,14 @@ func LoadDocument(path string) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
+	return ParseDocument(path, data)
+}
+
+// ParseDocument validates an edit before it replaces the selected file.
+func ParseDocument(path string, data []byte) (Document, error) {
+	if len(data) > MaxDocumentBytes {
+		return Document{}, fmt.Errorf("load config %s: configuration is too large", path)
+	}
 	if !utf8.Valid(data) {
 		return Document{}, fmt.Errorf("load config %s: configuration is not valid UTF-8", path)
 	}
@@ -39,6 +47,9 @@ func LoadDocument(path string) (Document, error) {
 			return Document{}, fmt.Errorf("load config %s: %w", path, err)
 		}
 		if err := json.Unmarshal(data, &document, json.RejectUnknownMembers(true)); err != nil {
+			if field, ok := errors.AsType[*json.SemanticError](err); ok && field.GoType == reflect.TypeFor[Binding]() && field.JSONPointer.LastToken() == "ssh" {
+				return Document{}, fmt.Errorf("load config %s: %w", path, ErrSSHProtocol)
+			}
 			return Document{}, fmt.Errorf("load config %s: %w", path, err)
 		}
 	case ".yml", ".yaml":

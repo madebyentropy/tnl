@@ -24,8 +24,8 @@ const (
 	OpPublisherRuntimeRenew
 	OpPublisherRuntimeStop
 	OpPublisherRuntimeInvalid
-	OpRedeemDeploymentPublisherEnrollment
-	OpRevokeDeploymentPublisher
+	OpRegisterIntegrationPublisher
+	OpRenewIntegrationPublisher
 	OpRevokePublisherIdentity
 	OpIngressRegister
 	OpIngressFetchSnapshot
@@ -60,7 +60,7 @@ var serverOperations = []operationName{
 	"ClaimPublisherConnection", "MarkPublisherConnectionReady", "company.authorize_session",
 	"oidc.verify", "oidc.discovery", "oidc.redeem", "publisher_runtime.inspect",
 	"publisher_runtime.start", "publisher_runtime.renew", "publisher_runtime.stop", "publisher_runtime.invalid",
-	"RedeemDeploymentPublisherEnrollment", "RevokeDeploymentPublisher", "RevokePublisherIdentity",
+	"RegisterIntegrationPublisher", "RenewIntegrationPublisher", "RevokePublisherIdentity",
 	"IngressRegister", "IngressFetchSnapshot", "IngressFetchEvents", "IngressRenewLease",
 	"IngressApplySnapshot", "IngressApplyEvents", "IngressRelayConnect", "IngressForwardingAck",
 	"IngressForwardingCleanup", "IngressBackendAttempt", "IngressBackendCleanup", "IngressFallback",

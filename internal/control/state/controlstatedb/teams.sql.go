@@ -2036,17 +2036,26 @@ func (q *Queries) TeamMembershipIdentityExists(ctx context.Context, arg TeamMemb
 
 const teamSharedNameInUse = `-- name: TeamSharedNameInUse :one
 SELECT EXISTS (
-    SELECT 1 FROM control.service_endpoints AS endpoint
-    JOIN control.services AS service ON service.id = endpoint.service_id
-    JOIN control.domains AS domain ON domain.id = endpoint.domain_id
-    JOIN control.teams AS team ON team.id = service.team_id
+    SELECT 1 FROM (
+        SELECT endpoint.hostname, endpoint.domain_id, service.team_id
+        FROM control.service_endpoints AS endpoint
+        JOIN control.services AS service ON service.id = endpoint.service_id
+        WHERE service.team_id = $1
+          AND service.deleted_at IS NULL AND endpoint.retired_at IS NULL
+        UNION ALL
+        SELECT claim.namespace, claim.domain_id, deployment.team_id
+        FROM control.service_namespace_claims AS claim
+        JOIN control.deployments AS deployment ON deployment.id = claim.deployment_id
+        WHERE deployment.team_id = $1
+          AND (claim.retired_at IS NULL OR NOT control.service_namespace_reusable(claim.namespace, CURRENT_TIMESTAMP))
+    ) AS owned
+    JOIN control.domains AS domain ON domain.id = owned.domain_id
+    JOIN control.teams AS team ON team.id = owned.team_id
     CROSS JOIN LATERAL (SELECT CASE domain.kind
         WHEN 'managed' THEN team.managed_label || '.' || domain.canonical_domain
         ELSE domain.canonical_domain END AS team_suffix) AS suffix
-    WHERE service.team_id = $1
-      AND service.deleted_at IS NULL AND endpoint.retired_at IS NULL
-      AND (endpoint.hostname = $2::text || '.' || suffix.team_suffix
-        OR endpoint.hostname LIKE '%.' || $2::text || '.' || suffix.team_suffix)
+    WHERE owned.hostname = $2::text || '.' || suffix.team_suffix
+       OR owned.hostname LIKE '%.' || $2::text || '.' || suffix.team_suffix
 )
 `
 
@@ -2055,6 +2064,7 @@ type TeamSharedNameInUseParams struct {
 	Label  string
 }
 
+// an environment reserves its namespace even before it has any services.
 func (q *Queries) TeamSharedNameInUse(ctx context.Context, arg TeamSharedNameInUseParams) (bool, error) {
 	row := q.db.QueryRow(ctx, teamSharedNameInUse, arg.TeamID, arg.Label)
 	var exists bool

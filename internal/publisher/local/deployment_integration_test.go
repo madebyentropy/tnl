@@ -3,8 +3,6 @@ package local
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,15 +10,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/madebyentropy/tnl/internal/client/auth"
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
+	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
-	"github.com/madebyentropy/tnl/internal/config"
 	controlauthority "github.com/madebyentropy/tnl/internal/control/api/authority"
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
@@ -28,16 +26,26 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/inspection"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/publisher/adhoc"
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
+
+type invocationDiscovery struct {
+	available *bool
+	failure   error
+}
+
+func (d invocationDiscovery) Discovery(context.Context) (controlv1.ControlDiscovery, error) {
+	return controlv1.ControlDiscovery{BrowserLoginAvailable: d.available}, d.failure
+}
 
 func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
@@ -66,25 +74,17 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			t.Fatal(err)
 		}
 	}
-	applied, err := d.ApplyProjectConfiguration(ctx, controlstate.ApplyProjectConfigurationRequest{
-		TeamID: team, ActorID: actor, ProjectKey: "shop", SourceFingerprint: strings.Repeat("a", 64),
-		Deployment: "production", ServiceDeclarations: map[string]string{"web": "http"},
-		Configuration: controlstate.ProjectConfiguration{Settings: &controlstate.DeploymentSettings{}, Services: map[string]controlstate.ProjectServiceConfiguration{
-			"web": {Target: "app", Public: new(true), HTTP: &config.HTTPService{
-				Access: &config.Access{Mode: "anonymous"},
-				Limits: &config.WorkLimits{Total: new(10)},
-			}},
-		}}, Now: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := controlpublic.NewHandler(controlpublic.Config{ManagedURLMode: naming.ManagedURLModeSimple, DNSAutomation: true}, controlpublic.DatabaseStores(d), d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	remote := httptest.NewTLSServer(h)
+	mux := http.NewServeMux()
+	remote := httptest.NewTLSServer(mux)
 	t.Cleanup(remote.Close)
+	h, err := controlpublic.NewHandler(controlpublic.Config{
+		ControlURL: remote.URL, ManagedDomain: "example.test", ManagedURLMode: naming.ManagedURLModeSimple,
+		DNSAutomation: true, OIDCIssuer: "https://identity.fixture.test",
+	}, controlpublic.DatabaseStores(d), d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.Handle("/", h)
 	if _, err = controlauthority.Register(h, controlauthority.Config{ControlURL: remote.URL}, d); err != nil {
 		t.Fatal(err)
 	}
@@ -99,34 +99,65 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		return original.RoundTrip(r)
 	})).Transport
 	t.Cleanup(func() { http.DefaultTransport = original })
-	public, private, err := publisherproof.GenerateKey(rand.Reader)
+	owner, err := clientcontrol.New(remote.URL, remote.Client(), session.AccessToken)
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := controlv1.NewClientWithResponses(remote.URL, controlv1.WithHTTPClient(remote.Client()))
+	host := deployment.Host{StateDir: filepath.Join(t.TempDir(), "host"), Name: "office", HTTPClient: remote.Client()}
+	pair, err := host.Pair(ctx, remote.URL, team, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	registration := controlv1.RegisterDeploymentCredentialRequest{
-		Name: "application", PublicKey: base64.RawURLEncoding.EncodeToString(public),
-		DeploymentIds: new([]string{applied.Deployments[0].ID}), ExpiresIn: 600,
+	if _, err := d.ApproveIntegration(ctx, team, actor, pair.Setup.Reference, time.Now()); err != nil {
+		t.Fatal(err)
 	}
-	registration.Permissions.Publish = &controlv1.DeploymentPublishSelection{
-		Services: new(controlv1.DeploymentCredentialServiceSelection{"web"}), Temporary: new(controlv1.TemporaryPublicationRestricted),
-	}
-	response, err := api.RegisterDeploymentCredentialWithResponse(ctx, "shop", &controlv1.RegisterDeploymentCredentialParams{TeamId: team, IdempotencyKey: "registration"}, registration, func(_ context.Context, r *http.Request) error {
-		r.Header.Set("Authorization", "Bearer "+session.AccessToken.String())
-		return nil
+	mode := controlv1.Anonymous
+	applied, err := owner.ApplyProjectConfiguration(ctx, "shop", controlv1.ApplyProjectConfigurationRequest{
+		TeamId: team, Deployment: "production", Via: &pair.Name,
+		Source:              &controlv1.GitProjectSource{GitOrigin: "https://example.test/shop.git", ConfigurationPath: "tnl.yml"},
+		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"web": controlv1.ServiceProtocolHTTP},
+		Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{
+			"web": {Target: "app", Protocol: new(controlv1.ServiceProtocolHTTP), Public: new(true), Http: &controlv1.ProjectServiceHTTP{
+				Access: &controlv1.ProjectHTTPAccess{Mode: &mode},
+				Limits: &controlv1.ProjectHTTPApplicationLimits{Total: new(10)},
+			}},
+		}},
 	})
-	if err != nil || response.JSON201 == nil {
-		t.Fatal("register app publication", response, err)
+	if err != nil || applied.AssignmentId == nil {
+		t.Fatal("assign app", err)
 	}
-	credential := auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: remote.URL, Team: "acme", Approval: *response.JSON201, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
-	token, err := credential.Encode()
+	runtime, err := host.Runtime(ctx, deployment.HostCertificates{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _ := testAppRuntimeWorkers(t, true)
+	lifetime, stop := context.WithCancel(ctx)
+	paired, done := make(chan *deployment.AppPublisher), make(chan error, 1)
+	go func() {
+		done <- runtime.ServeApps(lifetime, session.Identity.Memberships[0].TeamDisplayName+"/shop", "production", func(ctx context.Context, apps *deployment.AppPublisher) error {
+			select {
+			case paired <- apps:
+				<-ctx.Done()
+			case <-ctx.Done():
+			}
+			return nil
+		})
+	}()
+	var apps *deployment.AppPublisher
+	select {
+	case apps = <-paired:
+	case err := <-done:
+		stop()
+		t.Fatal("open app publisher", err)
+	case <-time.After(10 * time.Second):
+		stop()
+		t.Fatal("open app publisher timed out", <-done)
+	}
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 	type publication struct {
 		config      publisherservice.RunConfig
 		saved       controlv1.Service
@@ -135,80 +166,99 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 	}
 	configured := make(chan publisherservice.RunConfig, 1)
 	ready := make(chan publication, 2)
-	a.AttachPublication = func(_ context.Context, _ publisherapp.Service, cfg *publisherservice.RunConfig) error {
-		configured <- *cfg
-		return nil
-	}
-	// use actual signed service preparation, start, policy and close operations.
-	// only relay sockets/certificate readiness are simulated in this registration
-	// boundary; the fixture-backed routine test exercises the real HTTP publisher.
-	configure := a.workers.Configure
-	a.workers.Configure = func(ctx context.Context, service publisherapp.Service) (publisherapp.Configuration, error) {
-		configuration, err := configure(ctx, service)
-		if err != nil {
-			return configuration, err
+	newOwner := func(t *testing.T, sdk *sdkPublisher) *appRuntime {
+		t.Helper()
+		a, _ := testAppRuntimeWorkers(t, true)
+		a.sdkPublisher = sdk
+		if sdk == nil {
+			if err := controltest.SaveSession(t.Context(), a.state, remote.URL, session); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.state.SaveServer(t.Context(), remote.URL); err != nil {
+				t.Fatal(err)
+			}
 		}
-		cfg := <-configured
-		configuration.Service.Run = func(ctx context.Context, _ *clientstate.Tunnel, observe func(uint64, bool) error, _ inspection.Observer) (result error) {
-			access, err := cfg.Access(ctx)
-			if err != nil {
-				return err
-			}
-			saved, err := cfg.Control.GetPublisherService(ctx, cfg.ServiceID, access)
-			if err != nil {
-				return err
-			}
-			key, err := opaqueid.New(opaqueid.IdempotencyPrefix)
-			if err != nil {
-				return err
-			}
-			prepared, err := cfg.Control.PrepareServiceRun(ctx, cfg.ServiceID, key, access, publisheridentity.ServiceDeclaration(saved))
-			if err != nil {
-				return err
-			}
-			setup, err := cfg.Control.StartServiceRun(ctx, cfg.ServiceID, prepared.ServiceRunId, access, prepared.RunNumber)
-			if err != nil {
-				return err
-			}
-			defer func() {
-				finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				defer cancel()
-				result = errors.Join(result, cfg.Control.CloseServiceRun(finish, cfg.ServiceID, setup.ServiceRunId, credentials.ServiceRunToken(setup.RunToken)))
-			}()
-			policy, err := d.ReadPublisherVisitorPolicy(ctx, visitorscope.Scope{Kind: visitorscope.Service, ID: saved.Id}, setup.ServiceRunId, setup.RunNumber, setup.RunToken, 0, time.Now())
-			if err != nil {
-				return err
-			}
-			for _, routable := range []bool{false, true} {
-				if err := observe(uint64(prepared.RunNumber), routable); err != nil {
-					return err
-				}
-			}
-			ready <- publication{cfg, saved, policy.Policy, prepared}
-			<-ctx.Done()
+		a.AttachPublication = func(_ context.Context, _ publisherapp.Service, cfg *publisherservice.RunConfig) error {
+			configured <- *cfg
 			return nil
 		}
-		return configuration, nil
+		// use actual signed service preparation, start, policy and close operations.
+		// only relay sockets/certificate readiness are simulated in this registration
+		// boundary; the fixture-backed routine test exercises the real HTTP publisher.
+		configure := a.workers.Configure
+		a.workers.Configure = func(ctx context.Context, service publisherapp.Service) (publisherapp.Configuration, error) {
+			configuration, err := configure(ctx, service)
+			if err != nil {
+				return configuration, err
+			}
+			cfg := <-configured
+			configuration.Service.Run = func(ctx context.Context, _ *clientstate.Tunnel, observe func(uint64, bool) error, _ inspection.Observer) (result error) {
+				access, err := cfg.Access(ctx)
+				if err != nil {
+					return err
+				}
+				saved, err := cfg.Control.GetPublisherService(ctx, cfg.ServiceID, access)
+				if err != nil {
+					return err
+				}
+				key, err := opaqueid.New(opaqueid.IdempotencyPrefix)
+				if err != nil {
+					return err
+				}
+				prepared, err := cfg.Control.PrepareServiceRun(ctx, cfg.ServiceID, key, access, publisheridentity.ServiceDeclaration(saved))
+				if err != nil {
+					return err
+				}
+				setup, err := cfg.Control.StartServiceRun(ctx, cfg.ServiceID, prepared.ServiceRunId, access, prepared.RunNumber)
+				if err != nil {
+					return err
+				}
+				defer func() {
+					finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					defer cancel()
+					result = errors.Join(result, cfg.Control.CloseServiceRun(finish, cfg.ServiceID, setup.ServiceRunId, credentials.ServiceRunToken(setup.RunToken)))
+				}()
+				policy, err := d.ReadPublisherVisitorPolicy(ctx, visitorscope.Scope{Kind: visitorscope.Service, ID: saved.Id}, setup.ServiceRunId, setup.RunNumber, setup.RunToken, 0, time.Now())
+				if err != nil {
+					return err
+				}
+				for _, routable := range []bool{false, true} {
+					if err := observe(uint64(prepared.RunNumber), routable); err != nil {
+						return err
+					}
+				}
+				ready <- publication{cfg, saved, policy.Policy, prepared}
+				<-ctx.Done()
+				return nil
+			}
+			return configuration, nil
+		}
+		return a
 	}
+	a := newOwner(t, nil)
+	app := newOwner(t, &sdkPublisher{apps: apps, discovery: runtime.Control})
 	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "app still running") }))
 	t.Cleanup(listener.Close)
 	for _, named := range []bool{true, false} {
+		selected := a
+		if named {
+			selected = app
+		}
 		invocation, err := opaqueid.New(opaqueid.InvocationPrefix)
 		if err != nil {
 			t.Fatal(err)
 		}
-		endpoint, err := a.capabilities.Issue(publisherprotocol.CapabilityRequest{Scope: "invocation", InvocationId: &invocation})
+		endpoint, err := selected.capabilities.Issue(publisherprotocol.CapabilityRequest{Scope: "invocation", InvocationId: &invocation})
 		if err != nil {
 			t.Fatal(err)
 		}
-		selection := map[string]any{"project": "acme/shop", "name": "production", "credential": token}
+		body := map[string]any{"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef", "pid": os.Getpid(), "target": listener.URL}
 		if named {
-			selection["service"] = "web"
+			body["assigned_service"] = "web"
 		}
-		body := map[string]any{"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef", "pid": os.Getpid(), "target": listener.URL, "deployment": selection}
 		var registered publisherprotocol.Registration
 		if err = publisherprotocol.Call(ctx, endpoint, "POST", "/v1/publications/register", body, &registered); err != nil {
-			t.Fatal(err)
+			t.Fatalf("register named=%t: %v", named, err)
 		}
 		var published publication
 		select {
@@ -219,15 +269,15 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		cfg, saved := published.config, published.saved
 		if saved.Ephemeral == named || cfg.Target != strings.TrimPrefix(listener.URL, "http://") || cfg.ServiceID != saved.Id ||
 			published.policy.Anonymous != named || named && (saved.HttpLimits == nil || saved.HttpLimits.Total == nil || *saved.HttpLimits.Total != 10) ||
-			cfg.PublisherIdentityID != credential.Approval.ClientId || cfg.PublisherGrantID != credential.Approval.GrantId || cfg.PublisherKeyID != credential.Approval.KeyId ||
-			published.preparation.PublisherIdentityId != credential.Approval.ClientId || published.preparation.PublisherGrantId != credential.Approval.GrantId || published.preparation.PublisherKeyId != credential.Approval.KeyId {
+			cfg.PublisherIdentityID == "" || cfg.PublisherGrantID == "" || cfg.PublisherKeyID == "" ||
+			published.preparation.PublisherIdentityId != cfg.PublisherIdentityID || published.preparation.PublisherGrantId != cfg.PublisherGrantID || published.preparation.PublisherKeyId != cfg.PublisherKeyID {
 			t.Fatal("publication changed saved policy or invented a target")
 		}
-		if !named && (saved.ExpiresAt == nil || saved.ExpiresAt.After(credential.Approval.ExpiresAt)) {
-			t.Fatal("temporary service extended its captured credential deadline")
+		if named && cfg.PublisherIdentityID != apps.PublisherID || !named && cfg.PublisherIdentityID != selectedInvocationPublisher(t, a, remote.URL) {
+			t.Fatal("publication used a different owner")
 		}
-		encoded, err := json.Marshal(a.manager.Snapshot())
-		if err != nil || strings.Contains(string(encoded), token) || strings.Contains(string(encoded), credential.PrivateKey) {
+		encoded, err := json.Marshal(selected.manager.Snapshot())
+		if err != nil || strings.Contains(string(encoded), session.AccessToken.String()) || strings.Contains(string(encoded), session.RefreshToken.String()) {
 			t.Fatal("credential entered snapshot", err)
 		}
 		if err = publisherprotocol.Call(ctx, endpoint, "POST", "/v1/unregister", registered, nil); err != nil {
@@ -257,64 +307,22 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		{name: "failed", failure: errors.New("discovery unavailable")},
 	} {
 		t.Run("discovery/"+discovery.name, func(t *testing.T) {
-			transport := http.DefaultTransport
-			otherRequests := 0
-			http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Scheme+"://"+r.URL.Host == remote.URL {
-					if r.URL.Path == "/v1/discovery" {
-						if discovery.failure != nil {
-							return nil, discovery.failure
-						}
-						body, err := json.Marshal(controlv1.ControlDiscovery{BrowserLoginAvailable: discovery.available})
-						if err != nil {
-							return nil, err
-						}
-						return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: r}, nil
-					}
-					otherRequests++
+			runtime := appRuntime{sdkPublisher: &sdkPublisher{apps: apps, discovery: invocationDiscovery{discovery.available, discovery.failure}}}
+			prepared, err := runtime.prepareAssignedInvocation(t.Context(), publisherprotocol.Invocation{Target: listener.URL, AssignedService: "web"})
+			if discovery.failure != nil {
+				if !errors.Is(err, discovery.failure) || prepared.Release != nil {
+					t.Fatal("discovery failure acquired publication authority or lost its cause", err)
 				}
-				return transport.RoundTrip(r)
-			})).Transport
-			defer func() { http.DefaultTransport = transport }()
-			for _, service := range []string{"web", ""} {
-				invocation, err := opaqueid.New(opaqueid.InvocationPrefix)
-				if err != nil {
-					t.Fatal(err)
-				}
-				body, err := json.Marshal(map[string]any{
-					"invocation_id": invocation, "target": listener.URL,
-					"deployment": map[string]string{"project": "acme/shop", "name": "production", "credential": token, "service": service},
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				var request publisherprotocol.Invocation
-				if err := json.Unmarshal(body, &request); err != nil {
-					t.Fatal(err)
-				}
-				options, err := invocationOptions(request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				prepared, err := a.prepareDeploymentInvocation(t.Context(), request, options)
-				if discovery.failure != nil {
-					if !errors.Is(err, discovery.failure) || otherRequests != 0 {
-						t.Fatal("discovery failure reached publication authority or lost its cause", err, otherRequests)
-					}
-					continue
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if prepared.config.BrowserLoginAvailable == nil || *prepared.config.BrowserLoginAvailable != (discovery.available != nil && *discovery.available) {
-					t.Fatal("publication ignored the advertised browser sign-in capability")
-				}
-				finish, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
-				cleanupErr := prepared.cleanup(finish)
-				cancel()
-				if cleanupErr != nil {
-					t.Fatal(cleanupErr)
-				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := prepared.Release(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if prepared.Config.BrowserLoginAvailable == nil || *prepared.Config.BrowserLoginAvailable != (discovery.available != nil && *discovery.available) {
+				t.Fatal("publication ignored the advertised browser sign-in capability")
 			}
 		})
 	}
@@ -324,8 +332,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			t.Fatal(err)
 		}
 		body := map[string]any{"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef",
-			"pid": os.Getpid(), "target": listener.URL,
-			"deployment": map[string]string{"project": "acme/shop", "name": "production", "credential": token}}
+			"pid": os.Getpid(), "target": listener.URL}
 		encoded, _ := json.Marshal(body)
 		var request publisherprotocol.Invocation
 		if err := json.Unmarshal(encoded, &request); err != nil {
@@ -345,7 +352,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 						Body: io.NopCloser(strings.NewReader(`{"code":"unavailable","status":503,"title":"retry"}`)), Request: r}, nil
 				}
 			}
-			if r.Method == http.MethodPost && r.URL.Path == "/v1/projects/shop/deployments/production/services" {
+			if r.Method == http.MethodPost && r.URL.Path == "/v1/publisher/services" {
 				allocations++
 			}
 			return transport.RoundTrip(r)
@@ -360,8 +367,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			t.Fatal(err)
 		}
 		body := map[string]any{"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef",
-			"pid": os.Getpid(), "target": listener.URL, "limits": map[string]any{"total": 7},
-			"deployment": map[string]string{"project": "acme/shop", "name": "production", "credential": token}}
+			"pid": os.Getpid(), "target": listener.URL, "limits": map[string]any{"total": 7}}
 		encoded, _ := json.Marshal(body)
 		var request publisherprotocol.Invocation
 		if err := json.Unmarshal(encoded, &request); err != nil {
@@ -379,7 +385,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 				selections++
 				return nil, errors.New("publication selection is unavailable during cleanup")
 			}
-			if r.Method != http.MethodPost || r.URL.Path != "/v1/projects/shop/deployments/production/services" {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/publisher/services" {
 				return transport.RoundTrip(r)
 			}
 			data, err := io.ReadAll(r.Body)
@@ -404,10 +410,10 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			t.Fatal("registered allocation lost its response error", err)
 		}
 		if allocated.Id == "" || len(declarations) != 2 || declarations[0] != declarations[1] || selections != 0 {
-			t.Fatal("registered recovery changed its invocation, declaration, or fixed expiry", declarations)
+			t.Fatal("recovery changed its invocation or declaration", declarations)
 		}
 		if _, err := d.GetService(t.Context(), allocated.Id, actor); !errors.Is(err, controlstate.ErrServiceAccess) {
-			t.Fatal("uncertain registered allocation was not deleted with its original approval", err)
+			t.Fatal("uncertain allocation was not deleted with its original authority", err)
 		}
 	})
 	t.Run("lost allocation reply and cleanup retry without publication selection", func(t *testing.T) {
@@ -416,8 +422,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			t.Fatal(err)
 		}
 		body := map[string]any{"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef",
-			"pid": os.Getpid(), "target": listener.URL, "limits": map[string]any{"total": 7},
-			"deployment": map[string]string{"project": "acme/shop", "name": "production", "credential": token}}
+			"pid": os.Getpid(), "target": listener.URL, "limits": map[string]any{"total": 7}}
 		encoded, _ := json.Marshal(body)
 		var request publisherprotocol.Invocation
 		if err := json.Unmarshal(encoded, &request); err != nil {
@@ -449,7 +454,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 					return nil, errors.Join(context.Canceled, independent)
 				}
 			}
-			if r.Method != http.MethodPost || r.URL.Path != "/v1/projects/shop/deployments/production/services" {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/publisher/services" {
 				return transport.RoundTrip(r)
 			}
 			data, err := io.ReadAll(r.Body)
@@ -469,22 +474,37 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			}
 			return response, err
 		})).Transport
-		prepared, operationErr := a.prepareDeploymentInvocation(ctx, request, options)
-		if prepared.cleanup == nil || !errors.Is(operationErr, io.ErrUnexpectedEOF) {
+		options.ControlURL = remote.URL
+		options.State, err = a.state.Server(ctx, remote.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		options.Publisher, err = adhoc.PrepareNamespace(ctx, a.state, options.State, adhoc.NamespaceOptions{Server: remote.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expiry := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
+		options.ExpiresAt = &expiry
+		prepared, operationErr := adhoc.Prepare(ctx, options)
+		if prepared == nil || !errors.Is(operationErr, io.ErrUnexpectedEOF) {
 			t.Fatal("uncertain allocation lost its cleanup owner", operationErr)
 		}
+		if allocated.ExpiresAt == nil || !allocated.ExpiresAt.Equal(expiry) {
+			t.Fatal("temporary service extended its fixed deadline")
+		}
+		cleanup := invocationCleanup(prepared.Cleanup, options.ExpiresAt, nil)
 		*request.Limits.Total = 99
-		cleanupErr := prepared.cleanup(t.Context())
+		cleanupErr := cleanup(t.Context())
 		if combined := errors.Join(operationErr, cleanupErr); !errors.Is(combined, io.ErrUnexpectedEOF) ||
 			!errors.Is(combined, independent) || errors.Is(cleanupErr, publisherapp.ErrCleanupPermanent) {
 			t.Fatal("cleanup discarded a failure or retired transient ownership", combined)
 		}
-		if err := prepared.cleanup(t.Context()); err != nil {
+		if err := cleanup(t.Context()); err != nil {
 			t.Fatal("cleanup could not retry its exact observed allocation", err)
 		}
 		completedExchanges := exchanges
 		for range 3 {
-			if err := prepared.cleanup(t.Context()); err != nil {
+			if err := cleanup(t.Context()); err != nil {
 				t.Fatal("successful cleanup did not remain terminal", err)
 			}
 		}
@@ -503,27 +523,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 	defer inspect.Close(context.Background())
 	for _, lost := range []string{"expired", "revoked"} {
 		t.Run(lost, func(t *testing.T) {
-			public, private, err := publisherproof.GenerateKey(rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			request := registration
-			request.Name = lost
-			request.PublicKey = base64.RawURLEncoding.EncodeToString(public)
-			approved, err := api.RegisterDeploymentCredentialWithResponse(ctx, "shop", &controlv1.RegisterDeploymentCredentialParams{
-				TeamId: team, IdempotencyKey: lost,
-			}, request, func(_ context.Context, r *http.Request) error {
-				r.Header.Set("Authorization", "Bearer "+session.AccessToken.String())
-				return nil
-			})
-			if err != nil || approved.JSON201 == nil {
-				t.Fatal("register short-lived cleanup identity", err)
-			}
-			credential := auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: remote.URL, Team: "acme", Approval: *approved.JSON201, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
-			token, err := credential.Encode()
-			if err != nil {
-				t.Fatal(err)
-			}
+			a := newOwner(t, nil)
 			invocation, err := opaqueid.New(opaqueid.InvocationPrefix)
 			if err != nil {
 				t.Fatal(err)
@@ -534,7 +534,6 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			}
 			body := map[string]any{
 				"version": 1, "invocation_id": invocation, "owner": "0123456789abcdef0123456789abcdef", "pid": os.Getpid(), "target": listener.URL,
-				"deployment": map[string]string{"project": "acme/shop", "name": "production", "credential": token},
 			}
 			var registered publisherprotocol.Registration
 			if err := publisherprotocol.Call(ctx, endpoint, "POST", "/v1/publications/register", body, &registered); err != nil {
@@ -547,10 +546,10 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 				t.Fatal("temporary publication worker did not become routable")
 			}
 			if lost == "expired" {
-				if _, err := inspect.Exec(ctx, `UPDATE control.publisher_grants SET created_at=$2::timestamptz - interval '1 second', expires_at=$2 WHERE id=$1`, credential.Approval.GrantId, now.Add(-time.Second)); err != nil {
+				if _, err := inspect.Exec(ctx, `UPDATE control.publisher_grants SET created_at=$2::timestamptz - interval '1 second', expires_at=$2 WHERE id=$1`, published.config.PublisherGrantID, now.Add(-time.Second)); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := d.RevokePublisherIdentity(ctx, team, credential.Approval.ClientId, actor, time.Now()); err != nil {
+			} else if err := d.RevokePublisherIdentity(ctx, team, published.config.PublisherIdentityID, actor, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			var response *publisherprotocol.ResponseError

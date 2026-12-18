@@ -18,6 +18,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY deploy/aws ./deploy/aws
+ARG AWS_CATALOG_SHA256
+RUN if [ -n "$AWS_CATALOG_SHA256" ]; then \
+      echo "$AWS_CATALOG_SHA256  deploy/aws/regions/hosted.json" | sha256sum --check -; \
+    fi
 COPY internal ./internal
 COPY pkg ./pkg
 RUN --mount=type=cache,target=/root/.cache/go-build \

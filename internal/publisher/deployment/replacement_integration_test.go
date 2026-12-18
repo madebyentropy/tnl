@@ -1,9 +1,6 @@
-package deployment_test
+package deployment
 
 import (
-	"bytes"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,173 +12,137 @@ import (
 	"testing"
 	"time"
 
-	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	controlauthority "github.com/madebyentropy/tnl/internal/control/api/authority"
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
-	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
-	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-// exercise identity replacement with real control HTTP,
-// PostgreSQL authorization and disposable file-protected SQLite. no AWS calls.
+// the installation survives. a replacement recovers the assignment without
+// importing a previous process key, grant or task-local database.
 func TestIntegrationPublisherIdentitySurvivesTaskStateDeletion(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	ctx := t.Context()
 	url := testutil.NewDisposablePostgresDatabaseURL(t, "publisher_replacement")
-	if err := controlstate.Migrate(ctx, url); err != nil {
+	if err := state.Migrate(ctx, url); err != nil {
 		t.Fatal(err)
 	}
-	database, err := controlstate.Open(ctx, url, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "", naming.ManagedURLModeGenerated)
+	d, err := state.Open(ctx, url, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "", naming.ManagedURLModeGenerated)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(database.Close)
-	now := time.Now().UTC()
-	session, err := controltest.Session(ctx, database, "example.test", time.Hour, 24*time.Hour, now)
+	t.Cleanup(d.Close)
+	session, err := controltest.Session(ctx, d, "example.test", time.Hour, 24*time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	team, actor := session.Identity.PersonalTeamID, session.Identity.Identity.ID
-	const project, deployment, instance = "shop", "production", "replica-1"
-	_, err = database.ApplyProjectConfiguration(ctx, controlstate.ApplyProjectConfigurationRequest{Deployment: deployment, ServiceDeclarations: map[string]string{"api": "http"}, TeamID: team, ActorID: actor, ProjectKey: project, SourceFingerprint: strings.Repeat("a", 64), Now: now, Configuration: controlstate.ProjectConfiguration{
-		Settings: &controlstate.DeploymentSettings{},
-		Services: map[string]controlstate.ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// expire the one-member bootstrap in the database's clock before replacement;
-	// tasks must use signing proof, not rely on idempotent enrollment redemption.
-	enrollment, err := database.CreateDeploymentPublisherEnrollment(ctx, controlstate.CreateDeploymentPublisherEnrollmentRequest{
-		DeploymentScope: controlstate.DeploymentScope{TeamID: team, ProjectKey: project, ActorID: actor}, Selector: deployment,
-		Services: []string{"api"}, MaxMembers: 1, Lifetime: time.Minute, Now: now.Add(-2 * time.Minute), IdempotencyKey: "replacement-enrollment",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, private, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := database.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, public, now.Add(-90*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
 	mux := http.NewServeMux()
 	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
-	handler, err := controlpublic.NewHandler(controlpublic.Config{ControlURL: server.URL}, controlpublic.DatabaseStores(database), database, nil)
+	handler, err := controlpublic.NewHandler(controlpublic.Config{ControlURL: server.URL}, controlpublic.DatabaseStores(d), d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var enrollmentRequests atomic.Int64
+	if _, err := controlauthority.Register(handler, controlauthority.Config{ControlURL: server.URL}, d); err != nil {
+		t.Fatal(err)
+	}
+	var enrollments atomic.Int64
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/publisher/deployments/enroll" {
-			enrollmentRequests.Add(1)
+		if strings.Contains(r.URL.Path, "/enroll") || strings.Contains(r.URL.Path, "/publisher-enrollments") {
+			enrollments.Add(1)
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	client, err := publisherdeployment.NewClient(server.URL, server.Client())
+	host := Host{StateDir: filepath.Join(t.TempDir(), "paired"), Name: "office", HTTPClient: server.Client()}
+	pairing, err := host.Pair(ctx, server.URL, team, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the portable member is the wire result of the same real control store.
-	wireMember := controlv1.DeploymentPublisherIdentity{TeamId: member.TeamID, ProjectKey: member.ProjectKey, DeploymentName: member.DeploymentName, DeploymentId: member.DeploymentID, PublisherIdentityId: member.PublisherIdentityID, KeyId: member.KeyID}
-	value, err := credentialfile.NewDeployment(server.URL, instance, wireMember, private)
-	if err != nil {
+	if _, err := d.ApproveIntegration(ctx, team, actor, pairing.Setup.Reference, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	secret := filepath.Join(t.TempDir(), "replica.json")
-	if err := credentialfile.WriteDeployment(secret, value); err != nil {
-		t.Fatal(err)
+	saved, err := d.PushEnvironment(ctx, state.ApplyProjectConfigurationRequest{
+		TeamID: team, ActorID: actor, ProjectKey: "shop", SourceFingerprint: strings.Repeat("a", 64), Now: time.Now(),
+		Deployment: "production", Via: host.Name, ServiceDeclarations: map[string]string{"api": "http"},
+		Configuration: state.ProjectConfiguration{Settings: &state.DeploymentSettings{},
+			Services: map[string]state.ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}}},
+	})
+	if err != nil || len(saved.Services) != 1 {
+		t.Fatal("push", err)
 	}
-	root := filepath.Join(t.TempDir(), "state")
-	var captured []controlv1.DeploymentPublisherServiceAssignment
+	seen := map[string]bool{}
+	var original controlv1.DeploymentPublisherServiceAssignment
 	for replacement := range 3 {
-		encoded, err := os.ReadFile(secret)
+		taskDir := filepath.Join(t.TempDir(), "task")
+		r, err := host.Runtime(ctx, HostCertificates{Directory: taskDir})
+		if err != nil || r.Reference != pairing.Setup.Reference {
+			t.Fatal("lost pairing", err)
+		}
+		_, key, err := publisherproof.GenerateKey()
 		if err != nil {
 			t.Fatal(err)
 		}
-		injected, err := credentialfile.ParseDeployment(encoded)
+		lease, err := r.register(ctx, key)
+		if err != nil || len(lease.Assignments) != 1 || lease.Assignments[0].AssignmentId != saved.AssignmentID {
+			t.Fatal("lost the assignment", err)
+		}
+		grant := lease.Assignments[0].GrantId
+		for _, id := range []string{lease.PublisherIdentityId, lease.DisplayId, lease.KeyId, grant} {
+			if seen[id] || id == "" {
+				t.Fatal("replacement reused a process identity or grant")
+			}
+			seen[id] = true
+		}
+		again, err := r.register(ctx, key)
+		if err != nil || again.PublisherIdentityId != lease.PublisherIdentityId || !reflect.DeepEqual(again.Assignments, lease.Assignments) {
+			t.Fatal("registration retry changed authority", err)
+		}
+		_, other, err := publisherproof.GenerateKey()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := credentialfile.VerifyDeployment(ctx, client, injected, server.URL, project, deployment, instance); err != nil {
-			t.Fatalf("replacement %d could not authenticate its restored key: %v", replacement, err)
+		if _, err = r.Authority.ExchangePublisherAssertion(ctx, lease.PublisherIdentityId, grant, lease.KeyId, other); err == nil {
+			t.Fatal("a different process key exercised the grant")
 		}
-		lease, err := client.Lease(ctx, injected.Member, private)
+		token, err := r.Authority.ExchangePublisherAssertion(ctx, lease.PublisherIdentityId, grant, lease.KeyId, key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		assignments, err := client.Assignments(ctx, lease.AccessToken)
-		if err != nil || assignments.CertificateStatePlans == nil || len(assignments.CertificateStatePlans) != 0 {
-			t.Fatal("real control HTTP did not preserve the precise fresh recovery contract", err)
+		env, err := r.Control.GetAssignedEnvironment(ctx, token)
+		if err != nil || env.AssignmentId != saved.AssignmentID || len(env.Services) != 1 {
+			t.Fatal("assigned environment", err)
 		}
-		if len(assignments.Services) != 1 || assignments.Services[0].Configuration.Protocol == nil || *assignments.Services[0].Configuration.Protocol != controlv1.ServiceProtocolHTTP || assignments.Services[0].TrustRevision < 1 ||
-			!strings.HasPrefix(assignments.Services[0].ServiceId, "svc_") || assignments.Services[0].GrantId == "" || assignments.Member.PublisherIdentityId != member.PublisherIdentityID || assignments.Member.KeyId != member.KeyID {
-			t.Fatal("expired bootstrap lost the original HTTP service assignment, exact grant, or key")
+		service := env.Services[0]
+		if service.GrantId != grant || service.ServiceId != saved.Services[0].ServiceID || service.TrustRevision < 1 ||
+			service.Configuration.Protocol == nil || *service.Configuration.Protocol != controlv1.ServiceProtocolHTTP {
+			t.Fatal("wrong service, grant, protocol or trust revision")
 		}
-		if captured == nil {
-			captured = assignments.Services
-		} else if !reflect.DeepEqual(captured, assignments.Services) {
-			t.Fatal("task state deletion changed the captured HTTP service or exact grant")
+		service.GrantId = ""
+		if replacement == 0 {
+			original = service
+		} else if !reflect.DeepEqual(service, original) {
+			t.Fatal("replacement changed the saved target")
 		}
-		state, err := clientstate.OpenWithOptions(ctx, root, clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
-		if err != nil {
+		if err := os.RemoveAll(taskDir); err != nil {
 			t.Fatal(err)
 		}
-		profile, err := state.Server(ctx, server.URL)
-		if err != nil {
+		if err := d.RevokePublisherIdentity(ctx, team, lease.PublisherIdentityId, actor, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		lock, err := profile.LockPublisherSigningIdentity(ctx, credentialfile.DeploymentSelection(project, deployment, instance))
-		if err != nil {
-			t.Fatal(err)
+		if _, err := r.Control.GetAssignedEnvironment(ctx, token); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+			t.Fatal("revoked process could still read the assignment", err)
 		}
-		restored, err := credentialfile.ImportDeployment(ctx, profile, injected, server.URL, project, deployment, instance)
-		if err != nil || !bytes.Equal(restored, private) {
-			t.Fatal("replacement changed its key", err)
-		}
-		selected, found, err := profile.SelectedPublisherIdentity(ctx, "project", credentialfile.DeploymentSelection(project, value.Member.DeploymentId, instance))
-		if err != nil || !found || selected.ID != member.PublisherIdentityID || !bytes.Equal(selected.SigningKey, private) {
-			t.Fatal("replacement did not install the original identity", err)
-		}
-		_, wrongKey, err := publisherproof.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wrong := injected
-		wrong.PrivateKey = base64.RawURLEncoding.EncodeToString(wrongKey)
-		if err := credentialfile.VerifyDeployment(ctx, client, wrong, server.URL, project, deployment, instance); err == nil {
-			t.Fatal("real control accepted another key for this member")
-		}
-		if _, err := credentialfile.ImportDeployment(ctx, profile, wrong, server.URL, project, deployment, instance); !errors.Is(err, clientstate.ErrPublisherStateConflict) {
-			t.Fatal("a mismatched key replaced installed state", err)
-		}
-		_ = lock.Close()
-		if err := state.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.RemoveAll(root); err != nil {
-			t.Fatal(err)
+		if _, err := r.register(ctx, key); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+			t.Fatal("revoked key resumed its lease", err)
 		}
 	}
-	status, err := database.GetProjectConfiguration(ctx, team, project, actor, "production")
-	if err != nil || len(status.Members) != 1 || status.Members[0].PublisherIdentityID != member.PublisherIdentityID || enrollmentRequests.Load() != 0 {
-		t.Fatal("replacements enrolled another identity or used bootstrap", err)
-	}
-	if _, err := client.Enroll(ctx, enrollment.Key, public); err == nil {
-		t.Fatal("expired enrollment unexpectedly succeeded")
-	}
-	if err := database.RevokeDeploymentPublisher(ctx, controlstate.DeploymentScope{TeamID: team, ProjectKey: project, ActorID: actor}, deployment, member.PublisherIdentityID, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := credentialfile.VerifyDeployment(ctx, client, value, server.URL, project, deployment, instance); err == nil {
-		t.Fatal("restored secret bypassed member revocation")
+	if enrollments.Load() != 0 {
+		t.Fatal("replacement attempted enrollment")
 	}
 }

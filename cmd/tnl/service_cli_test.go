@@ -121,7 +121,7 @@ func TestUserHomeFailureNeverFallsBackToSystemState(t *testing.T) {
 		},
 		"serve": func() error { return runServiceServe(t.Context(), serviceServeCommand{}) },
 		"publish install": func() error {
-			return runEnrolledBackgroundPublish(t.Context(), publishCommand{}, enrolledPublishSelection{PublisherCredentialFile: filepath.Join(t.TempDir(), "missing")}, backgroundPublishFlags{}, io.Discard, strings.NewReader(""), nil)
+			return runPublicationInstall(t.Context(), publishCommand{Target: "3000", tunnelFlags: tunnelFlags{Name: "web"}}, io.Discard, io.Discard)
 		},
 	} {
 		if err := run(); err == nil {

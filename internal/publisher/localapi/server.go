@@ -6,9 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"slices"
-	"strings"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
@@ -16,7 +14,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 )
 
@@ -133,12 +130,8 @@ func (s *Server) Handler() http.Handler {
 			Problem(w, err)
 			return
 		}
-		if request.Version != 1 || request.InvocationId != *grant.InvocationId || !publisherprotocol.ValidOwner(request.Owner) || request.Pid <= 0 || request.PublisherCredentialFile != "" && request.PublisherIdentityId != "" {
+		if request.Version != 1 || request.InvocationId != *grant.InvocationId || !publisherprotocol.ValidOwner(request.Owner) || request.Pid <= 0 {
 			Problem(w, publisherprotocol.ErrForbidden)
-			return
-		}
-		if request.PublisherCredentialFile != "" && (!filepath.IsAbs(request.PublisherCredentialFile) || len(request.PublisherCredentialFile) > 4096 || strings.ContainsRune(request.PublisherCredentialFile, 0)) {
-			Problem(w, credentialfile.ErrInvalid)
 			return
 		}
 		registration, err := s.Invocation(r.Context(), request)
@@ -334,9 +327,9 @@ func Problem(w http.ResponseWriter, err error) {
 	case errors.Is(err, clientcontrol.ErrUnauthenticated):
 		status, code, message = 401, "runtime.authentication_required", "run tnl auth login, then start the app again"
 	case errors.Is(err, publisheridentity.ErrSetupRequired):
-		status, code, message = 409, "runtime.publisher_setup_required", "run tnl publisher setup --namespace, then start the app again"
-	case errors.Is(err, credentialfile.ErrInvalid):
-		status, code, message = 400, "runtime.publisher_credential_file_invalid", "check the publisher file, its permissions, and its control URL"
+		status, code, message = 409, "runtime.publisher_setup_required", publisheridentity.ErrSetupRequired.Error()
+	case errors.Is(err, publisheridentity.ErrSelection):
+		status, code, message = 400, "runtime.publisher_credentials_retired", publisheridentity.ErrSelection.Error()
 	default:
 		if reason, ok := failure.ReasonOf(err); ok {
 			definition, _ := failure.DefinitionFor(reason)

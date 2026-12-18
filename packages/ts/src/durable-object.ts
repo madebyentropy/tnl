@@ -1,23 +1,19 @@
 import * as z from "zod";
 import { TnlError } from "./errors.js";
 import { pathSelectionSchema, type PathSelection } from "./internal/path_selection.js";
-import type { TnlRatePeriod } from "./config.gen.js";
+import {
+  appSelectionSchema,
+  type AppAuthorization,
+  type Publisher,
+} from "./internal/portable/publisher.js";
+import { serviceNameSchema } from "./internal/values.js";
 import type { FetchHandler } from "./internal/publisher/fetch_types.js";
-import type {
-  NamedPublicationOptions,
-  Publication,
-  TemporaryPublicationOptions,
-  ServiceCertificateSource,
-} from "./internal/publisher/publication.js";
+import type { Publication, ServiceCertificateSource } from "./internal/publisher/publication.js";
 import {
   createDurableObjectPublisherStorage,
   type PublisherSQLiteStorage,
 } from "./internal/portable/storage-durable-object.js";
-import {
-  PublisherStorageError,
-  storageBytes,
-  type PublisherStorage,
-} from "./internal/portable/storage.js";
+import { PublisherStorageError, type PublisherStorage } from "./internal/portable/storage.js";
 import {
   createPublisherStorageHost,
   type PublisherStorageHost,
@@ -42,117 +38,60 @@ export interface DurableObjectPublisherState {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-export interface DurablePublicationConfiguration {
-  readonly project: string;
-  readonly deployment: string;
+export interface DurablePublicationConfiguration extends Omit<AppAuthorization, "authorize"> {
   readonly pathSelection?: PathSelection;
-  readonly service?: string;
-  // request signals and credentials are deliberately absent from durable intent.
-  readonly options?: Omit<TemporaryPublicationOptions, "signal" | "certificate">;
+  readonly service: string;
+  readonly options?: { readonly telemetry?: false };
 }
 
-// an existing deployment satisfies this interface. the adapter does not create a
-// second publication engine; its factory supplies a fresh authorized deployment.
-export interface DurablePublisherDeployment {
-  publish(
-    name: string,
-    handler: FetchHandler,
-    options?: NamedPublicationOptions,
-  ): Promise<Publication>;
-  publish(handler: FetchHandler, options?: TemporaryPublicationOptions): Promise<Publication>;
-  close(): Promise<void>;
-}
+export type DurablePublisher = Pick<Publisher, "publish" | "close">;
 
 export interface DurableObjectPublisherOptions {
   readonly configuration: DurablePublicationConfiguration;
   // certificate sources are live secrets, not serializable durable intent.
   readonly certificate?: ServiceCertificateSource;
-  // load an imported publisher identity from deployed secrets only when this
-  // owner's protected identity record is absent. go validates its authority.
-  readonly identity: () => Uint8Array | Promise<Uint8Array>;
+  readonly authorize: AppAuthorization["authorize"];
   readonly handler: (
     configuration: DurablePublicationConfiguration,
   ) => FetchHandler | Promise<FetchHandler>;
-  readonly createDeployment: (context: {
+  readonly createPublisher: (context: {
     readonly configuration: DurablePublicationConfiguration;
-    readonly identity: Uint8Array;
+    readonly authorize: AppAuthorization["authorize"];
     readonly storage: PublisherStorage;
-    readonly storageHost: PublisherStorageHost;
     readonly signal: AbortSignal;
-  }) => DurablePublisherDeployment | Promise<DurablePublisherDeployment>;
+  }) => DurablePublisher | Promise<DurablePublisher>;
   readonly storageNamespace?: string;
   readonly restartIntervalMs?: number;
 }
 
 export type DurableObjectWasmPublisherOptions = Omit<
   DurableObjectPublisherOptions,
-  "createDeployment"
+  "createPublisher"
 >;
 
-const publicationOptionsSchema = z.strictObject({
-  public: z.boolean().exactOptional(),
-  targetHostname: z.string().min(1).max(253).exactOptional(),
-  telemetry: z.boolean().exactOptional(),
-  requirePostQuantum: z.boolean().exactOptional(),
-  access: z
-    .union([
-      z.enum(["restricted", "anonymous"]),
-      z.strictObject({
-        mode: z.enum(["restricted", "anonymous"]).exactOptional(),
-        ip: z.array(z.string().min(1).max(64)).min(1).max(32).exactOptional(),
-      }),
-    ])
-    .exactOptional(),
-  limits: z
-    .strictObject({
-      requests: z.number().int().positive().exactOptional(),
-      concurrency: z.number().int().positive().exactOptional(),
-      rate: z
-        .strictObject({
-          requests: z.number().int().positive(),
-          per: z.custom<TnlRatePeriod>(
-            (value) =>
-              typeof value === "string" &&
-              /^(?:[0-9]+(?:\.[0-9]+)?(?:ns|us|µs|ms|s|m|h)){1,4}$/.test(value),
-          ),
-        })
-        .exactOptional(),
-    })
-    .exactOptional(),
+const configurationSchema = appSelectionSchema.extend({
+  pathSelection: pathSelectionSchema.exactOptional(),
+  service: serviceNameSchema,
+  options: z.strictObject({ telemetry: z.literal(false).exactOptional() }).exactOptional(),
 });
-const configurationSchema = z
-  .strictObject({
-    project: z.string().min(1).max(253),
-    deployment: z.string().min(1).max(253),
-    pathSelection: pathSelectionSchema.exactOptional(),
-    service: z.string().min(1).max(253).exactOptional(),
-    options: publicationOptionsSchema.exactOptional(),
-  })
-  .refine(
-    (value) =>
-      value.service === undefined ||
-      value.options === undefined ||
-      Object.keys(value.options).every((key) => ["targetHostname", "telemetry"].includes(key)),
-  );
 const intentSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   status: z.enum(["running", "stopped"]),
   configuration: configurationSchema,
 });
 type Intent = z.output<typeof intentSchema>;
 const intentKey = "@tnl/publisher-owner/v1";
-const identityKey = "@tnl/publisher-identity/v1";
 
 interface RunningPublication {
   readonly revision: number;
   readonly controller: AbortController;
-  deployment?: DurablePublisherDeployment;
+  publisher?: DurablePublisher;
   publication?: Publication;
 }
 
 // create one owner per Durable Object instance, not per request, and forward
-// its alarm() to this owner. the attached SQLite database retains intent,
-// identity, and certificate records across restarts. a wake rebuilds the
+// its alarm() to this owner. the attached SQLite database retains intent
+// and certificate records across restarts. a wake rebuilds the
 // handler and connections; outbound WebSockets are not hibernated, and
 // in-flight requests are not resumed.
 export class DurableObjectPublisher {
@@ -161,7 +100,6 @@ export class DurableObjectPublisher {
   readonly #options: DurableObjectPublisherOptions;
   readonly #configuration: Intent["configuration"];
   readonly #storage: PublisherStorage;
-  readonly #storageHost: PublisherStorageHost;
   readonly #interval: number;
   #intent: Intent | undefined;
   #revision = 0;
@@ -175,9 +113,10 @@ export class DurableObjectPublisher {
     const interval = options.restartIntervalMs ?? 60_000;
     if (
       !configuration.success ||
-      typeof options.identity !== "function" ||
+      typeof options.authorize !== "function" ||
+      "identity" in options ||
       typeof options.handler !== "function" ||
-      typeof options.createDeployment !== "function" ||
+      typeof options.createPublisher !== "function" ||
       !Number.isSafeInteger(interval) ||
       interval < 1000 ||
       interval > 24 * 60 * 60 * 1000
@@ -194,7 +133,6 @@ export class DurableObjectPublisher {
     this.#configuration = configuration.data;
     this.#interval = interval;
     this.#storage = createDurableObjectPublisherStorage(state.storage, options.storageNamespace);
-    this.#storageHost = createPublisherStorageHost(this.#storage);
     this.#intentQueue = this.#load();
     // waitUntil keeps the finite startup work alive past the request, not the
     // lifetime of the publication. the object instance owns the live runtime.
@@ -212,7 +150,7 @@ export class DurableObjectPublisher {
       // between these writes, the alarm can still wake it to read the prior intent.
       await this.#arm();
       const next: Intent = {
-        version: 1,
+        version: 2,
         status: "running",
         configuration: this.#configuration,
       };
@@ -285,7 +223,12 @@ export class DurableObjectPublisher {
       throw new PublisherStorageError("sdk.publisher_storage_invalid");
     }
     const intent = intentSchema.safeParse(value);
-    if (!intent.success) throw new PublisherStorageError("sdk.publisher_storage_invalid");
+    if (
+      !intent.success ||
+      (intent.data.status === "running" &&
+        JSON.stringify(intent.data.configuration) !== JSON.stringify(this.#configuration))
+    )
+      throw new PublisherStorageError("sdk.publisher_storage_invalid");
     this.#intent = intent.data;
   }
 
@@ -319,7 +262,7 @@ export class DurableObjectPublisher {
     await this.#serializeIntent(async () => {
       if (expectedRevision !== undefined && expectedRevision !== this.#revision) return;
       const next: Intent = {
-        version: 1,
+        version: 2,
         status: "stopped",
         configuration: this.#intent?.configuration ?? this.#configuration,
       };
@@ -370,29 +313,10 @@ export class DurableObjectPublisher {
         const handler = await this.#options.handler(structuredClone(configuration));
         if (typeof handler !== "function") throw new TnlError("sdk.configuration_invalid");
         if (running.controller.signal.aborted) return undefined;
-        const identity = await this.#storage.withLock(
-          identityKey,
-          async () => {
-            const saved = await this.#storage.get(identityKey);
-            if (saved !== undefined) return saved;
-            const imported = storageBytes(await this.#options.identity());
-            if (imported.byteLength === 0)
-              throw new PublisherStorageError("sdk.publisher_storage_invalid");
-            await this.#storage.put(identityKey, imported);
-            await this.#storage.sync(identityKey);
-            return imported;
-          },
-          running.controller.signal,
-        );
-        if (running.controller.signal.aborted) {
-          await this.#closeRunning();
-          return undefined;
-        }
-        running.deployment = await this.#options.createDeployment({
+        running.publisher = await this.#options.createPublisher({
           configuration: structuredClone(configuration),
-          identity,
+          authorize: this.#options.authorize,
           storage: this.#storage,
-          storageHost: this.#storageHost,
           signal: running.controller.signal,
         });
         if (running.controller.signal.aborted) {
@@ -406,15 +330,16 @@ export class DurableObjectPublisher {
             : { certificate: this.#options.certificate }),
           signal: running.controller.signal,
         };
-        running.publication =
-          configuration.service === undefined
-            ? await running.deployment.publish(handler, options)
-            : await running.deployment.publish(configuration.service, handler, options);
+        running.publication = await running.publisher.publish(
+          configuration.service,
+          handler,
+          options,
+        );
         if (running.controller.signal.aborted) {
           await this.#closeRunning();
           return undefined;
         }
-        // the owner retains the deployment and handle after start() returns.
+        // the owner retains the publisher and handle after start() returns.
         // a finite completion retires its resources; the already-durable alarm
         // retries a fresh authorized runtime rather than replaying live state.
         const completion = running.publication.wait().then(
@@ -469,7 +394,7 @@ export class DurableObjectPublisher {
       failures.push(new TnlError("sdk.publication_cleanup_failed"));
     }
     try {
-      await running.deployment?.close();
+      await running.publisher?.close();
     } catch {
       failures.push(new TnlError("sdk.publication_cleanup_failed"));
     }

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/control/activation"
 	controlingress "github.com/madebyentropy/tnl/internal/control/api/private/ingress"
 	controlrelay "github.com/madebyentropy/tnl/internal/control/api/private/relay"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
@@ -171,6 +172,7 @@ func (d *daemon) startStandalone(
 
 	ingressClient, err := controlingress.NewDirectClient(controlingress.DirectConfig{
 		Store: d.database, LeaseDuration: settings.ingressLeaseDuration,
+		DispatchPublisher: activation.New().Dispatch, AcceptingNewWork: func() bool { return !d.draining.Load() },
 	})
 	if err != nil {
 		return err

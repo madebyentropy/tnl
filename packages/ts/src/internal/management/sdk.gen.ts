@@ -8,14 +8,8 @@ import type {
   TDataShape,
 } from "./client/index.js";
 import type {
-  ApproveIntegrationData,
-  ApproveIntegrationErrors,
-  ApproveIntegrationResponses,
   CreateDeploymentData,
   CreateDeploymentErrors,
-  CreateDeploymentPublisherEnrollmentData,
-  CreateDeploymentPublisherEnrollmentErrors,
-  CreateDeploymentPublisherEnrollmentResponses,
   CreateDeploymentResponses,
   CreateIntegrationData,
   CreateIntegrationErrors,
@@ -25,19 +19,16 @@ import type {
   DeleteDeploymentResponses,
   GetDeploymentData,
   GetDeploymentErrors,
-  GetDeploymentPublisherData,
-  GetDeploymentPublisherErrors,
-  GetDeploymentPublisherResponses,
   GetDeploymentResponses,
   GetIntegrationSetupData,
   GetIntegrationSetupErrors,
   GetIntegrationSetupResponses,
-  ListDeploymentPublishersData,
-  ListDeploymentPublishersErrors,
-  ListDeploymentPublishersResponses,
   ListDeploymentsData,
   ListDeploymentsErrors,
   ListDeploymentsResponses,
+  ListIntegrationPublishersData,
+  ListIntegrationPublishersErrors,
+  ListIntegrationPublishersResponses,
   ListIntegrationsData,
   ListIntegrationsErrors,
   ListIntegrationsResponses,
@@ -47,9 +38,6 @@ import type {
   RenameIntegrationData,
   RenameIntegrationErrors,
   RenameIntegrationResponses,
-  RevokeDeploymentPublisherData,
-  RevokeDeploymentPublisherErrors,
-  RevokeDeploymentPublisherResponses,
   SetIntegrationUseData,
   SetIntegrationUseErrors,
   SetIntegrationUseResponses,
@@ -58,20 +46,16 @@ import type {
   UpdateDeploymentResponses,
 } from "./types.gen.js";
 import {
-  approveIntegrationResponseSchema,
-  createDeploymentPublisherEnrollmentResponseSchema,
   createDeploymentResponseSchema,
   createIntegrationResponseSchema,
   deleteDeploymentResponseSchema,
-  getDeploymentPublisherResponseSchema,
   getDeploymentResponseSchema,
   getIntegrationSetupResponseSchema,
-  listDeploymentPublishersResponseSchema,
   listDeploymentsResponseSchema,
+  listIntegrationPublishersResponseSchema,
   listIntegrationsResponseSchema,
   removeIntegrationResponseSchema,
   renameIntegrationResponseSchema,
-  revokeDeploymentPublisherResponseSchema,
   setIntegrationUseResponseSchema,
   updateDeploymentResponseSchema,
 } from "./zod.gen.js";
@@ -107,31 +91,6 @@ export const getIntegrationSetup = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetIntegrationSetupResponses, GetIntegrationSetupErrors, ThrowOnError> =>
   options.client.get<GetIntegrationSetupResponses, GetIntegrationSetupErrors, ThrowOnError>({
     responseValidator: async (data) => await getIntegrationSetupResponseSchema.parseAsync(data),
-    security: [
-      {
-        key: "bearerAuth",
-        scheme: "bearer",
-        type: "http",
-      },
-    ],
-    url: "/v1/integration-setups/{reference}",
-    ...options,
-    headers:
-      options.headers instanceof Headers || Array.isArray(options.headers)
-        ? Object.fromEntries(new Headers(options.headers))
-        : options.headers,
-  });
-
-/**
- * Approve an installation
- *
- * A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
- */
-export const approveIntegration = <ThrowOnError extends boolean = false>(
-  options: Options<ApproveIntegrationData, ThrowOnError>,
-): RequestResult<ApproveIntegrationResponses, ApproveIntegrationErrors, ThrowOnError> =>
-  options.client.post<ApproveIntegrationResponses, ApproveIntegrationErrors, ThrowOnError>({
-    responseValidator: async (data) => await approveIntegrationResponseSchema.parseAsync(data),
     security: [
       {
         key: "bearerAuth",
@@ -252,6 +211,42 @@ export const renameIntegration = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * List integration publishers
+ *
+ * Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+ *
+ * A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+ */
+export const listIntegrationPublishers = <ThrowOnError extends boolean = false>(
+  options: Options<ListIntegrationPublishersData, ThrowOnError>,
+): RequestResult<
+  ListIntegrationPublishersResponses,
+  ListIntegrationPublishersErrors,
+  ThrowOnError
+> =>
+  options.client.get<
+    ListIntegrationPublishersResponses,
+    ListIntegrationPublishersErrors,
+    ThrowOnError
+  >({
+    responseValidator: async (data) =>
+      await listIntegrationPublishersResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integrations/{integration_id}/publishers",
+    ...options,
+    headers:
+      options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers,
+  });
+
+/**
  * Set integration use permission
  *
  * Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
@@ -312,7 +307,7 @@ export const listDeployments = <ThrowOnError extends boolean = false>(
  *
  * The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
  *
- * First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+ * This saves targets without assigning infrastructure. To serve the environment, [push its configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) with the same name, the desired targets and a paired `via` integration. Control keeps the saved service IDs.
  */
 export const createDeployment = <ThrowOnError extends boolean = false>(
   options: Options<CreateDeploymentData, ThrowOnError>,
@@ -339,7 +334,7 @@ export const createDeployment = <ThrowOnError extends boolean = false>(
 /**
  * Retire a deployment
  *
- * Retire the deployment's services, enrollments, and publishers. Requires the latest strong `ETag` and management permission for the deployment and every service being removed. Permission to read a filtered deployment is not enough to delete its other services.
+ * Retire the environment's services and remove its integration assignment. Publishers can continue serving other environments. Requires the latest strong `ETag` and management permission for the environment and every service being removed. Permission to read a filtered environment is not enough to delete its other services.
  *
  * Other deployments and the project's service declarations are kept.
  */
@@ -393,7 +388,7 @@ export const getDeployment = <ThrowOnError extends boolean = false>(
 /**
  * Update deployment targets
  *
- * Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+ * Update selected existing targets and target TLS settings. An assigned environment requires a team manager with current permission to use its integration. A management credential can change unassigned targets within its approved deployment and service selection.
  *
  * Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
  *
@@ -439,137 +434,4 @@ export const updateDeployment = <ThrowOnError extends boolean = false>(
         ? Object.fromEntries(new Headers(options.headers))
         : options.headers),
     },
-  });
-
-/**
- * Create a deployment publisher enrollment
- *
- * Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
- *
- * The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
- *
- * Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
- */
-export const createDeploymentPublisherEnrollment = <ThrowOnError extends boolean = false>(
-  options: Options<CreateDeploymentPublisherEnrollmentData, ThrowOnError>,
-): RequestResult<
-  CreateDeploymentPublisherEnrollmentResponses,
-  CreateDeploymentPublisherEnrollmentErrors,
-  ThrowOnError
-> =>
-  options.client.post<
-    CreateDeploymentPublisherEnrollmentResponses,
-    CreateDeploymentPublisherEnrollmentErrors,
-    ThrowOnError
-  >({
-    responseValidator: async (data) =>
-      await createDeploymentPublisherEnrollmentResponseSchema.parseAsync(data),
-    security: [
-      {
-        key: "bearerAuth",
-        scheme: "bearer",
-        type: "http",
-      },
-    ],
-    url: "/v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers instanceof Headers || Array.isArray(options.headers)
-        ? Object.fromEntries(new Headers(options.headers))
-        : options.headers),
-    },
-  });
-
-/**
- * List deployment publishers
- *
- * Return authorized publishers, including revoked identities and saved observations. A scoped management credential sees only publishers whose complete service and protocol scope it covers; filtering happens before pagination. Older whole-deployment publishers require a team manager.
- *
- * Enrollment secrets and targets are excluded.
- */
-export const listDeploymentPublishers = <ThrowOnError extends boolean = false>(
-  options: Options<ListDeploymentPublishersData, ThrowOnError>,
-): RequestResult<ListDeploymentPublishersResponses, ListDeploymentPublishersErrors, ThrowOnError> =>
-  options.client.get<
-    ListDeploymentPublishersResponses,
-    ListDeploymentPublishersErrors,
-    ThrowOnError
-  >({
-    responseValidator: async (data) =>
-      await listDeploymentPublishersResponseSchema.parseAsync(data),
-    security: [
-      {
-        key: "bearerAuth",
-        scheme: "bearer",
-        type: "http",
-      },
-    ],
-    url: "/v1/projects/{project_key}/deployments/{deployment}/publishers",
-    ...options,
-    headers:
-      options.headers instanceof Headers || Array.isArray(options.headers)
-        ? Object.fromEntries(new Headers(options.headers))
-        : options.headers,
-  });
-
-/**
- * Revoke a deployment publisher
- *
- * Revoke this publisher's identity, grants, leases, and active publications. Requires a team manager or management permission covering its complete deployment, service, and protocol scope. Older whole-deployment publishers require a manager.
- *
- * Repeating the request is safe. The last observation is kept; other publishers and shared enrollment capacity are unaffected. Applying configuration or replaying enrollment cannot restore this identity.
- */
-export const revokeDeploymentPublisher = <ThrowOnError extends boolean = false>(
-  options: Options<RevokeDeploymentPublisherData, ThrowOnError>,
-): RequestResult<
-  RevokeDeploymentPublisherResponses,
-  RevokeDeploymentPublisherErrors,
-  ThrowOnError
-> =>
-  options.client.delete<
-    RevokeDeploymentPublisherResponses,
-    RevokeDeploymentPublisherErrors,
-    ThrowOnError
-  >({
-    responseValidator: async (data) =>
-      await revokeDeploymentPublisherResponseSchema.parseAsync(data),
-    security: [
-      {
-        key: "bearerAuth",
-        scheme: "bearer",
-        type: "http",
-      },
-    ],
-    url: "/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}",
-    ...options,
-    headers:
-      options.headers instanceof Headers || Array.isArray(options.headers)
-        ? Object.fromEntries(new Headers(options.headers))
-        : options.headers,
-  });
-
-/**
- * Get a deployment publisher
- *
- * Read the publisher's approved scope and latest observation. Requires a team manager or permission covering this deployment and all services and protocols assigned to the publisher. Older whole-deployment publishers require a manager.
- */
-export const getDeploymentPublisher = <ThrowOnError extends boolean = false>(
-  options: Options<GetDeploymentPublisherData, ThrowOnError>,
-): RequestResult<GetDeploymentPublisherResponses, GetDeploymentPublisherErrors, ThrowOnError> =>
-  options.client.get<GetDeploymentPublisherResponses, GetDeploymentPublisherErrors, ThrowOnError>({
-    responseValidator: async (data) => await getDeploymentPublisherResponseSchema.parseAsync(data),
-    security: [
-      {
-        key: "bearerAuth",
-        scheme: "bearer",
-        type: "http",
-      },
-    ],
-    url: "/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}",
-    ...options,
-    headers:
-      options.headers instanceof Headers || Array.isArray(options.headers)
-        ? Object.fromEntries(new Headers(options.headers))
-        : options.headers,
   });

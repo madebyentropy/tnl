@@ -27,7 +27,7 @@ const DocumentVersion = 1
 type Document struct {
 	Schema  string       `json:"$schema,omitempty" yaml:"$schema,omitempty" jsonschema_description:"JSON Schema URL used by editors and validation tools."`
 	Version *int         `json:"version" yaml:"version" jsonschema:"required" jsonschema_description:"Configuration format version. Must be 1."`
-	TNL     *Project     `json:"tnl,omitempty" yaml:"tnl,omitempty" jsonschema_description:"Logical services and deployment bindings used by the tnl client."`
+	TNL     *Project     `json:"tnl,omitempty" yaml:"tnl,omitempty" jsonschema_description:"Project environments and their service bindings."`
 	TNLD    *TNLDSection `json:"tnld,omitempty" yaml:"tnld,omitempty" jsonschema_description:"Process configuration used by tnld."`
 }
 
@@ -43,6 +43,7 @@ type TNL struct {
 	OAuth              bool                `json:"oauth,omitempty" yaml:"oauth,omitempty" jsonschema_description:"Publish one shared OAuth callback URL while project tunnels run."`
 	Inspection         *Inspection         `json:"inspection,omitempty" yaml:"inspection,omitempty" jsonschema_description:"Local inspection capture and retention for HTTP services."`
 	Deployment         string              `json:"deployment" yaml:"deployment"`
+	Via                string              `json:"via,omitempty" yaml:"via,omitempty"`
 	DeploymentSettings DeploymentSettings  `json:"deployment_settings" yaml:"deployment_settings"`
 	Services           Services            `json:"services,omitempty" yaml:"services,omitempty" jsonschema_description:"Bindings for the selected deployment. Public endpoint access is selected on each binding, independently of visitor authorization."`
 	Webhooks           map[string]Webhook  `json:"webhooks,omitempty" yaml:"webhooks,omitempty" jsonschema_description:"Stable project webhook endpoints, delivered to running worktrees."`

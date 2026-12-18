@@ -95,7 +95,9 @@ def assert_tls_echo(connection: tnl.PostgresConnection) -> None:
             assert stream.recv(4) == b"ping"
 
 
+@pytest.mark.parametrize("job_pin", ["", "p-abcdefghijkl"])
 def test_borrowed_deployment_selection_tls_isolation_and_connect_only_authority(
+    job_pin: str,
     tmp_path: Path,
     native_connections: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -104,7 +106,7 @@ def test_borrowed_deployment_selection_tls_isolation_and_connect_only_authority(
     monkeypatch.setattr(_connections, "native_binary", lambda: binary)
     monkeypatch.delenv("TNL_TOKEN", raising=False)
     with subprocess.Popen(
-        [str(owner), str(tmp_path), str(binary)],
+        [str(owner), f"-tnl-publisher={job_pin}", str(tmp_path), str(binary)],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -130,6 +132,15 @@ def test_borrowed_deployment_selection_tls_isolation_and_connect_only_authority(
                     assert isinstance(a, tnl.PostgresConnection) and isinstance(
                         b, tnl.PostgresConnection
                     )
+                    assert_tls_echo(a)
+                    pin = "p-abcdefghijkl"
+                    pinned = await tnl.connect(first, "database", publisher=pin)
+                    assert isinstance(pinned, tnl.PostgresConnection)
+                    assert_tls_echo(pinned)
+                    with pytest.raises(tnl.TnlError) as conflict:
+                        await first.connect("database", publisher="p-abcdefghijkm")
+                    if job_pin:
+                        assert conflict.value.code == "sdk.configuration_invalid"
                     assert_tls_echo(a)
                     assert first._scope.selected.ipc is not sibling._scope.selected.ipc
                     first_ipc = first._scope.selected.ipc

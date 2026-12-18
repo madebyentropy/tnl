@@ -12,12 +12,9 @@ import (
 
 func TestInitSelectsStaticAppServiceWithoutEvaluatingTypeScript(t *testing.T) {
 	for _, configuration := range []string{
-		"version: 1\ntnl:\n  services: {web: {}, api: {}, db: {protocol: postgres}}\n  deployments:\n    local:\n      targets: {web: {}, api: {}, db: {address: 'localhost:5432'}}\n",
+		"version: 1\ntnl:\n  environments:\n    local:\n      services:\n        web:\n          http:\n            app: true\n        api:\n          http:\n            app: true\n        db:\n          postgres:\n            address: localhost:5432\n",
 		`import { defineConfig } from "@madebyentropy/tnl/config";
-export default defineConfig({
- services: { web: {}, api: {}, db: { protocol: "postgres" } },
- deployments: { local: { targets: { web: {}, api: {}, db: { address: "localhost:5432" } } } },
-});`,
+export default defineConfig({environments:{local:{services:{web:{http:{app:true}},api:{http:{app:true}},db:{postgres:{address: "localhost:5432"}}}}}});`,
 	} {
 		root := copyInitFixture(t, "vite")
 		name := "tnl.yml"
@@ -42,7 +39,7 @@ func TestInitKeepsDynamicServiceSelectionExplicit(t *testing.T) {
 	root := copyInitFixture(t, "vite")
 	marker := filepath.Join(root, "must-not-run")
 	source := `import { writeFileSync } from "node:fs"; writeFileSync(` + strconvQuote(marker) + `, "");
-export default () => ({ services: { web: {} } });`
+export default () => ({ environments: { local: { services: { web: {http: {app:true}} } } } });`
 	if err := os.WriteFile(filepath.Join(root, "tnl.config.ts"), []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +64,7 @@ func TestInitGeneratedFrameworkConfigKeepsExplicitAppSelection(t *testing.T) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			configuration := "version: 1\ntnl:\n  services: {app: {}, api: {}}\n  deployments:\n    local:\n      targets: {app: {}, api: {}}\n"
+			configuration := "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        app:\n          http:\n            app: true\n        api:\n          http:\n            app: true\n"
 			if err := os.WriteFile(filepath.Join(root, "tnl.yml"), []byte(configuration), 0o600); err != nil {
 				t.Fatal(err)
 			}

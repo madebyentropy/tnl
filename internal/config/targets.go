@@ -110,6 +110,8 @@ func NormalizeHTTPServiceTarget(service Service, value string) (string, error) {
 	return "http://" + address, nil
 }
 
+var ErrSSHProtocol = errors.New("ssh is not a service protocol; use tcp for an existing sshd")
+
 func validateTarget(service Service) error {
 	protocol := Protocol(service)
 	if !ValidProtocol(protocol) {

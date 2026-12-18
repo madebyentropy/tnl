@@ -6,7 +6,7 @@ import (
 )
 
 func TestIntegrationRegionalRoutingDefaultsAndChangesWithoutReplacingPublication(t *testing.T) {
-	f := newAppliedEndpointFixture(t, "http", true, true)
+	f := newAppliedEndpointFixture(t, "http", true)
 	ctx := t.Context()
 	before := f.authority(t)
 	for _, policy := range []string{"", "round-robin", "regional"} {

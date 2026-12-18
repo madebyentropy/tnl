@@ -45,9 +45,6 @@ var (
 type OpenOptions struct {
 	Root string
 	User bool
-	// StandaloneDeployments opens the private fixed-list deployment registry,
-	// not the user or system supervisor's public job registry.
-	StandaloneDeployments bool
 	// tests must explicitly select their uid for isolated system state.
 	TestOwnerUID *int
 }
@@ -57,39 +54,38 @@ type Kind string
 const (
 	KindService     Kind = "service"
 	KindConnector   Kind = "connector"
-	KindDeployment  Kind = "deployment"
 	KindIntegration Kind = "integration"
 )
 
 type Job struct {
 	AllowClassicalControlTLS bool              `json:"allow_classical_control_tls,omitempty"`
 	Integration              *HostInstallation `json:"integration,omitempty"`
+	Publisher                string            `json:"publisher,omitempty"`
+	ConnectorHostname        string            `json:"connector_hostname,omitempty"`
+	ProtocolPinned           bool              `json:"protocol_pinned,omitempty"`
 
-	TelemetryDisabled   bool                                   `json:"telemetry_disabled,omitempty"`
-	PreferredRegions    []string                               `json:"preferred_regions,omitempty"`
-	PathSelection       pathselection.Mode                     `json:"path_selection,omitempty"`
-	DeploymentMember    *controlv1.DeploymentPublisherIdentity `json:"deployment_member,omitempty"`
-	DeploymentInstance  string                                 `json:"deployment_instance,omitempty"`
-	IdentityDir         string                                 `json:"identity_dir,omitempty"`
-	Kind                Kind                                   `json:"kind,omitempty"`
-	ServiceID           string                                 `json:"service_id,omitempty"`
-	TrustRevision       int64                                  `json:"trust_revision,omitempty"`
-	PublisherPool       bool                                   `json:"publisher_pool,omitempty"`
-	IdentityID          string                                 `json:"identity_id,omitempty"`
-	StateDir            string                                 `json:"state_dir,omitempty"`
-	Project             *clientproject.Project                 `json:"project,omitempty"`
-	ProjectService      string                                 `json:"project_service,omitempty"`
-	Trust               *targettrust.Snapshot                  `json:"trust,omitempty"`
-	TargetSecurity      config.TargetSecurity                  `json:"target_security,omitzero"`
-	Endpoint            *controlv1.ServiceEndpoint             `json:"endpoint,omitempty"`
-	ID                  string                                 `json:"job_id"`
-	Name                string                                 `json:"name,omitempty"`
-	Server              string                                 `json:"server"`
-	PublisherIdentityID string                                 `json:"publisher_identity_id"`
-	GrantID             string                                 `json:"grant_id"`
-	Target              string                                 `json:"target"`
-	Protocol            config.ProtocolName                    `json:"protocol"`
-	ReadinessPath       string                                 `json:"readiness_path,omitempty"`
+	TelemetryDisabled   bool                       `json:"telemetry_disabled,omitempty"`
+	PreferredRegions    []string                   `json:"preferred_regions,omitempty"`
+	PathSelection       pathselection.Mode         `json:"path_selection,omitempty"`
+	Kind                Kind                       `json:"kind,omitempty"`
+	ServiceID           string                     `json:"service_id,omitempty"`
+	TrustRevision       int64                      `json:"trust_revision,omitempty"`
+	PublisherPool       bool                       `json:"publisher_pool,omitempty"`
+	IdentityID          string                     `json:"identity_id,omitempty"`
+	StateDir            string                     `json:"state_dir,omitempty"`
+	Project             *clientproject.Project     `json:"project,omitempty"`
+	ProjectService      string                     `json:"project_service,omitempty"`
+	Trust               *targettrust.Snapshot      `json:"trust,omitempty"`
+	TargetSecurity      config.TargetSecurity      `json:"target_security,omitzero"`
+	Endpoint            *controlv1.ServiceEndpoint `json:"endpoint,omitempty"`
+	ID                  string                     `json:"job_id"`
+	Name                string                     `json:"name,omitempty"`
+	Server              string                     `json:"server"`
+	PublisherIdentityID string                     `json:"publisher_identity_id"`
+	GrantID             string                     `json:"grant_id"`
+	Target              string                     `json:"target"`
+	Protocol            config.ProtocolName        `json:"protocol"`
+	ReadinessPath       string                     `json:"readiness_path,omitempty"`
 	// target trust is captured in Trust; control-server roots are independent.
 	ServerCAPEM    []byte                   `json:"server_ca_pem,omitempty"`
 	StreamCapacity int32                    `json:"stream_capacity,omitempty"`
@@ -143,14 +139,13 @@ func (s JobState) Valid() bool {
 }
 
 type Registry struct {
-	mu               sync.Mutex
-	database         *clientstate.Database
-	root             string
-	owner            int
-	user             bool
-	fixedDeployments bool
-	pins             map[string]os.FileInfo
-	key              []byte
+	mu       sync.Mutex
+	database *clientstate.Database
+	root     string
+	owner    int
+	user     bool
+	pins     map[string]os.FileInfo
+	key      []byte
 }
 
 // Open uses a standalone database and file wrapping key, including on macOS.
@@ -165,11 +160,8 @@ func OpenExisting(ctx context.Context, options OpenOptions) (*Registry, error) {
 }
 
 func open(ctx context.Context, options OpenOptions, create bool) (*Registry, error) {
-	if options.StandaloneDeployments && (options.User || !create) {
-		return nil, ErrScope
-	}
 	owner := 0
-	if options.User || options.StandaloneDeployments {
+	if options.User {
 		owner = os.Getuid()
 	}
 	if options.TestOwnerUID != nil {
@@ -213,7 +205,7 @@ func open(ctx context.Context, options OpenOptions, create bool) (*Registry, err
 	if err != nil {
 		return nil, err
 	}
-	r := &Registry{database: db, root: db.Root(), owner: owner, user: options.User, fixedDeployments: options.StandaloneDeployments, pins: map[string]os.FileInfo{}}
+	r := &Registry{database: db, root: db.Root(), owner: owner, user: options.User, pins: map[string]os.FileInfo{}}
 	// pin the registry lock before any reader or writer can use it.
 	lock, err := filelock.AcquireContext(ctx, filepath.Join(r.root, "jobs.lock"), owner)
 	if err == nil {
@@ -260,7 +252,7 @@ func (r *Registry) Credential(ctx context.Context, job Job) (credentialfile.File
 // Install returns the saved job with its registry-allocated ID. a failed
 // registry write can leave an unused encrypted key, but not a partial job.
 func (r *Registry) Install(ctx context.Context, job Job, identity authorityv1.PublisherEnrollmentResult, private publisherproof.PrivateKey) (Job, error) {
-	if r.fixedDeployments || job.ID != "" || validateJob(&job) != nil {
+	if job.Kind != KindService || job.ID != "" || validateJob(&job) != nil {
 		return Job{}, ErrScope
 	}
 	if !matches(job, identity) || len(private) != publisherproof.PrivateKeySize {
@@ -308,8 +300,6 @@ func (job Job) binding() jobBinding {
 	switch job.Kind {
 	case KindConnector:
 		return jobBinding{job.Kind, job.Server, job.ServiceID, job.IdentityID}
-	case KindDeployment:
-		return jobBinding{job.Kind, job.Server, job.DeploymentMember.DeploymentId, job.DeploymentInstance}
 	case KindIntegration:
 		return jobBinding{job.Kind, job.Server, job.Integration.Reference, ""}
 	default:
@@ -387,19 +377,6 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 			}
 			if job.Kind == KindConnector {
 				if err := releaseConnectorPort(ctx, job); err != nil {
-					return err
-				}
-			}
-			if job.Kind == KindDeployment {
-				member, private, profile, err := r.DeploymentIdentity(ctx, job)
-				if err != nil {
-					return err
-				}
-				value, err := credentialfile.NewDeployment(job.Server, job.DeploymentInstance, member, private)
-				if err != nil {
-					return err
-				}
-				if err := credentialfile.RetireDeployment(ctx, profile, value); err != nil {
 					return err
 				}
 			}
@@ -561,16 +538,13 @@ func (r *Registry) load(ctx context.Context) ([]Job, error) {
 	publishers := map[publisherBinding]bool{}
 	for i := range jobs {
 		original := jobs[i]
-		if !r.fixedDeployments && !opaqueid.Valid(original.ID, opaqueid.JobPrefix) {
+		if !opaqueid.Valid(original.ID, opaqueid.JobPrefix) {
 			if naming.ValidServiceName(original.ID) {
 				return nil, ErrLegacyRegistry
 			}
 			return nil, ErrUnsafeState
 		}
 		if validateJob(&jobs[i]) != nil || jobs[i].Server != original.Server || jobs[i].Target != original.Target || original.Revision == 0 || seen[original.ID] {
-			return nil, ErrUnsafeState
-		}
-		if r.fixedDeployments && (original.Kind != KindDeployment || original.ID != fixedDeploymentID(jobs[i])) {
 			return nil, ErrUnsafeState
 		}
 		binding := jobs[i].binding()
@@ -652,34 +626,19 @@ func validateJob(job *Job) error {
 		return ErrScope
 	}
 	if job.Kind != KindIntegration && job.Integration != nil ||
-		job.Kind != KindDeployment && job.DeploymentMember != nil ||
-		job.Kind != KindDeployment && job.DeploymentInstance != "" ||
-		job.Kind != KindDeployment && job.IdentityDir != "" ||
-		job.Kind != KindConnector && job.IdentityID != "" ||
+		job.Publisher != "" && (job.Kind != KindConnector || !naming.ValidPublisherDisplayID(job.Publisher)) ||
+		job.ConnectorHostname != "" && (job.Kind != KindConnector || !job.ProtocolPinned || job.Endpoint == nil ||
+			job.ConnectorHostname != naming.DatabaseConnectorHostname(string(job.Protocol), job.Endpoint.Hostname)) ||
+		job.Kind != KindConnector && (job.IdentityID != "" || job.ProtocolPinned) ||
 		job.Kind != KindConnector && job.Kind != KindIntegration && job.StateDir != "" ||
 		job.Kind != KindService && job.Kind != KindConnector && job.Endpoint != nil ||
 		job.Kind != KindService && (job.Project != nil || job.ProjectService != "" || job.PublisherPool || job.TargetSecurity != (config.TargetSecurity{})) ||
-		job.Kind == KindDeployment && (job.Trust != nil || job.TrustRevision != 0) ||
 		job.Kind != KindService && (job.StreamCapacity != 0 || job.Traffic != nil) {
 		return ErrScope
 	}
 	switch job.Kind {
 	case KindIntegration:
 		if !validHostJob(*job) {
-			return ErrScope
-		}
-	case KindDeployment:
-		if !naming.ValidServiceName(job.DeploymentInstance) {
-			return ErrScope
-		}
-		if job.IdentityDir != "" && (!filepath.IsAbs(job.IdentityDir) || filepath.Clean(job.IdentityDir) != job.IdentityDir) {
-			return ErrScope
-		}
-		if job.DeploymentMember == nil || job.DeploymentMember.PublisherIdentityId != job.PublisherIdentityID ||
-			job.DeploymentMember.DeploymentName == "local" || !naming.ValidServiceName(job.DeploymentMember.DeploymentName) ||
-			!opaqueid.Valid(job.PublisherIdentityID, opaqueid.PublisherIdentityPrefix) || !opaqueid.Valid(job.DeploymentMember.KeyId, opaqueid.PublisherIdentityKeyPrefix) ||
-			job.DeploymentMember.TeamId == "" || !opaqueid.Valid(job.DeploymentMember.DeploymentId, "dpl_") || job.DeploymentMember.ProjectKey == "" ||
-			job.ServiceID != "" || job.Target != "" || job.GrantID != "" || job.Protocol != "" {
 			return ErrScope
 		}
 	case KindConnector:
@@ -713,7 +672,7 @@ func validateJob(job *Job) error {
 	if err := ValidateTrust(job.ServerCAPEM); err != nil {
 		return err
 	}
-	if job.Kind == KindDeployment || job.Kind == KindIntegration {
+	if job.Kind == KindIntegration {
 		return nil
 	}
 	return validateTarget(job)

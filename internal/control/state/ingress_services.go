@@ -38,6 +38,7 @@ type IngressServices struct {
 	ValidUntil      time.Time
 	Runs            []IngressServiceRun
 	UnavailableRuns []IngressServiceRun
+	OnDemandHTTP    []OnDemandHTTPService
 }
 
 // ReadIngressServices reads current serving facts without locking publication
@@ -91,9 +92,34 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 			serviceIDs = append(serviceIDs, o.row.ServiceID)
 		}
 	}
+	if lease.Https {
+		eligible, err := q.ListOnDemandHTTPServices(ctx, lease.IngressPoolID)
+		if err != nil {
+			return result, err
+		}
+		for _, service := range eligible {
+			result.OnDemandHTTP = append(result.OnDemandHTTP, OnDemandHTTPService{Target: HTTPActivationTarget{
+				ServiceID: service.ServiceID, AssignmentID: service.AssignmentID,
+				Hostname: service.CertificateHostname, EndpointRevision: service.EndpointRevision,
+			}})
+			serviceIDs = append(serviceIDs, service.ServiceID)
+		}
+	}
 	configurations, err := d.serviceConfigurations(ctx, q, serviceIDs)
 	if err != nil {
 		return result, err
+	}
+	for i, entry := range result.OnDemandHTTP {
+		declaration := configurations[entry.Target.ServiceID]
+		if declaration == nil {
+			return result, ErrServiceAccess
+		}
+		if settings := declaration.HTTP; settings != nil && settings.Access != nil {
+			result.OnDemandHTTP[i].IP, err = d.serviceIPPolicy(entry.Target.ServiceID, settings.Access.IP)
+			if err != nil {
+				return result, err
+			}
+		}
 	}
 	connections, err := q.ListIngressServiceRelays(ctx, controlstatedb.ListIngressServiceRelaysParams{
 		ServiceRunIds: ids, Now: timestamptz(now),

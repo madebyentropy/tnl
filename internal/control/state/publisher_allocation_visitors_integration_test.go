@@ -105,7 +105,7 @@ func TestIntegrationPublisherNamespaceAllocationVisitorOwnership(t *testing.T) {
 		}
 		_, _, _, leases := publishRunPrerequisitesInDatabase(t, d, now, nil)
 		access := publisherAccess(t, d, publisher, key, "192.0.2.10", now)
-		run := readyAppliedServiceRun(t, d, access, key, service, netip.MustParseAddr("192.0.2.10"), leases, now)
+		run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("192.0.2.10"), leases, now)
 		auth := ServiceHTTPRun{Subject: visitorscope.Scope{Kind: visitorscope.Service, ID: service.ID}, RunID: run.RunID, Number: run.RunNumber, Token: credentials.ServiceRunToken(run.Token)}
 		decoded, err := base64.RawURLEncoding.Strict().DecodeString(secret)
 		if err != nil {
@@ -165,6 +165,52 @@ func TestIntegrationPublisherNamespaceAllocationVisitorOwnership(t *testing.T) {
 	}
 }
 
+// older shared allocations keep their visitor and cleanup ownership, even
+// though the registered key can no longer publish or reclaim them.
+func historicalSharedAllocation(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, environment string) string {
+	t.Helper()
+	ctx := t.Context()
+	request, _ := managementRegistration(t, DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, r.Now)
+	request.Permissions = map[string][]string{"connect": {"web"}}
+	credential, err := d.RegisterDeploymentCredential(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTestTransaction(t, tx)
+	if _, err := tx.Exec(ctx, `UPDATE control.deployment_management_grants SET temporary_publication='restricted' WHERE grant_id=$1`, credential.GrantID); err != nil {
+		t.Fatal(err)
+	}
+	id := mustOpaqueID(t, opaqueid.ServicePrefix)
+	endpoint := serviceEndpoint{ServiceID: id, DeploymentID: environment, Public: true, Automation: true}
+	if err := tx.QueryRow(ctx, `INSERT INTO control.services(id,team_id,name,name_scope,protocol,created_by_identity_id,
+		idempotency_key,request_digest,created_at,updated_at,ephemeral,domain_id,certificate_hostname,certificate_scope,
+		ingress_pool_id,service_port,public)
+		SELECT $1,e.team_id,'temporary','allocation/'||$1,'http',$2,$1,sha256($1::text::bytea),$3,$3,true,e.domain_id,
+			'temporary.'||e.namespace,'temporary.'||e.namespace,t.ingress_pool_id,443,true
+		FROM control.deployments e JOIN control.teams t ON t.id=e.team_id WHERE e.id=$4
+		RETURNING domain_id,certificate_hostname,ingress_pool_id`, id, r.ActorID, r.Now, environment).
+		Scan(&endpoint.DomainID, &endpoint.Hostname, &endpoint.PoolID); err != nil {
+		t.Fatal(err)
+	}
+	endpoint.Namespace = strings.TrimPrefix(endpoint.Hostname, "temporary.")
+	if _, err := tx.Exec(ctx, `INSERT INTO control.publisher_namespace_allocations(service_id,publisher_identity_id,
+		publisher_grant_id,invocation_id,deployment_id,required_temporary_approval) VALUES($1,$2,$3,$4,$5,'restricted')`,
+		id, credential.ClientID, credential.GrantID, mustOpaqueID(t, opaqueid.InvocationPrefix), environment); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcileServiceEndpoint(ctx, tx, endpoint, r.Now); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func TestIntegrationDeploymentAllocationVisitorOwnership(t *testing.T) {
 	d, now, owner, team := newAuthorityTeam(t)
 	ownerSession := newOIDCSession(t, d, now)
@@ -174,6 +220,7 @@ func TestIntegrationDeploymentAllocationVisitorOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := selectedProjectRequest(ApplyProjectConfigurationRequest{TeamID: team.ID, ActorID: owner, ProjectKey: "allocation-visitors", SourceFingerprint: strings.Repeat("a", 64), Configuration: ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"web": {Target: "app", Public: new(true)}}}, Now: now}, "production")
+	host := pairPublicationHost(t, d, &r)
 	if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
@@ -181,26 +228,34 @@ func TestIntegrationDeploymentAllocationVisitorOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := deploymentPublicationFixture{d: d, now: now, project: r, production: production}
-	_, _, publisher, _ := f.approve(t, nil, "restricted")
-	service, err := d.AllocateDeploymentPublication(t.Context(), f.allocation(t, publisher))
+	publisher := host.access(t, d, r, true)
+	service, err := d.GetServiceForPublisher(t.Context(), production.Services["web"].ID, publisher.PublisherIdentity, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Run("owner", func(t *testing.T) { assertAllocationHumanVisitor(t, d, service.ID, ownerSession, now, true) })
-	t.Run("admin", func(t *testing.T) { assertAllocationHumanVisitor(t, d, service.ID, admin, now, true) })
-	t.Run("ordinary-member", func(t *testing.T) { assertAllocationHumanVisitor(t, d, service.ID, member, now, false) })
+	t.Run("assigned-service", func(t *testing.T) {
+		assertAllocationHumanVisitor(t, d, service.ID, ownerSession, now, true)
+		assertAllocationHumanVisitor(t, d, service.ID, admin, now, false)
+		assertAllocationHumanVisitor(t, d, service.ID, member, now, false)
+	})
+	shared := historicalSharedAllocation(t, d, r, production.ID)
+	t.Run("owner", func(t *testing.T) { assertAllocationHumanVisitor(t, d, shared, ownerSession, now, true) })
+	t.Run("admin", func(t *testing.T) { assertAllocationHumanVisitor(t, d, shared, admin, now, true) })
+	t.Run("ordinary-member", func(t *testing.T) { assertAllocationHumanVisitor(t, d, shared, member, now, false) })
 	t.Run("publication-is-not-visitor-approval", func(t *testing.T) {
 		if _, err := d.IssueVisitorToken(t.Context(), testVisitorIssuer, visitorscope.Scope{Kind: visitorscope.Service, ID: service.ID}, RegisteredKeyTokenSource{Credential: publisher.Token}, now); err == nil {
-			t.Fatal("temporary publication credential granted visitor access")
+			t.Fatal("assigned publisher received visitor access")
 		}
 	})
 	if _, err := d.SetMembershipRole(t.Context(), owner, team.ID, adminMembership.ID, "member", now); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("former-admin", func(t *testing.T) { assertAllocationHumanVisitor(t, d, service.ID, admin, now, false) })
+	t.Run("former-admin", func(t *testing.T) { assertAllocationHumanVisitor(t, d, shared, admin, now, false) })
 	if _, err := d.SetMembershipRole(t.Context(), owner, team.ID, memberMembership.ID, "admin", now); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("current-admin", func(t *testing.T) { assertAllocationHumanVisitor(t, d, service.ID, member, now, true) })
+	t.Run("current-admin", func(t *testing.T) {
+		assertAllocationHumanVisitor(t, d, shared, member, now, true)
+		assertAllocationHumanVisitor(t, d, service.ID, member, now, false)
+	})
 }

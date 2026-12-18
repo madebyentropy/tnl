@@ -41,8 +41,7 @@ func TestIntegrationDeploymentPublisherRevocationFencesManagerCredentialWriters(
 			defer workers.stop()
 			done := make(chan error, 1)
 			workers.Go(func() {
-				done <- caller.RevokeDeploymentPublisher(ctx, scope, f.replica.member.DeploymentID,
-					f.replica.member.PublisherIdentityID, f.now)
+				done <- caller.DeleteDeployment(ctx, scope, f.replica.EnvironmentID, f.replica.Revision, f.now)
 			})
 			pid := waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
 			var replacement string

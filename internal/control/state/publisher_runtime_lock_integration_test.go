@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/rand"
 	"strings"
 	"testing"
 	"time"
@@ -18,27 +17,11 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{},
 				Services: map[string]ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}}}
 			r = selectedProjectRequest(r, "remote")
-			if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
+			host := pairPublicationHost(t, d, &r)
+			if _, err := d.PushEnvironment(t.Context(), r); err != nil {
 				t.Fatal(err)
 			}
-			enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey,
-				r.Deployment, r.ActorID, 2, time.Hour, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var replicas [2]enrolledDeploymentReplica
-			for index := range replicas {
-				public, private, err := publisherproof.GenerateKey(rand.Reader)
-				if err != nil {
-					t.Fatal(err)
-				}
-				replicas[index].private = private
-				replicas[index].member, err = d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, now)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			first, second := replicas[0], replicas[1]
+			first, second := host.register(t, d, r, false), host.register(t, d, r, false)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			gate, err := d.pool.Begin(ctx)
@@ -49,11 +32,11 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			// stage the authority row change before the runtime takes its first
 			// identity lock. rollback must restore both authority and progress.
 			if _, err := gate.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`,
-				first.member.PublisherIdentityID, now); err != nil {
+				first.ID, now); err != nil {
 				t.Fatal(err)
 			}
-			request := PublisherRuntimeRequest{PublisherIdentityID: first.member.PublisherIdentityID,
-				ScopeID: first.member.DeploymentID, ProcessRunID: strings.Repeat("a", 32), Action: "start",
+			request := PublisherRuntimeRequest{PublisherIdentityID: first.ID,
+				ScopeID: first.GrantID, ProcessRunID: strings.Repeat("a", 32), Action: "start",
 				Audience: "https://control.example/v1/publisher-runtime", Now: time.Now()}
 			if outcome == "expire-offset-clock" {
 				// the authorization clock is relative to the supplied entry time,
@@ -64,8 +47,8 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			if strings.HasPrefix(outcome, "expire") {
 				signedAt = signedAt.Add(-publisherproof.AssertionLifetime + 2*time.Second)
 			}
-			request.Assertion, err = publisherproof.Sign(request.PublisherIdentityID, first.member.KeyID,
-				publisherproof.RuntimeScope(request.ScopeID, request.Action, request.ProcessRunID, 0, ""),
+			request.Assertion, err = publisherproof.Sign(request.PublisherIdentityID, first.KeyID,
+				publisherproof.RuntimeScope(request.ScopeID, request.Action, request.ProcessRunID, 0),
 				request.Audience, first.private, signedAt)
 			if err != nil {
 				t.Fatal(err)
@@ -80,9 +63,9 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
 			independent := request
 			independent.Now = time.Now()
-			independent.PublisherIdentityID = second.member.PublisherIdentityID
-			independent.Assertion, err = publisherproof.Sign(independent.PublisherIdentityID, second.member.KeyID,
-				publisherproof.RuntimeScope(independent.ScopeID, independent.Action, independent.ProcessRunID, 0, ""),
+			independent.PublisherIdentityID, independent.ScopeID = second.ID, second.GrantID
+			independent.Assertion, err = publisherproof.Sign(independent.PublisherIdentityID, second.KeyID,
+				publisherproof.RuntimeScope(independent.ScopeID, independent.Action, independent.ProcessRunID, 0),
 				independent.Audience, second.private, time.Now())
 			if err != nil {
 				t.Fatal(err)
@@ -90,7 +73,7 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			call, stop := context.WithTimeout(ctx, time.Second)
 			started, err := d.PublisherRuntime(call, independent)
 			stop()
-			if err != nil || started.Epoch != 1 || started.DeploymentLease == nil {
+			if err != nil || started.Epoch != 1 || started.LeaseExpiresAt == nil || started.LeaseExpiresAt.After(*second.ExpiresAt) {
 				t.Fatal("identity wait excluded a sibling deployment publisher", err)
 			}
 			if strings.HasPrefix(outcome, "expire") {
@@ -125,9 +108,12 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 				t.Fatalf("runtime %s after waiting: want exact identity denial, got %v", outcome, err)
 			}
 			for _, table := range []string{"publisher_runtimes", "publisher_assertions", "deployment_publisher_leases"} {
+				if table == "deployment_publisher_leases" {
+					wantRows = 0
+				}
 				var rows int
 				if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.`+table+` WHERE publisher_identity_id=$1`,
-					first.member.PublisherIdentityID).Scan(&rows); err != nil || rows != wantRows {
+					first.ID).Scan(&rows); err != nil || rows != wantRows {
 					t.Fatalf("%s retained a partial runtime transaction: rows=%d want=%d error=%v", table, rows, wantRows, err)
 				}
 			}

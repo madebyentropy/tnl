@@ -65,7 +65,7 @@ func TestDatabaseTransactionOperationLabels(t *testing.T) {
 	}
 	for _, operation := range []ServerOperation{
 		OpCreateServiceRun, OpHeartbeatServiceRun, OpCloseServiceRun,
-		OpRedeemDeploymentPublisherEnrollment, OpRevokeDeploymentPublisher, OpRevokePublisherIdentity,
+		OpRegisterIntegrationPublisher, OpRenewIntegrationPublisher, OpRevokePublisherIdentity,
 	} {
 		ctx, finish := ControlOperation(WithMetrics(t.Context(), m), operation)
 		if CurrentControlOperation(ctx) != operation {

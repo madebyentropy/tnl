@@ -49,6 +49,7 @@ type connectorConnectionBackend struct {
 	refreshAssertion                                       func(context.Context) (string, error)
 	deadlineChanged                                        chan struct{}
 	listeners                                              map[string]*ownedServiceListener
+	pinnedListeners                                        int
 	initialServices                                        []string
 	services                                               map[string]controlv1.ServiceSummary
 	metadata                                               meta.PublicMetadata
@@ -111,14 +112,15 @@ func (b *connectorConnectionBackend) publishLocked() {
 		v := *b.verification
 		s.verification = &v
 	}
-	for name, owner := range b.listeners {
+	for key, owner := range b.listeners {
 		p := owner.attempt
+		name, _, err := connectorruntime.SplitListenerKey(key)
 		service, allowed := b.services[name]
-		if !allowed || !p.matches(service) {
+		if err != nil || !allowed || !p.matches(service) {
 			continue
 		}
 		if failed, ok := p.state.(servingFailed); ok {
-			s.errors[name] = failed.err
+			s.errors[key] = failed.err
 			continue
 		}
 		serving, ok := p.state.(*servingService)
@@ -126,7 +128,7 @@ func (b *connectorConnectionBackend) publishLocked() {
 			continue
 		}
 		if b.closed {
-			s.errors[name] = connectorruntime.ErrExpired
+			s.errors[key] = connectorruntime.ErrExpired
 			continue
 		}
 		deadline := b.deadline
@@ -142,7 +144,7 @@ func (b *connectorConnectionBackend) publishLocked() {
 		if p.service.Protocol != controlv1.Tcp {
 			c.SSL = &connectorruntime.TLSOptions{ServerName: p.service.Endpoint.Hostname, RejectUnauthorized: true}
 		}
-		s.connections[name] = c
+		s.connections[key] = c
 	}
 	b.snapshot.Store(s)
 	if b.deadlineChanged != nil {
@@ -202,12 +204,16 @@ func (b *connectorConnectionBackend) Start(ctx context.Context) (meta.PublicMeta
 	if b.deployment != nil {
 		// the owner renews a finite horizon without moving the credential's cap.
 		b.deadline = minTime(time.Now().Add(time.Hour), b.deployment.ExpiresAt())
-		for _, name := range b.scope.Services {
-			service, err := b.deployment.SelectService(ctx, name)
-			if err != nil {
-				continue
+		// run selection can start compute. SDK requests supply their service
+		// and publisher only at preparation, after this shared owner starts.
+		if b.sdk == nil {
+			for _, name := range b.scope.Services {
+				service, err := b.deployment.SelectService(ctx, name, "")
+				if err != nil {
+					continue
+				}
+				services[name] = service
 			}
-			services[name] = service
 		}
 	} else if b.scope.Workload != "" {
 		_, key, err := ed25519.GenerateKey(rand.Reader)
@@ -300,13 +306,14 @@ func (b *connectorConnectionBackend) Start(ctx context.Context) (meta.PublicMeta
 	return metadata, deadline, nil
 }
 
-func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (connectorruntime.Connection, error) {
+func (b *connectorConnectionBackend) Connect(ctx context.Context, key string) (connectorruntime.Connection, error) {
 	ctx, finish, err := b.begin(ctx)
 	if err != nil {
 		return connectorruntime.Connection{}, err
 	}
 	defer finish()
-	if !slices.Contains(b.scope.Services, name) {
+	name, _, err := connectorruntime.SplitListenerKey(key)
+	if err != nil || !slices.Contains(b.scope.Services, name) {
 		return connectorruntime.Connection{}, connectorruntime.ErrInvalid
 	}
 	b.mu.Lock()
@@ -330,7 +337,11 @@ func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (
 	}
 	b.mu.Lock()
 	service, found := b.services[name]
-	owner := b.listeners[name]
+	owner := b.listeners[key]
+	if owner.drainingPin() {
+		b.mu.Unlock()
+		return connectorruntime.Connection{}, connectorruntime.ErrUnavailable
+	}
 	client := b.workload
 	serving := owner.serving(service, client)
 	warm := serving != nil && time.Now().Before(serving.authorizedUntil)
@@ -341,7 +352,7 @@ func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (
 		}
 		// an approved sibling can become ready after startup. its first explicit
 		// selection establishes the binding ID fenced by every later refresh.
-		service, err = b.refreshService(ctx, name, service, client)
+		service, err = b.refreshService(ctx, key, service, client)
 		if err != nil {
 			return connectorruntime.Connection{}, err
 		}
@@ -350,7 +361,7 @@ func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (
 		return connectorruntime.Connection{}, connectorruntime.ErrInvalid
 	}
 	if warm {
-		if snapshot, err := b.Prepared(name); err == nil {
+		if snapshot, err := b.Prepared(key); err == nil {
 			return snapshot, nil
 		}
 	}
@@ -371,7 +382,7 @@ func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (
 	// refresh approved metadata only at an explicit preparation boundary. the
 	// service ID stays fenced by the current session's immutable authorization.
 	if !warm && found {
-		fresh, err := b.refreshService(ctx, name, service, client)
+		fresh, err := b.refreshService(ctx, key, service, client)
 		if err != nil {
 			return connectorruntime.Connection{}, err
 		}
@@ -385,7 +396,7 @@ func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (
 	}
 	b.mu.Unlock()
 	if p == nil {
-		p, err = b.prepareService(ctx, name, owner, service, client)
+		p, err = b.prepareService(ctx, key, owner, service, client)
 		if err != nil {
 			return connectorruntime.Connection{}, err
 		}
@@ -402,7 +413,7 @@ func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (
 		}
 	}
 	b.mu.Lock()
-	if b.workload != client || b.closed || b.listeners[name].attempt != p {
+	if b.workload != client || b.closed || b.listeners[key].attempt != p {
 		b.mu.Unlock()
 		return connectorruntime.Connection{}, connectorruntime.ErrUnprepared
 	}
@@ -414,11 +425,15 @@ func (b *connectorConnectionBackend) Connect(ctx context.Context, name string) (
 	serving.authorizedUntil = validUntil
 	b.publishLocked()
 	b.mu.Unlock()
-	return b.Prepared(name)
+	return b.Prepared(key)
 }
 
-func (b *connectorConnectionBackend) refreshService(ctx context.Context, name string, approved controlv1.ServiceSummary, client *workload.Client) (controlv1.ServiceSummary, error) {
+func (b *connectorConnectionBackend) refreshService(ctx context.Context, key string, approved controlv1.ServiceSummary, client *workload.Client) (controlv1.ServiceSummary, error) {
 	service := approved
+	name, publisher, err := connectorruntime.SplitListenerKey(key)
+	if err != nil {
+		return service, err
+	}
 	if client != nil {
 		inventory, err := client.ListServices(ctx)
 		if err != nil {
@@ -437,7 +452,7 @@ func (b *connectorConnectionBackend) refreshService(ctx context.Context, name st
 		if approved.Id == "" && !slices.Contains(b.scope.Services, name) {
 			return service, connectorruntime.ErrUnauthorized
 		}
-		current, err := b.deployment.SelectService(ctx, name)
+		current, err := b.deployment.SelectService(ctx, name, publisher)
 		if err != nil {
 			return service, err
 		}
@@ -516,6 +531,10 @@ func (b *connectorConnectionBackend) SnapshotFor(name, assertion string) (connec
 	if c.SSL != nil {
 		ssl := *c.SSL
 		c.SSL = &ssl
+	}
+	if c.Handoff != nil {
+		h := *c.Handoff
+		c.Handoff = &h
 	}
 	if assertion != "" {
 		digest := sha256.Sum256([]byte(assertion))
@@ -783,9 +802,13 @@ func (b *connectorConnectionBackend) Kubeconfig() string {
 	}
 	return ""
 }
-func (b *connectorConnectionBackend) prepareKube(ctx context.Context, name string, service controlv1.ServiceSummary, connection connectorruntime.Connection) (serviceKubeconfig, error) {
+func (b *connectorConnectionBackend) prepareKube(ctx context.Context, key string, service controlv1.ServiceSummary, connection connectorruntime.Connection) (serviceKubeconfig, error) {
 	b.kubeMu.Lock()
 	defer b.kubeMu.Unlock()
+	name, publisher, err := connectorruntime.SplitListenerKey(key)
+	if err != nil {
+		return serviceKubeconfig{}, err
+	}
 	source, err := kubeconfig.ResolveSource(kubeconfig.Source{TokenFile: b.kubeOptions.KubeTokenFile, ConfigFile: b.kubeOptions.KubeUserConfig, ExistingUser: b.kubeOptions.KubeUser}, service.KubernetesAuth)
 	if err != nil {
 		return serviceKubeconfig{}, err
@@ -812,8 +835,8 @@ func (b *connectorConnectionBackend) prepareKube(ctx context.Context, name strin
 	if err != nil {
 		return serviceKubeconfig{}, err
 	}
-	owner := kubeconfig.Owner{ControlURL: b.scope.Server, TeamID: b.teamID, SourceID: b.scope.SourceID, ServiceID: service.Id}
-	result, err := plan.Prepare(ctx, kubeconfig.Options{Owner: owner, ProjectLabel: b.scope.ProjectLabel, Service: name, Namespace: b.kubeOptions.Namespace, Server: "https://" + net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port)), TLSServerName: service.Endpoint.Hostname, Helper: b.executable, Profile: filepath.Join(b.directory, "handle.json"), CredentialArgs: []string{"runtime", "connections", "kube-credential", "--handle", filepath.Join(b.directory, "handle.json"), "--service", name}})
+	owner := kubeconfig.Owner{ControlURL: b.scope.Server, TeamID: b.teamID, SourceID: b.scope.SourceID, ServiceID: service.Id, Publisher: publisher}
+	result, err := plan.Prepare(ctx, kubeconfig.Options{Owner: owner, ProjectLabel: b.scope.ProjectLabel, Service: name, Namespace: b.kubeOptions.Namespace, Server: "https://" + net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port)), TLSServerName: service.Endpoint.Hostname, Helper: b.executable, Profile: filepath.Join(b.directory, "handle.json"), CredentialArgs: []string{"runtime", "connections", "kube-credential", "--handle", filepath.Join(b.directory, "handle.json"), "--service", key}})
 	if err == nil && private {
 		b.sessionKubeResult = result
 	}

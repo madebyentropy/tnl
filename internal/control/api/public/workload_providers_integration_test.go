@@ -113,6 +113,7 @@ func TestIntegrationWorkloadProviderSessions(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := controlv1.ApplyProjectConfigurationRequest{Deployment: "production", ServiceDeclarations: controlv1.ProjectServiceDeclarations{"inventory": "http", "models": "postgres"}, TeamId: team, Source: &testProjectSource, Configuration: wire}
+			body.Via = new(controltest.PairHost(t, d, team, human.Identity.Identity.ID).Name)
 			applied, err := owner.ApplyProjectConfiguration(ctx, "store", body)
 			if err != nil {
 				t.Fatal(err)

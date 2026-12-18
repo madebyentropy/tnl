@@ -45,6 +45,11 @@ func (p pairing) handle(ctx context.Context, event cfn.Event) (string, map[strin
 		return "", nil, errors.New("could not read the pairing role")
 	}
 	body := p.installation
+	mode, ok := event.ResourceProperties["OnDemand"].(string)
+	if !ok || mode != "true" && mode != "false" {
+		return "", nil, errors.New("missing tnl activation mode")
+	}
+	body.OnDemand = new(mode == "true")
 	body.Evidence, err = integrationproof.AWSInstallation(ctx, p.control.ControlURL(), body, credentials, time.Now())
 	if err != nil {
 		return "", nil, errors.New("could not sign the installation report")
@@ -53,7 +58,7 @@ func (p pairing) handle(ctx context.Context, event cfn.Event) (string, map[strin
 	if err != nil {
 		return "", nil, errors.New("could not report the stack to tnl; check the control URL, team, account, region and pairing role")
 	}
-	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != p.control.ControlURL()+"/setup/aws/"+ref.Reference || !ref.ApproveBefore.After(time.Now()) {
+	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != p.control.ControlURL()+"/setup/"+ref.Reference || !ref.ApproveBefore.After(time.Now()) {
 		return "", nil, errors.New("invalid installation review URL")
 	}
 	return ref.Reference, map[string]any{"SetupUrl": ref.SetupUrl}, nil
@@ -73,7 +78,7 @@ func handle(ctx context.Context, event cfn.Event) (string, map[string]any, error
 	}
 	p := pairing{control: c, credentials: cfg.Credentials, installation: controlv1.IntegrationInstallation{
 		Team: os.Getenv("TEAM"), IntegrationId: os.Getenv("REGISTRATION"), StackArn: os.Getenv("STACK_ARN"), RuntimeRoleId: os.Getenv("ROLE_ID"),
-		Spec: controlv1.IntegrationSpec{Name: os.Getenv("INTEGRATION"), Compute: controlv1.IntegrationSpecCompute(os.Getenv("COMPUTE")), Provider: "aws", AccountId: os.Getenv("ACCOUNT"), Region: cfg.Region},
+		Spec: controlv1.IntegrationSpec{Name: os.Getenv("INTEGRATION"), Compute: "ecs", Provider: "aws", AccountId: os.Getenv("ACCOUNT"), Region: cfg.Region},
 	}}
 	return p.handle(ctx, event)
 }

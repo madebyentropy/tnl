@@ -88,8 +88,8 @@ type privateSelectionResponseStore struct {
 	issued controlstate.ServiceSelection
 }
 
-func (s privateSelectionResponseStore) SelectServiceRun(_ context.Context, serviceID, identityID, deviceID string, _ time.Time) (controlstate.ServiceSelection, error) {
-	if serviceID != s.issued.ServiceID || deviceID != s.issued.DeviceID || identityID != s.issued.IdentityID {
+func (s privateSelectionResponseStore) SelectDeviceServiceRun(_ context.Context, serviceID, identityID, deviceID, publisher string, _ time.Time) (controlstate.ServiceSelection, error) {
+	if serviceID != s.issued.ServiceID || deviceID != s.issued.DeviceID || identityID != s.issued.IdentityID || publisher != s.issued.Publisher {
 		panic("run selected for the wrong authenticated scope")
 	}
 	return s.issued, nil

@@ -6,7 +6,8 @@ import asyncio
 import inspect
 import os
 from collections.abc import Awaitable, Callable, Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Protocol, cast
 
 from ._protocol import TnlError
@@ -32,6 +33,14 @@ class _Outcome[T]:
 @dataclass(slots=True)
 class _Entry[T]:
     created: asyncio.Task[_Outcome[T]]
+    draining: asyncio.Task[BaseException | None] | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Binding:
+    transport: Hashable
+    sequence: int = 0
+    drain_until: datetime | None = field(default=None, compare=False)
 
 
 class _Factory[C, T]:
@@ -41,16 +50,23 @@ class _Factory[C, T]:
         *,
         create: Callable[[C], T | Awaitable[T]],
         close: Callable[[T], None | Awaitable[None]],
+        drain: Callable[[T, datetime], None | Awaitable[None]] | None = None,
         finalize: Callable[[], Awaitable[list[BaseException]]] | None = None,
         on_closed: Callable[[], None] | None = None,
         shutdown_deadline: Callable[[], float | None] | None = None,
         acquisition_stopped: Callable[[BaseException], bool] | None = None,
     ) -> None:
-        if not callable(create) or not callable(close):
+        if (
+            not callable(create)
+            or not callable(close)
+            or (drain is not None and not callable(drain))
+        ):
             raise TnlError("sdk.configuration_invalid", "supply create and close client callbacks")
         self._acquire = acquire
         self._create = create
         self._close = close
+        self._drain = drain
+        self._sequences: dict[Hashable, int] = {}
         self._finalize = finalize
         self._finalized = finalize is None
         self._on_closed = on_closed
@@ -156,6 +172,16 @@ class _Factory[C, T]:
             raise
         if self._closed:
             raise self._closed_error
+        if isinstance(key, _Binding):
+            previous = self._sequences.get(key.transport, 0)
+            if key.sequence < previous:
+                raise TnlError("sdk.connection_unavailable", "the publisher has withdrawn")
+            if key.sequence > previous:
+                self._sequences[key.transport] = key.sequence
+                old_key = _Binding(key.transport, previous)
+                old = self._entries.get(old_key)
+                if old is not None and self._drain is not None and key.drain_until is not None:
+                    old.draining = asyncio.create_task(self._dispose(old_key, old, key.drain_until))
         entry = self._entries.get(key)
         if entry is None:
             created = asyncio.create_task(self._make(connection))
@@ -171,6 +197,8 @@ class _Factory[C, T]:
         value = (await asyncio.shield(entry.created)).unwrap()
         if self._closed:
             raise self._closed_error
+        if isinstance(key, _Binding) and key.sequence < self._sequences.get(key.transport, 0):
+            raise TnlError("sdk.connection_unavailable", "the publisher has withdrawn")
         return value
 
     async def _make(self, connection: C) -> _Outcome[T]:
@@ -226,6 +254,31 @@ class _Factory[C, T]:
         if failures:
             raise BaseExceptionGroup("client cleanup failed", failures)
 
+    async def _dispose(
+        self, key: Hashable, entry: _Entry[T], deadline: datetime | None = None
+    ) -> BaseException | None:
+        try:
+            value = (await entry.created).unwrap()
+            if (
+                self._shutdown_until is not None
+                and asyncio.get_running_loop().time() >= self._shutdown_until
+            ):
+                self._timeout_failure = TimeoutError(
+                    "client shutdown budget expired before application cleanup"
+                )
+                raise self._timeout_failure
+            if deadline is not None and self._drain is not None:
+                result = self._drain(value, deadline)
+            else:
+                result = self._close(value)
+            if result is not None:
+                await self._application(result)
+            if self._entries.get(key) is entry:
+                del self._entries[key]
+            return None
+        except BaseException as error:
+            return error
+
     async def _cleanup(self) -> list[BaseException]:
         pending = await asyncio.gather(*tuple(self._pending), return_exceptions=True)
         failures: list[BaseException] = []
@@ -236,24 +289,12 @@ class _Factory[C, T]:
                     failures.append(error)
 
         async def close_entry(key: Hashable, entry: _Entry[T]) -> BaseException | None:
-            try:
-                value = (await entry.created).unwrap()
-                if (
-                    self._shutdown_until is not None
-                    and asyncio.get_running_loop().time() >= self._shutdown_until
-                ):
-                    self._timeout_failure = TimeoutError(
-                        "client shutdown budget expired before application cleanup"
-                    )
-                    raise self._timeout_failure
-                result = self._close(value)
-                if result is not None:
-                    await self._application(result)
-                if self._entries.get(key) is entry:
-                    del self._entries[key]
-                return None
-            except BaseException as error:
-                return error
+            if entry.draining is None:
+                return await self._dispose(key, entry)
+            # a failed drain is reported first; a later close can retry it.
+            failure = await entry.draining
+            entry.draining = None
+            return failure
 
         results = await asyncio.gather(
             *(close_entry(key, entry) for key, entry in tuple(self._entries.items())),

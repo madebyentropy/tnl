@@ -11,10 +11,7 @@ import {
   getDeployment,
   listDeployments,
   updateDeployment,
-  createPublisherEnrollment,
-  getPublisher,
-  listPublishers,
-  revokePublisher,
+  listIntegrationPublishers,
   type Deployment,
 } from "@madebyentropy/tnl/control";
 
@@ -30,19 +27,11 @@ const deployment: Deployment = {
   targets: { db: { address: "db.internal:5432", tls: { ca: "system" } } },
   services: { db: { id: serviceId, protocol: "postgres", trust_revision: 1 } },
 };
-const member = {
-  team_id: query.team_id,
-  project_key: project.project_key,
-  deployment_id: deployment.id,
-  deployment_name: deployment.name,
-  publisher_identity_id: "pub_customer",
-  key_id: "key_customer",
-  observed_revision: "1",
-  current_revision: "1",
-  snapshot_at: "2026-11-13T12:00:00+01:00",
-  healthy: false,
-  services: { db: "postgres" },
+const inventory = {
+  publishers: [{ publisher: "p-abcdefghijkl", state: "ready", services: 2, connections: 4 }],
+  next_cursor: "publisher-next",
 };
+const integration = { integration_id: "int_office" };
 const path = { ...project, deployment: deployment.id };
 const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { ETag: '"1"' } });
@@ -62,22 +51,18 @@ function mockTransport(implementation: FetchCall) {
 describe("HTTP management entry point", () => {
   it("exports only transport configuration and approved management operations", () => {
     expect(Object.keys(http).sort()).toEqual([
-      "approveIntegration",
       "control",
       "createConfig",
       "createDeployment",
       "createIntegration",
-      "createPublisherEnrollment",
       "deleteDeployment",
       "getDeployment",
       "getIntegrationSetup",
-      "getPublisher",
       "listDeployments",
+      "listIntegrationPublishers",
       "listIntegrations",
-      "listPublishers",
       "removeIntegration",
       "renameIntegration",
-      "revokePublisher",
       "setIntegrationUse",
       "updateDeployment",
     ]);
@@ -110,6 +95,9 @@ describe("HTTP management entry point", () => {
         case "GET /v1/integrations":
           expect(url.searchParams.get("cursor")).toBe("a+b/c");
           return json({ integrations: [pending] });
+        case "GET /v1/integrations/int_office/publishers":
+          expect(url.searchParams.get("cursor")).toBe("a+b/c");
+          return json(inventory);
         case "GET /v1/integration-setups/setup_one":
           return json({
             spec,
@@ -117,8 +105,6 @@ describe("HTTP management entry point", () => {
             runtime_identity: "role",
             approve_before: "2026-12-20T00:00:00Z",
           });
-        case "POST /v1/integration-setups/setup_one":
-          return json({ ...pending, paired: true, can_use: true });
         case "PUT /v1/integrations/int_office/use":
           expect(await request.json()).toEqual({ membership_id: "member", allow: true });
           break;
@@ -144,9 +130,12 @@ describe("HTTP management entry point", () => {
     ).toEqual([pending]);
     const review = { ...options, path: { reference: "setup_one" } };
     expect((await http.getIntegrationSetup(review)).data.spec).toEqual(spec);
-    const { data } = await http.approveIntegration(review);
-    expect(data.can_use).toBe(true);
-    const selected = { ...options, path: { integration_id: data.integration_id } };
+    const selected = { ...options, path: { integration_id: pending.integration_id } };
+    const page = await listIntegrationPublishers({
+      ...selected,
+      query: { ...query, cursor: "a+b/c" },
+    });
+    expect(page.data).toEqual(inventory);
     await http.setIntegrationUse({ ...selected, body: { membership_id: "member", allow: true } });
     await http.renameIntegration({ ...selected, body: { name: "shared" } });
     await http.removeIntegration(selected);
@@ -216,22 +205,6 @@ describe("HTTP management entry point", () => {
       const url = new URL(request.url);
       expect(url.searchParams.get("team_id")).toBe(query.team_id);
       expect(request.headers.get("authorization")).toBe("Bearer scoped-token");
-      if (url.pathname.endsWith("/publisher-enrollments"))
-        return json(
-          {
-            enrollment_key: "private-enrollment",
-            enrollment_id: "pge_customer",
-            deployment_id: deployment.id,
-            expires_at: "2026-11-13T13:00:00Z",
-            max_members: 1,
-            services: { db: "postgres" },
-          },
-          201,
-        );
-      if (url.pathname.endsWith("/publishers"))
-        return json({ publishers: [member], next_cursor: "publisher-next" });
-      if (url.pathname.endsWith("/pub_customer"))
-        return request.method === "DELETE" ? new Response(null, { status: 204 }) : json(member);
       if (request.method === "DELETE") return new Response(null, { status: 204 });
       if (url.pathname.endsWith("/deployments") && request.method === "GET")
         return json({ deployments: [deployment], next_cursor: "deployment-next" });
@@ -275,39 +248,15 @@ describe("HTTP management entry point", () => {
         },
       },
     });
-    const enrollment = await createPublisherEnrollment({
-      ...options,
-      path,
-      headers: { "Idempotency-Key": "original-enrollment" },
-      body: { services: ["db"], max_members: 1, expires_in: 600 },
-    });
-    expect(enrollment.data.enrollment_key).toBe("private-enrollment");
-    expect((await listPublishers({ ...options, path })).data.next_cursor).toBe("publisher-next");
-    const publisherPath = { ...path, publisher: "pub_customer" };
-    expect((await getPublisher({ ...options, path: publisherPath })).data.services).toEqual({
-      db: "postgres",
-    });
-    expect((await revokePublisher({ ...options, path: publisherPath })).response.status).toBe(204);
     expect(
       (await deleteDeployment({ ...options, path, headers: { "If-Match": '"1"' } })).response
         .status,
     ).toBe(204);
-    expect(requests).toHaveLength(9);
-    expect(requests.map(({ method }) => method)).toEqual([
-      "POST",
-      "GET",
-      "GET",
-      "PATCH",
-      "POST",
-      "GET",
-      "GET",
-      "DELETE",
-      "DELETE",
-    ]);
+    expect(requests).toHaveLength(5);
+    expect(requests.map(({ method }) => method)).toEqual(["POST", "GET", "GET", "PATCH", "DELETE"]);
     expect(requests[0]?.headers.get("idempotency-key")).toBe("original-create");
-    expect(requests[4]?.headers.get("idempotency-key")).toBe("original-enrollment");
     expect(requests[3]?.headers.get("if-match")).toBe('"1"');
-    expect(requests[8]?.headers.get("if-match")).toBe('"1"');
+    expect(requests[4]?.headers.get("if-match")).toBe('"1"');
     expect(await requests[3]?.json()).toEqual({
       targets: {
         db: {
@@ -363,22 +312,8 @@ describe("HTTP management entry point", () => {
           expect(request.headers.get("content-type")).toBe("application/json");
         }
         const url = new URL(request.url);
-        if (url.pathname.endsWith("/publisher-enrollments")) {
-          return json(
-            {
-              enrollment_key: "private-enrollment",
-              enrollment_id: "pge_customer",
-              deployment_id: deployment.id,
-              expires_at: "2026-11-13T13:00:00Z",
-              max_members: 1,
-              services: { db: "postgres" },
-            },
-            201,
-          );
-        }
         if (request.method === "DELETE") return new Response(null, { status: 204 });
-        if (url.pathname.endsWith("/publishers")) return json({ publishers: [member] });
-        if (url.pathname.endsWith("/pub_customer")) return json(member);
+        if (url.pathname === "/v1/integrations/int_office/publishers") return json(inventory);
         if (url.pathname.endsWith("/deployments") && request.method === "GET") {
           return json({ deployments: [deployment] });
         }
@@ -397,19 +332,9 @@ describe("HTTP management entry point", () => {
       const authorization = { Authorization: "Bearer request-token" };
       const createHeaders = headers({ ...authorization, "Idempotency-Key": "original-create" });
       const updateHeaders = headers({ ...authorization, "If-Match": '"9007199254740993"' });
-      const enrollmentHeaders = headers({
-        ...authorization,
-        "Idempotency-Key": "original-enrollment",
-      });
-      const readHeaders = headers({ ...authorization, "X-Caller": "read-or-revoke" });
+      const readHeaders = headers({ ...authorization, "X-Caller": "read" });
       const deleteHeaders = headers({ ...authorization, "If-Match": '"9007199254740993"' });
-      const supplied = [
-        createHeaders,
-        updateHeaders,
-        enrollmentHeaders,
-        readHeaders,
-        deleteHeaders,
-      ];
+      const supplied = [createHeaders, updateHeaders, readHeaders, deleteHeaders];
       const originalHeaders = supplied.map((value) => [...new Headers(value)]);
       const options = { client, query, throwOnError: true as const };
       await createDeployment({
@@ -424,26 +349,16 @@ describe("HTTP management entry point", () => {
         headers: updateHeaders,
         body: { targets: { db: { address: "replacement.internal:5432" } } },
       });
-      await createPublisherEnrollment({
-        ...options,
-        path,
-        headers: enrollmentHeaders,
-        body: { services: ["db"], max_members: 1, expires_in: 600 },
-      });
       await listDeployments({ ...options, path: project, headers: readHeaders });
       await getDeployment({ ...options, path, headers: readHeaders });
-      await listPublishers({ ...options, path, headers: readHeaders });
-      const publisherPath = { ...path, publisher: "pub_customer" };
-      await getPublisher({ ...options, path: publisherPath, headers: readHeaders });
-      await revokePublisher({ ...options, path: publisherPath, headers: readHeaders });
+      await listIntegrationPublishers({ ...options, path: integration, headers: readHeaders });
       await deleteDeployment({ ...options, path, headers: deleteHeaders });
-      expect(requests).toHaveLength(9);
+      expect(requests).toHaveLength(6);
       expect(requests[0]?.headers.get("idempotency-key")).toBe("original-create");
       expect(requests[1]?.headers.get("if-match")).toBe('"9007199254740993"');
-      expect(requests[2]?.headers.get("idempotency-key")).toBe("original-enrollment");
-      expect(requests[8]?.headers.get("if-match")).toBe('"9007199254740993"');
-      for (const request of requests.slice(3, 8)) {
-        expect(request.headers.get("x-caller")).toBe("read-or-revoke");
+      expect(requests[5]?.headers.get("if-match")).toBe('"9007199254740993"');
+      for (const request of requests.slice(2, 5)) {
+        expect(request.headers.get("x-caller")).toBe("read");
       }
       expect(supplied.map((value) => [...new Headers(value)])).toEqual(originalHeaders);
     },

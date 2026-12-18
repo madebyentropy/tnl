@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/region"
-
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
+	"github.com/madebyentropy/tnl/internal/region"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -30,11 +30,30 @@ func (c *Client) RevokeVisitorDevice(ctx context.Context, id string) error {
 }
 
 func (c *Client) SelectServiceRun(ctx context.Context, serviceID, deviceID string) (controlv1.ServiceSelection, error) {
-	return awaitPublisher(ctx, func(ctx context.Context) (controlv1.ServiceSelection, error) {
+	return c.SelectPublisherRun(ctx, serviceID, deviceID, "")
+}
+
+func (c *Client) SelectPublisherRun(ctx context.Context, serviceID, deviceID, publisher string) (controlv1.ServiceSelection, error) {
+	body := controlv1.SelectServiceRunJSONRequestBody{DeviceId: deviceID}
+	if publisher != "" {
+		body.Publisher = &publisher
+	}
+	return selectPublisher(ctx, publisher, func(ctx context.Context) (controlv1.ServiceSelection, error) {
 		return requestWithAccess[controlv1.ServiceSelection](ctx, c, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-			return c.api.SelectServiceRun(ctx, serviceID, controlv1.SelectServiceRunJSONRequestBody{DeviceId: deviceID}, editors...)
+			return c.api.SelectServiceRun(ctx, serviceID, body, editors...)
 		})
 	})
+}
+
+func selectPublisher(ctx context.Context, publisher string, selectRun func(context.Context) (controlv1.ServiceSelection, error)) (controlv1.ServiceSelection, error) {
+	if publisher != "" {
+		run, err := selectRun(ctx)
+		if err == nil && (run.Publisher == nil || *run.Publisher != publisher) {
+			return controlv1.ServiceSelection{}, failure.Wrap("select publisher", failure.ServerResponseInvalid, errors.New("control selected another publisher"))
+		}
+		return run, err
+	}
+	return awaitPublisher(ctx, selectRun)
 }
 
 type publisherStarting struct{ after time.Duration }
@@ -45,7 +64,7 @@ func (*publisherStarting) Unwrap() error { return ErrUnavailable }
 // only repeat access-checked selection, before peer preparation or visitor
 // traffic. a full publisher, denied access or transport failure ends the wait.
 func awaitPublisher(ctx context.Context, selectRun func(context.Context) (controlv1.ServiceSelection, error)) (controlv1.ServiceSelection, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, trafficlimits.ActivationTimeout)
 	defer cancel()
 	for {
 		selected, err := selectRun(ctx)

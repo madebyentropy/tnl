@@ -8,11 +8,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/connector/kubeconfig"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -33,6 +36,7 @@ type Profile struct {
 	ServiceID         string                   `json:"service_id"`
 	Protocol          config.ProtocolName      `json:"protocol"`
 	Hostname          string                   `json:"hostname"`
+	ConnectorHostname string                   `json:"connector_hostname,omitempty"`
 	ServicePort       int                      `json:"service_port"`
 	Host              string                   `json:"host"`
 	Port              int                      `json:"port"`
@@ -49,13 +53,41 @@ type Profile struct {
 	Namespace         string                   `json:"namespace,omitempty"`
 }
 
-func serviceConnectionProfile(service controlv1.ServiceSummary, listen string) (Profile, error) {
+func (p Profile) DatabaseHost() string {
+	if p.ConnectorHostname != "" {
+		return p.ConnectorHostname
+	}
+	return p.Hostname
+}
+
+// keep the copyable URI and the libpq environment on the same dial and trust
+// settings. database, user and password remain the visitor's responsibility.
+func (p Profile) postgresOptions() url.Values {
+	return url.Values{"hostaddr": {p.Host}, "sslmode": {"verify-full"}, "sslrootcert": {"system"}, "channel_binding": {"disable"}, "gssencmode": {"disable"}}
+}
+
+func (p Profile) postgresEnvironment(env []string) []string {
+	// PGSERVICE can replace the listener and TLS settings before libpq reads
+	// environment defaults. keep the caller's login and database selection.
+	env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "PGSERVICE=") })
+	env = append(env, "PGHOST="+p.DatabaseHost(), "PGPORT="+strconv.Itoa(p.Port), "PGSSLNEGOTIATION=postgres")
+	for name, value := range p.postgresOptions() {
+		env = append(env, "PG"+strings.ToUpper(strings.ReplaceAll(name, "_", ""))+"="+value[0])
+	}
+	return env
+}
+
+func serviceConnectionProfile(service controlv1.ServiceSummary, listen, alias string) (Profile, error) {
 	profile := Profile{Schema: 1, ServiceID: service.Id, Protocol: config.ProtocolName(service.Protocol)}
 	if err := ValidateService(service); err != nil {
 		return profile, err
 	}
 	endpoint := service.Endpoint
 	hostname := endpoint.Hostname
+	if alias != "" && alias != naming.DatabaseConnectorHostname(string(profile.Protocol), hostname) {
+		return profile, connectModeError(failure.ConnectProtocolMismatch)
+	}
+	profile.ConnectorHostname = alias
 	address, err := connectListen(listen)
 	if err != nil {
 		return profile, err
@@ -67,7 +99,7 @@ func serviceConnectionProfile(service controlv1.ServiceSummary, listen string) (
 	profile.Port, _ = strconv.Atoi(port)
 	profile.ConnectorRequired = true
 	profile.Authentication = connectionConnector
-	managedAddress := net.JoinHostPort(hostname, port)
+	managedAddress := net.JoinHostPort(profile.DatabaseHost(), port)
 	switch profile.Protocol {
 	case config.ProtocolKubernetes:
 		profile.TLS = "HTTPS; managed tnl hostname; system roots; independent cluster CA verification by publisher"
@@ -79,8 +111,7 @@ func serviceConnectionProfile(service controlv1.ServiceSummary, listen string) (
 		profile.Instructions = []string{"curl below dials the local listener while keeping the service's HTTPS authority", "a browser uses the public endpoint when enabled; connector access needs a client-specific dial override"}
 	case config.ProtocolPostgres:
 		profile.TLS = "PostgreSQL SSLRequest; verify-full; system roots"
-		query := url.Values{"hostaddr": {host}, "sslmode": {"verify-full"}, "sslrootcert": {"system"}, "channel_binding": {"disable"}, "gssencmode": {"disable"}}
-		endpoint := url.URL{Scheme: "postgresql", Host: managedAddress, Path: "/", RawQuery: query.Encode()}
+		endpoint := url.URL{Scheme: "postgresql", Host: managedAddress, Path: "/", RawQuery: profile.postgresOptions().Encode()}
 		profile.Command = []string{"psql", endpoint.String()}
 	case config.ProtocolMySQL:
 		roots, err := nativeMySQLRoots()
@@ -89,8 +120,12 @@ func serviceConnectionProfile(service controlv1.ServiceSummary, listen string) (
 		}
 		profile.TLS = "MySQL SSLRequest; verified service hostname; system CA bundle"
 		profile.ServerCAFile = roots
+		if alias != "" {
+			profile.Command = []string{"mysql", "--protocol=TCP", "--host=" + alias, "--port=" + port, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca=" + roots}
+			break
+		}
 		profile.Instructions = []string{"use a MySQL driver that dials " + address + " while verifying the TLS server as " + hostname,
-			"the mysql CLI cannot separate its dial address from its verified hostname; use the SDK mysql2 connection factory instead",
+			"for the mysql CLI use --client mysql with a local DNS mapping, or use the SDK mysql2 connection factory",
 			"keep certificate and hostname verification enabled"}
 	case config.ProtocolTCP:
 		profile.TLS = "tnl verifies the service hostname before opaque bytes"

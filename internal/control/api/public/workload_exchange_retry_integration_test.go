@@ -301,6 +301,7 @@ func newWorkloadExchangeRetryFixture(t *testing.T) *workloadExchangeRetryFixture
 		policies[name] = policy
 	}
 	f := &workloadExchangeRetryFixture{server: server, issuer: issuer, inspect: inspect, owner: owner, team: team, body: controlv1.ApplyProjectConfigurationRequest{Deployment: deployment, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": "http", "db": "http"}, TeamId: team, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Workloads: &policies, Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}, "db": {Target: "db.internal:5432"}}, Webhooks: map[string]controlv1.ProjectWebhook{}}}}
+	f.body.Via = new(controltest.PairHost(t, d, team, human.Identity.Identity.ID).Name)
 	f.apply(t)
 	return f
 }

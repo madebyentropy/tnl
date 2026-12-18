@@ -517,7 +517,7 @@ func TestIntegrationConfigureServiceDeclarationIsAtomic(t *testing.T) {
 }
 
 func TestIntegrationServiceConfigurationRejectsConflictingSources(t *testing.T) {
-	d, now, project, applied, service := serviceReleaseProject(t, "http", false)
+	d, now, project, applied, service, _ := serviceReleaseProject(t, "http", false)
 	ctx := t.Context()
 	q := controlstatedb.New(d.pool)
 	configuration, err := d.serviceConfiguration(ctx, q, service.ID)
@@ -598,8 +598,8 @@ func TestIntegrationAllocatedServiceConfigurationIsImmutable(t *testing.T) {
 	for _, mode := range []string{"restricted", "anonymous"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newDeploymentPublicationFixture(t)
-			_, _, access, _ := f.approve(t, nil, "anonymous")
-			request := f.allocation(t, access)
+			access := f.namespace(t)
+			request := temporaryRequest(t)
 			request.Configuration = ProjectServiceConfiguration{
 				Target: "https://app.internal:3000", TargetTLS: &ProjectTargetTLS{Hostname: "app.internal"},
 				RequirePostQuantum: new(true),
@@ -610,7 +610,7 @@ func TestIntegrationAllocatedServiceConfigurationIsImmutable(t *testing.T) {
 				},
 			}
 			ctx := t.Context()
-			service, err := f.d.AllocateDeploymentPublication(ctx, request)
+			service, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -687,7 +687,7 @@ func TestIntegrationAllocatedServiceConfigurationIsImmutable(t *testing.T) {
 
 func TestIntegrationAllocatedServiceConfigurationFailsClosed(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
-	_, _, access, _ := f.approve(t, nil, "anonymous")
+	access := f.namespace(t)
 	for _, damage := range []string{
 		"missing", "corrupt", "malformed", "restricted-to-anonymous", "anonymous-to-restricted",
 		"local-owner", "deployment-owner",
@@ -695,11 +695,11 @@ func TestIntegrationAllocatedServiceConfigurationFailsClosed(t *testing.T) {
 		t.Run(damage, func(t *testing.T) {
 			ctx := t.Context()
 			q := controlstatedb.New(f.d.pool)
-			request := f.allocation(t, access)
+			request := temporaryRequest(t)
 			if damage == "anonymous-to-restricted" {
 				request.Configuration.HTTP = &config.HTTPService{Access: &config.Access{Mode: "anonymous"}}
 			}
-			service, err := f.d.AllocateDeploymentPublication(ctx, request)
+			service, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -890,7 +890,7 @@ func TestIntegrationLocalServiceConfigurationEditsKeepHTTPPolicyRevision(t *test
 func TestIntegrationSavedServiceConfigurationTraffic(t *testing.T) {
 	for _, protocol := range []string{"http", "tcp", "postgres"} {
 		t.Run(protocol, func(t *testing.T) {
-			d, now, project, applied, service := serviceReleaseProject(t, protocol, false)
+			d, now, project, applied, service, host := serviceReleaseProject(t, protocol, false)
 			ctx := t.Context()
 			declaration := project.Configuration.Services["app"]
 			declaration.Traffic = &trafficlimits.Selection{Connections: new(4), Rate: new(2), RatePer: new("60s")}
@@ -899,7 +899,7 @@ func TestIntegrationSavedServiceConfigurationTraffic(t *testing.T) {
 			if _, err := d.ApplyProjectConfiguration(ctx, project); err != nil {
 				t.Fatal(err)
 			}
-			publisher := serviceReleasePublisher(t, d, project, now)
+			publisher := host.access(t, d, project, false).PublisherIdentity
 			for _, selected := range []*trafficlimits.Selection{
 				{Connections: new(3)},
 				{UploadBytes: new(int64(4 << 20))},

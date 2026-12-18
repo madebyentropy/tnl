@@ -4,29 +4,30 @@ import { ingress } from "./internal/ingress.js";
 import { serviceMetadata } from "./internal/project/service_metadata.js";
 import type { TnlRuntime } from "./internal/project/native_runtime.js";
 import type { TnlStreamConnectionRegistry } from "./project.js";
-import type { Connect, DriverClient, Publish } from "./internal/connector/deployment_types.js";
+import type { Connect, DriverClient } from "./internal/connector/deployment_types.js";
+import type { ConnectOptions } from "./internal/connector/selection.js";
 import type { FetchHandler } from "./internal/publisher/fetch_types.js";
-import type {
-  NamedPublicationOptions,
-  TemporaryPublicationOptions,
-} from "./internal/publisher/publication.js";
+import type { NamedPublicationOptions } from "./internal/publisher/publication.js";
 import { portableOperation } from "./internal/connector/portable_operations.js";
 import { loadWasm } from "./internal/connector/wasm_loader.js";
 import {
-  enrollPortablePublisher,
-  isEnrolledOwner,
-  type EnrolledPublisher,
+  openPortablePublisher,
+  isPublisherOwner,
+  type Publisher,
   type PublisherOptions,
-} from "./internal/portable/enrollment.js";
+} from "./internal/portable/publisher.js";
 
 export * from "./index.js";
-export { portableDeployment as deployment } from "./internal/connector/portable_operations.js";
+export {
+  portableDeployment as deployment,
+  portableDeployment as environment,
+} from "./internal/connector/portable_operations.js";
 export { createBrowserPublisherStorage } from "./internal/portable/storage-browser.js";
 export type {
-  EnrolledPublisher,
+  Publisher,
   PublisherOptions,
-  PublisherEnrollment,
-} from "./internal/portable/enrollment.js";
+  AppAuthorization,
+} from "./internal/portable/publisher.js";
 export {
   PublisherStorageError,
   type PublisherStorage,
@@ -38,44 +39,37 @@ export {
 const loadConnector = () => loadWasm(new URL("./wasm/connector.wasm", import.meta.url));
 const loadPublisher = () => loadWasm(new URL("./wasm/publisher.wasm", import.meta.url));
 
-export function publisher(options: PublisherOptions = {}) {
-  return enrollPortablePublisher(options, loadPublisher);
+export function publisher(options: PublisherOptions) {
+  return openPortablePublisher(options, loadPublisher);
 }
 
-export const connect = ((owner: object, name: string) =>
-  portableOperation(owner, "connector", loadConnector).connect(
+export const connect = ((owner: object, name: string, options?: ConnectOptions) =>
+  portableOperation(owner, loadConnector).connect(
     name,
+    options,
   )) as Connect<TnlStreamConnectionRegistry>;
 
-export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, driver) =>
-  portableOperation(owner, "connector", loadConnector).client(name, {
-    create: (connection) => driver.create(connection as Parameters<typeof driver.create>[0]),
-    close: driver.close,
-  });
+export const client: DriverClient<TnlStreamConnectionRegistry> = (owner, name, driver, options) =>
+  portableOperation(owner, loadConnector).client(
+    name,
+    {
+      ...(driver.protocol === undefined ? {} : { protocol: driver.protocol }),
+      create: (connection) => driver.create(connection as Parameters<typeof driver.create>[0]),
+      close: driver.close,
+      ...(driver.drain === undefined ? {} : { drain: driver.drain }),
+    },
+    options,
+  );
 
-export const publish: Publish<TnlStreamConnectionRegistry> & EnrolledPublisherPublish = async (
-  owner: object,
-  first: string | FetchHandler,
-  second?: FetchHandler | TemporaryPublicationOptions,
-  third?: NamedPublicationOptions,
-) => {
-  if (isEnrolledOwner(owner)) {
-    if (typeof first !== "string" || typeof second !== "function")
-      throw new TnlError("sdk.configuration_invalid");
-    return owner.publish(first, second, third);
-  }
-  const operations = portableOperation(owner, "publisher", loadPublisher);
-  return typeof first === "string"
-    ? operations.publish(first, second as FetchHandler, third)
-    : operations.publish(first, second as TemporaryPublicationOptions | undefined);
-};
-
-type EnrolledPublisherPublish = (
-  owner: EnrolledPublisher,
+export async function publish(
+  owner: Publisher,
   name: string,
   handler: FetchHandler,
   options?: NamedPublicationOptions,
-) => ReturnType<EnrolledPublisher["publish"]>;
+) {
+  if (!isPublisherOwner(owner)) throw new TnlError("sdk.configuration_invalid");
+  return owner.publish(name, handler, options);
+}
 
 declare const process: { readonly env?: { readonly TNL_PROJECT_RUNTIME?: string } } | undefined;
 

@@ -158,7 +158,7 @@ func (r *MetadataResolver) generate(ctx context.Context, selected *controlv1.Loc
 				return meta.Metadata{}, fmt.Errorf("read applied remote service %q: %w", name, lookupErr)
 			}
 			if assigned.TeamId != serviceContext.Team().Id || assigned.Id == "" || string(assigned.Name) != config.ServiceName(name, r.project.Config.Services[name]) || assigned.Endpoint == nil || !assigned.Enabled || string(assigned.Protocol) != config.Protocol(r.project.Config.Services[name]) {
-				return meta.Metadata{}, fmt.Errorf("remote service %q has no matching current endpoint; run tnl apply", name)
+				return meta.Metadata{}, fmt.Errorf("remote service %q has no matching current endpoint; run tnl push %s", name, deployment)
 			}
 			endpoint := assigned.Endpoint
 			domain, domainErr := team.ReadyDomainForHostname(serviceContext.Domains(), endpoint.Hostname)

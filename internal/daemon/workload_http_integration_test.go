@@ -86,7 +86,8 @@ func TestIntegrationWorkloadHTTPPublicTLS(t *testing.T) {
 	short.MaxDurationSeconds = 8
 	policies["short"] = short
 	declarations := controlv1.ProjectServiceDeclarations{"api": protocol, "other": protocol, "private": protocol}
-	sibling, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: private, ServiceDeclarations: declarations, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"private": {Protocol: &protocol, Target: target.URL, TargetTls: &targetTrust}}, Webhooks: map[string]controlv1.ProjectWebhook{}}})
+	pair, publisher := pairedRuntime(t, f)
+	sibling, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: private, Via: &pair.Name, ServiceDeclarations: declarations, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"private": {Protocol: &protocol, Target: target.URL, TargetTls: &targetTrust}}, Webhooks: map[string]controlv1.ProjectWebhook{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,11 +95,11 @@ func TestIntegrationWorkloadHTTPPublicTLS(t *testing.T) {
 		"api":   {Protocol: &protocol, Target: target.URL, TargetTls: &targetTrust, Public: new(true)},
 		"other": {Protocol: &protocol, Target: target.URL, TargetTls: &targetTrust, Public: new(true)},
 	}, Webhooks: map[string]controlv1.ProjectWebhook{}}
-	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, ServiceDeclarations: declarations, ExpectedRevision: sibling.Revision, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: configuration})
+	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, Via: &pair.Name, ServiceDeclarations: declarations, ExpectedRevision: sibling.Revision, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: configuration})
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWorkloadPublishers(t, f, group, "wss")
+	startWorkloadPublisher(t, f, publisher, "wss")
 	newJob := func(name, execution string) *workload.Client {
 		t.Helper()
 		job, err := workload.New(f.controlConfig.ControlOrigin(), f.publicHTTP)
@@ -276,7 +277,7 @@ func TestIntegrationWorkloadHTTPPublicTLS(t *testing.T) {
 	changed.Github.Ref = "refs/heads/other"
 	changed.Github.WorkflowRef = "example/repository/.github/workflows/test.yml@refs/heads/other"
 	policies["provider"] = changed
-	if _, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, ServiceDeclarations: declarations, TeamId: f.identity.teamID, ExpectedRevision: applied.Revision, Source: &testProjectSource, Configuration: configuration}); err != nil {
+	if _, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, Via: &pair.Name, ServiceDeclarations: declarations, TeamId: f.identity.teamID, ExpectedRevision: applied.Revision, Source: &testProjectSource, Configuration: configuration}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(30 * time.Second)

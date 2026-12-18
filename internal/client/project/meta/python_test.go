@@ -27,20 +27,27 @@ func TestPythonFacadePortableSourceShapeAndStrictMypy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			postgres, tcp, mysql, kubernetes := "postgres", "tcp", "mysql", "kubernetes"
-			configuration := config.Project{Services: map[string]config.ServiceDeclaration{"database": {Protocol: &postgres}, "web": {}, "stream": {Protocol: &tcp}, "mysql": {Protocol: &mysql}, "cluster": {Protocol: &kubernetes}}}
+			db := config.Binding{Postgres: &config.ProtocolTarget{Address: new(config.Target("localhost:5432"))}}
+			configuration := config.Project{Environments: map[string]config.Environment{"local": {Services: map[string]config.Binding{
+				"database": db, "web": {HTTP: &config.ProtocolTarget{App: new(true)}},
+				"stream":  {TCP: &config.ProtocolTarget{Address: new(config.Target("localhost:22"))}},
+				"mysql":   {MySQL: &config.ProtocolTarget{Address: new(config.Target("localhost:3306"))}},
+				"cluster": {Kubernetes: &config.ProtocolTarget{Address: new(config.Target("https://cluster.internal"))}},
+			}}}}
 			path := "tnl.yml"
 			usage := `from typing import Literal, assert_type
 import tnl as native
-from tnl_project import create_client, deployment, services
+from tnl_project import create_client, deployment, environment, services
 
 assert services["database"]["protocol"] == "postgres"
 client = create_client(project="team/project")
 assert_type(client, native.Client)
-production = deployment(client, "production")
+production = environment("production")
 
 async def use() -> None:
-    result = await production.connect("database")
+    async with environment("production") as selected:
+        assert_type((await selected.connect("web")).url, str)
+    result = await production.connect("database", publisher="p-abcdefghijkl")
     assert_type(result, native.PostgresConnection | native.LocalPostgresConnection)
     assert_type(await production.connect(name="database"), native.PostgresConnection | native.LocalPostgresConnection)
     assert_type((await production.connect("web")).url, str)
@@ -54,7 +61,7 @@ async def use() -> None:
     await production.aclose()
 `
 			if scenario == "single" {
-				configuration.Services = map[string]config.ServiceDeclaration{"database": {Protocol: &postgres}}
+				configuration.Environments["local"] = config.Environment{Services: map[string]config.Binding{"database": db}}
 				usage = `from typing import assert_type
 import tnl as native
 from tnl_project import create_client, deployment, services
@@ -68,7 +75,7 @@ async def use() -> None:
 `
 			}
 			if scenario == "empty" {
-				configuration.Services = map[string]config.ServiceDeclaration{}
+				configuration.Environments = nil
 				usage = "from tnl_project import create_client, deployment, services\nassert not services\nproduction = deployment(create_client(project=\"team/project\"), \"production\")\nasync def use() -> None:\n    await production.connect(\"missing\")  # type: ignore[arg-type]\n    await production.connect(name=\"missing\")  # type: ignore[arg-type]\n    production.client(name=\"missing\", create=lambda _: object(), close=lambda _: None)  # type: ignore[arg-type]\n"
 			}
 			if scenario == "factory" {
@@ -105,7 +112,7 @@ get_database = deployment(create_client(project="team/project"), "production").c
 assert_type(get_database, native.ClientFactory[DatabaseClient])
 get_async_database = deployment(create_client(project="team/project"), "production").client("database", create=create_async_database, close=close_database)
 assert_type(get_async_database, native.ClientFactory[DatabaseClient])
-get_keyword_database = production.client(name="database", create=create_database, close=close_database)
+get_keyword_database = production.client(name="database", create=create_database, close=close_database, drain=lambda pool, deadline: close_database(pool), publisher="p-abcdefghijkl")
 assert_type(get_keyword_database, native.ClientFactory[DatabaseClient])
 
 async def use_clients() -> None:
@@ -124,7 +131,10 @@ from typing import assert_type as assert_publication_type
 import tnl
 
 async def use_publications(app: ASGIApp) -> None:
-    selected = deployment(client=create_client(` + clientArguments + `), name="production")
+    owner = create_client(` + clientArguments + `)
+    remote = deployment(client=owner, name="production")
+    await remote.publish(app)  # type: ignore[attr-defined]
+    selected = deployment(client=owner, name="local")
     assert_publication_type(await selected.publish(app), tnl.Publication)
     assert_publication_type(await selected.publish(app, access="anonymous", limits=tnl.Limits(requests=2), require_post_quantum=True, telemetry=False), tnl.Publication)
     await selected.publish("missing", app)  # type: ignore[call-overload]
@@ -142,7 +152,15 @@ async def use_publications(app: ASGIApp) -> None:
 				usage += `    await selected.publish("database", app)  # type: ignore[call-overload]
 `
 			}
-			files, err := PythonFacade(configuration, path)
+			if scenario == "static" {
+				configuration.Environments["production"] = configuration.Environments["local"]
+			}
+			project := "team/project"
+			if scenario == "single" {
+				project = ""
+				usage += "\nfrom tnl_project import environment\nlocal = environment(\"local\")\n"
+			}
+			files, err := pythonFacade(configuration, path, project)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -233,9 +251,8 @@ func TestPythonFacadeRejectsSymlinks(t *testing.T) {
 }
 
 func TestPythonFacadeContainsNamesAndProtocolsOnly(t *testing.T) {
-	protocol := "postgres"
 	address := config.Target("secret-target:5432")
-	configuration := config.Project{Services: map[string]config.ServiceDeclaration{"database": {Protocol: &protocol}}, Deployments: map[string]config.Deployment{"production": {Targets: map[string]config.DeploymentBinding{"database": {ServiceTarget: config.ServiceTarget{Address: &address}}}}}}
+	configuration := config.Project{Environments: map[string]config.Environment{"production": {Via: new("office"), Services: map[string]config.Binding{"database": {Postgres: &config.ProtocolTarget{Address: &address}}}}}}
 	files, err := PythonFacade(configuration, "/private/checkout/tnl.yml")
 	if err != nil {
 		t.Fatal(err)

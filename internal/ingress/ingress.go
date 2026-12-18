@@ -20,11 +20,10 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
 )
-
-const defaultOpenTimeout = 10 * time.Second
 
 // keep a failed preferred relay from consuming the visitor concurrency budget
 // while another connected relay can still serve the service.
@@ -91,20 +90,21 @@ type Server struct {
 	closeOnce      sync.Once
 	closeErr       error
 
-	mu             sync.Mutex
-	connections    map[net.Conn]bool // true for public visitors, false during inspection.
-	backends       map[net.Conn]struct{}
-	pending        int
-	admitted       [connectionKinds]int
-	serving        bool
-	closing        bool
-	done           chan struct{}
-	active         sync.WaitGroup
-	nextBackend    atomic.Uint64
-	nextServiceRun atomic.Uint64
-	traffic        *trafficAdmission
-	servicePorts   tcpport.Inventory
-	services       *ServiceRouting
+	mu                sync.Mutex
+	connections       map[net.Conn]bool // true for public visitors, false during inspection.
+	backends          map[net.Conn]struct{}
+	pending           int
+	admitted          [connectionKinds]int
+	serving           bool
+	closing           bool
+	done              chan struct{}
+	active            sync.WaitGroup
+	nextBackend       atomic.Uint64
+	nextServiceRun    atomic.Uint64
+	traffic           *trafficAdmission
+	servicePorts      tcpport.Inventory
+	services          *ServiceRouting
+	activationTimeout time.Duration
 }
 
 func New(listener net.Listener, config Config) (*Server, error) {
@@ -154,8 +154,11 @@ func New(listener net.Listener, config Config) (*Server, error) {
 		config.RTTHostname != "" && (config.RTTHostname == config.ServerHostname || config.RTTHostname == config.RelayHostname || config.MaxRTTConnections <= 0) {
 		return nil, errors.New("ingress RTT requires a distinct infrastructure hostname, handler, and positive capacity")
 	}
+	activationTimeout := trafficlimits.ActivationTimeout
 	if config.OpenTimeout <= 0 {
-		config.OpenTimeout = defaultOpenTimeout
+		config.OpenTimeout = config.Pending.Timeout
+	} else {
+		activationTimeout = min(activationTimeout, config.OpenTimeout)
 	}
 	openContext, cancelOpens := context.WithCancel(context.Background())
 	admissions, stopAdmissions := context.WithCancel(context.Background())
@@ -164,18 +167,19 @@ func New(listener net.Listener, config Config) (*Server, error) {
 	}
 	traffic := newTrafficAdmission(config.Traffic, config.Pending)
 	server := &Server{
-		listener:       listener,
-		config:         config,
-		openContext:    openContext,
-		cancelOpens:    cancelOpens,
-		admissions:     admissions,
-		stopAdmissions: stopAdmissions,
-		connections:    make(map[net.Conn]bool),
-		backends:       make(map[net.Conn]struct{}),
-		done:           make(chan struct{}),
-		traffic:        traffic,
-		servicePorts:   servicePorts,
-		services:       config.ServiceRouting,
+		listener:          listener,
+		config:            config,
+		openContext:       openContext,
+		cancelOpens:       cancelOpens,
+		admissions:        admissions,
+		stopAdmissions:    stopAdmissions,
+		connections:       make(map[net.Conn]bool),
+		backends:          make(map[net.Conn]struct{}),
+		done:              make(chan struct{}),
+		traffic:           traffic,
+		servicePorts:      servicePorts,
+		services:          config.ServiceRouting,
+		activationTimeout: activationTimeout,
 	}
 	if server.services == nil {
 		server.services = NewServiceRouting()

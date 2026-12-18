@@ -123,7 +123,7 @@ func TestInitReusesWorkspaceProjectAndWiresTypesFromTheApp(t *testing.T) {
 	if err := os.MkdirAll(app, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	putInitFile(t, root, "tnl.yml", "version: 1\ntnl:\n  services: {web: {}}\n  deployments:\n    local:\n      targets: {web: {public: true}}\n", 0o600)
+	putInitFile(t, root, "tnl.yml", "version: 1\ntnl:\n  environments:\n    local:\n      services: {web: {http: {app: true}, public: true}}\n", 0o600)
 	putInitFile(t, app, "package.json", `{"packageManager":"npm@11","scripts":{"dev":"vite"},"devDependencies":{"vite":"8","@madebyentropy/tnl":"*"}}`, 0o600)
 	putInitFile(t, app, "vite.config.ts", "export default { plugins: [] };\n", 0o600)
 	putInitFile(t, app, "tsconfig.json", `{"include":["src"]}`, 0o600)
@@ -251,13 +251,13 @@ func TestInitWaitsForTheSelectedAppService(t *testing.T) {
 		name, services, selected string
 		configured               bool
 	}{
-		{"explicit", "web: {}, api: {}", "web", false},
-		{"inferred", "web: {}", "", false},
-		{"existing integration", "web: {}, api: {}", "", true},
+		{"explicit", "web: {http: {app: true}}, api: {http: {app: true}}", "web", false},
+		{"inferred", "web: {http: {app: true}}", "", false},
+		{"existing integration", "web: {http: {app: true}}, api: {http: {app: true}}", "", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := copyInitFixture(t, "vite")
-			configuration := fmt.Sprintf("version: 1\ntnl:\n  services: {%s}\n  deployments:\n    local:\n      targets: {%s}\n", test.services, test.services)
+			configuration := fmt.Sprintf("version: 1\ntnl:\n  environments:\n    local:\n      services: {%s}\n", test.services)
 			putInitFile(t, root, "tnl.yml", configuration, 0o600)
 			if test.configured {
 				putInitFile(t, root, "vite.config.ts", `import tnl from "@madebyentropy/tnl/vite"; export default { plugins: [tnl({ service: "web" })] };`, 0o600)

@@ -143,7 +143,7 @@ func TestIntegrationCLITeamSelectionAndApplyPreview(t *testing.T) {
 	wantCurrent(org, "studio", "admin", "initial", "--no-config")
 	wantSaved("")
 	const projectConfig = `{
-		"version":1,"tnl":{"team":"personal","services":{"web":{}},"deployments":{"local":{"targets":{"web":{}}}}}
+		"version":1,"tnl":{"team":"personal","environments":{"local":{"services":{"web":{"http":{"app":true}}}}}}
 	}`
 	config := filepath.Join(dir, "tnl.json")
 	if err := os.WriteFile(config, []byte(projectConfig), 0600); err != nil {
@@ -151,11 +151,7 @@ func TestIntegrationCLITeamSelectionAndApplyPreview(t *testing.T) {
 	}
 	wantCurrent(personal, "personal", "owner", "project")
 	wantCurrent(org, "studio", "admin", "flag", "--team", "studio")
-	args := []string{"apply", "--team", "studio", "--output", "json"}
-	rawPreview := run(append(args, "--dry-run")...)
-	if diff := run(append(args, "--diff")...); diff != rawPreview {
-		t.Fatalf("preview aliases differ:\n--dry-run: %s\n--diff: %s", rawPreview, diff)
-	}
+	rawPreview := run("diff", "local", "--team", "studio", "--output", "json")
 	var preview struct {
 		TeamID   string            `json:"team_id"`
 		Revision string            `json:"base_revision"`
@@ -168,7 +164,7 @@ func TestIntegrationCLITeamSelectionAndApplyPreview(t *testing.T) {
 	if err := os.WriteFile(config, []byte(strings.Replace(projectConfig, `"team":"personal",`, "", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if initialPreview := run("apply", "--dry-run", "--output", "json"); initialPreview != rawPreview {
+	if initialPreview := run("diff", "local", "--output", "json"); initialPreview != rawPreview {
 		t.Fatalf("preview did not use the initial organization team: %s", initialPreview)
 	}
 	wantSaved("")

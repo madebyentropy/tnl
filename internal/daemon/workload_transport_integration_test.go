@@ -3,7 +3,6 @@ package daemon
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -28,9 +27,7 @@ import (
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/ingress"
-	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/githubtest"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
@@ -250,7 +247,8 @@ func startWorkloadRuntimeServices(t *testing.T, f *privateSeparatedFixture, tran
 		policy.Deployment = group
 		policies[name] = policy
 	}
-	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"tcp": "tcp", "http": "http", "db": "postgres"}, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Workloads: &policies, Settings: &controlv1.DeploymentSettings{}, Services: services, Webhooks: map[string]controlv1.ProjectWebhook{}}})
+	pair, publisher := pairedRuntime(t, f)
+	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, Via: &pair.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"tcp": "tcp", "http": "http", "db": "postgres"}, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Workloads: &policies, Settings: &controlv1.DeploymentSettings{}, Services: services, Webhooks: map[string]controlv1.ProjectWebhook{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +262,7 @@ func startWorkloadRuntimeServices(t *testing.T, f *privateSeparatedFixture, tran
 		}
 		byName[service.Service] = *service.ServiceId
 	}
-	startWorkloadPublishers(t, f, group, transport)
+	startWorkloadPublisher(t, f, publisher, transport)
 	return byName, pg
 }
 
@@ -321,11 +319,12 @@ func TestIntegrationWorkloadTransportHTTPNoFallback(t *testing.T) {
 		policy.Deployment = group
 		policies[name] = policy
 	}
-	_, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Workloads: &policies, Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Protocol: &protocol, Target: strings.TrimPrefix(target.URL, "http://"), Public: new(true)}}, Webhooks: map[string]controlv1.ProjectWebhook{}}})
+	pair, publisher := pairedRuntime(t, f)
+	_, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{Deployment: group, Via: &pair.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Workloads: &policies, Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Protocol: &protocol, Target: strings.TrimPrefix(target.URL, "http://"), Public: new(true)}}, Webhooks: map[string]controlv1.ProjectWebhook{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWorkloadPublishers(t, f, group, "wss")
+	startWorkloadPublisher(t, f, publisher, "wss")
 	job, err := workload.New(f.controlConfig.ControlOrigin(), f.publicHTTP)
 	if err != nil {
 		t.Fatal(err)
@@ -420,92 +419,21 @@ func TestIntegrationWorkloadTransportHTTPNoFallback(t *testing.T) {
 	}
 }
 
-func startWorkloadPublishers(t *testing.T, f *privateSeparatedFixture, group, transport string, wrappers ...func(publisherservice.RunControl) publisherservice.RunControl) {
+func startWorkloadPublisher(t *testing.T, f *privateSeparatedFixture, publisher deployment.IntegrationRuntime, transport string) {
 	t.Helper()
-	public, key, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	switch transport {
+	case "quic":
+		publisher.RelayWebSocket = privateDisabledConnector()
+	case "wss":
+		publisher.RelayQUIC = privateDisabledConnector()
+	default:
+		t.Fatal("unexpected workload transport", transport)
 	}
-	deployment, err := f.identity.routes.GetDeployment(t.Context(), f.identity.teamID, "workload", group)
-	if err != nil {
-		t.Fatal(err)
+	ctx := t.Context()
+	if f.processContext != nil {
+		ctx = f.processContext("publisher")
 	}
-	services := make([]string, 0, len(deployment.Services))
-	for name := range deployment.Services {
-		services = append(services, name)
-	}
-	e, err := f.identity.routes.CreateDeploymentPublisherEnrollment(t.Context(), f.identity.teamID, "workload", group, "workload-enrollment", controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: services, MaxMembers: new(1), ExpiresIn: new(600)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := f.identity.routes.RedeemDeploymentPublisherEnrollment(t.Context(), e.EnrollmentKey, public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := publisheridentity.NewDeployment(publisheridentity.NativeControl{Services: f.identity.routes, Runtime: f.identity.routes}, f.identity.routes, f.identity.authority, f.identity.routes.ControlURL(), member, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assignments, err := owner.Poll(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, assignment := range assignments.Services {
-		native, err := owner.Service(assignment)
-		if err != nil {
-			t.Fatal(err)
-		}
-		service, err := native.SavedService(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		identity := authorityv1.PublisherEnrollmentResult{ClientId: member.PublisherIdentityId, KeyId: member.KeyId, TeamId: member.TeamId, GrantId: assignment.GrantId, Kind: authorityv1.Service, ServiceId: &assignment.ServiceId}
-		quic, tcp := f.connectors()
-		if transport == "quic" {
-			tcp = privateDisabledConnector()
-		} else {
-			quic = privateDisabledConnector()
-		}
-		publisherContext := t.Context()
-		if f.processContext != nil {
-			publisherContext = f.processContext("publisher")
-		}
-		// publishers outlive the test context until the later-registered visitor
-		// cleanups have closed and joined their streams. then cancel and join
-		// the publisher while control, relays, and target listeners still run.
-		ctx, cancel := context.WithCancel(context.WithoutCancel(publisherContext))
-		var control publisherservice.RunControl = native
-		for _, wrap := range wrappers {
-			control = wrap(control)
-		}
-		ready, done := make(chan struct{}), make(chan error, 1)
-		go func() {
-			err := publisherservice.Publish(ctx, publisherservice.RunConfig{Control: control, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: assignment.Configuration.Target, Metadata: publisheridentity.ServiceMetadata(service), HeartbeatInterval: time.Second, Ready: func() error { close(ready); return nil }, RelayQUIC: quic, RelayWebSocket: tcp})
-			if ctx.Err() == nil {
-				t.Logf("workload publisher service=%s protocol=%s ended before cleanup: %v", service.Id, service.Protocol, err)
-			}
-			done <- err
-		}()
-		t.Cleanup(func() {
-			cancel()
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Errorf("workload publisher service=%s protocol=%s cleanup: %v", service.Id, service.Protocol, err)
-				}
-			case <-time.After(15 * time.Second):
-				t.Errorf("workload publisher service=%s protocol=%s did not join", service.Id, service.Protocol)
-			}
-		})
-		select {
-		case <-ready:
-		case err := <-done:
-			done <- err
-			t.Fatal("workload publisher", err)
-		case <-time.After(20 * time.Second):
-			t.Fatal("workload publisher not ready")
-		}
-	}
+	serveAssignedPublisher(t, f, publisher, ctx)
 }
 
 func renewRuntimeWorkload(t *testing.T, job *workload.Client, expires *time.Time) func() {

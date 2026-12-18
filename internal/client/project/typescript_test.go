@@ -18,17 +18,7 @@ import (
 func TestLoadUsesImplicitVersionAndFactoryContext(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "tnl.config.ts")
-	source := `export default async ({cwd, env, worktree, project}: any) => ({
-  server: env.TNL_SERVER === undefined ? "https://control.example.com" : "leaked",
-  feedback: true,
-  preferredRegions: ["aws:us-west-1", "aws:us-east-1"],
-  inspection: {mode: "none"},
-  services: {api: {}, site: {}},
-  deployments: {local: {targets: {
-      api: {domain: "routes.example.test", address: 3000, inspection: {mode: "summary"}, name: worktree.label.fullLabel, http: {exposePath: true, cache: {enabled: true, maxBytes: 67108864, maxEntryBytes: 2097152, maxEntries: 2048}, requestBodyIdleTimeout: "45s", readiness: {path: "/status"}, limits: {total: 20, rate: {count: 5, per: "1m"}, concurrency: 750}}},
-    site: {hostname: "site.example.test", http: {open: true, paths: {"/api": "api", "/v1": {service: "api", stripPrefix: true}}}},
-  }}},
-});`
+	source := `export default async ({cwd, env, worktree, project}: any) => ({server: env.TNL_SERVER === undefined ? "https://control.example.com" : "leaked",feedback: true,preferredRegions: ["aws:us-west-1", "aws:us-east-1"],inspection: {mode: "none"},environments:{local:{services:{api:{http:{address: 3000,exposePath: true,cache: {enabled: true, maxBytes: 67108864, maxEntryBytes: 2097152, maxEntries: 2048},requestBodyIdleTimeout: "45s",readiness: {path: "/status"},limits: {total: 20, rate: {count: 5, per: "1m"}, concurrency: 750}},domain: "routes.example.test",inspection: {mode: "summary"},name: worktree.label.fullLabel},site:{http:{app:true,open: true,paths: {"/api": "api", "/v1": {service: "api", stripPrefix: true}}},hostname: "site.example.test"}}}}});`
 	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +61,7 @@ func TestLoadUsesImplicitVersionAndFactoryContext(t *testing.T) {
 func TestResolvePreservesTypeScriptExactDNSHostname(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "tnl.config.ts")
-	if err := os.WriteFile(path, []byte(`export default {services: {api: {}}, deployments: {local: {targets: {api: {hostname: "api.example.test"}}}}, aliases: {review: {service: "api", hostname: "review.example.test"}}};`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`export default {environments:{local:{services:{api:{http:{app:true},hostname: "api.example.test"}}}},aliases: {review: {service: "api", hostname: "review.example.test"}}};`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	project, err := Resolve(t.Context(), Selection{Path: path}, root, [32]byte{})
@@ -157,7 +147,7 @@ func TestFactoryReceivesRelativeProjectDirectoryAndFrozenLabel(t *testing.T) {
 		path := filepath.Join(project, "tnl.config.ts")
 		source := fmt.Sprintf(`export default ({worktree, project}) => {
   if (project.relativeDirectory !== %q || !Object.isFrozen(worktree.label) || "checkout" in worktree.label) throw new Error("context mismatch");
-  return {services: {web: {}}, deployments: {local: {targets: {web: {address: 3000}}}}};
+  return {environments: {local: {services: {web: {http: 3000}}}}};
 };`, relative)
 		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 			t.Fatal(err)
@@ -176,7 +166,7 @@ func TestLoadAliasesValidatesComputedServiceReferences(t *testing.T) {
 	}{{"api", true}, {"missing", false}} {
 		directory := t.TempDir()
 		path := filepath.Join(directory, "tnl.config.ts")
-		source := fmt.Sprintf(`export default () => ({ services: {api: {}}, deployments: {local: {targets: {api: {}}}}, aliases: {review: {service: [%q].join(""), name: "api.shop", access: "anonymous"}} });`, test.service)
+		source := fmt.Sprintf(`export default () => ({ environments: {local: {services: {api: {http: {app: true}}}}}, aliases: {review: {service: [%q].join(""), name: "api.shop", access: "anonymous"}} });`, test.service)
 		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -213,20 +203,20 @@ func TestLoadRejectsVersionedOrDaemonResult(t *testing.T) {
 
 func TestLoadAppliesStaticValidationToNestedServices(t *testing.T) {
 	for name, test := range map[string]struct{ source, category string }{
-		"service server":    {`export default {services: {api: {server: "https://control.example"}}};`, `unknown TypeScript configuration field "server"`},
-		"service team":      {`export default {services: {api: {team: "studio"}}};`, `unknown TypeScript configuration field "team"`},
-		"concurrency":       {"export default " + typeScriptServiceCase("api", "http", `{http: {limits: {concurrency: 0}}}`), "positive safe integers"},
-		"old request limit": {"export default " + typeScriptServiceCase("api", "http", `{http: {requestLimit: 2}}`), "unknown TypeScript configuration field"},
-		"inspection":        {"export default " + typeScriptServiceCase("api", "http", `{inspection: {mode: "all"}}`), "services.api.inspection: mode must be none or summary"},
-		"retired dev":       {`export default {services: {api: {dev: {startupTimeout: "+1s"}}}};`, "dev"},
-		"target":            {"export default " + typeScriptServiceCase("api", "http", `{address: "https://example.com/path"}`), "services.api: target.address:"},
-		"raw SSH":           {"export default " + typeScriptServiceCase("shell", "ssh", `{inspection: {mode: "none"}, address: "sshd:22"}`), "use tcp for an existing sshd"},
-		"raw SSH TLS":       {`export default () => ({services: {shell: {protocol: ["s", "sh"].join("")}}, deployments: {local: {targets: {shell: {address: "sshd:22", tls: {hostname: "sshd", ca: "system"}}}}}});`, "use tcp for an existing sshd"},
-		"invalid ip":        {"export default " + typeScriptServiceCase("api", "http", `{http: {access: {ip: ["invalid"]}}}`), "access.ip"},
-		"wide mapped ip":    {"export default " + typeScriptServiceCase("api", "http", `{http: {access: {ip: ["::ffff:192.0.2.7/95"]}}}`), "access.ip"},
-		"zoned ip":          {"export default " + typeScriptServiceCase("api", "http", `{http: {access: {ip: ["fe80::1%en0"]}}}`), "access.ip"},
-		"empty ip":          {"export default " + typeScriptServiceCase("api", "http", `{http: {access: {ip: []}}}`), "access.ip"},
-		"257 unique ips":    {"export default " + typeScriptServiceCase("api", "http", `{http: {access: {ip: Array.from({length: 257}, (_, i) => "2001:db8::" + i.toString(16))}}}`), "256 normalized"},
+		"service server":    {"export default " + typeScriptServiceCase("api", `{http:3000,server: "https://control.example"}`), `unknown TypeScript configuration field "server"`},
+		"service team":      {"export default " + typeScriptServiceCase("api", `{http:3000,team: "studio"}`), `unknown TypeScript configuration field "team"`},
+		"concurrency":       {"export default " + typeScriptServiceCase("api", `{http:{app:true,limits: {concurrency: 0}}}`), "positive safe integers"},
+		"old request limit": {"export default " + typeScriptServiceCase("api", `{http:{app:true,requestLimit: 2}}`), "unknown TypeScript configuration field"},
+		"inspection":        {"export default " + typeScriptServiceCase("api", `{http:{app:true},inspection: {mode: "all"}}`), "services.api.inspection: mode must be none or summary"},
+		"retired dev":       {"export default " + typeScriptServiceCase("api", `{http:3000,dev: {startupTimeout: "+1s"}}`), "dev"},
+		"target":            {"export default " + typeScriptServiceCase("api", `{http:{address: "https://example.com/path"}}`), "services.api: target.address:"},
+		"raw SSH":           {"export default " + typeScriptServiceCase("shell", `{ssh:{address: "sshd:22"},inspection: {mode: "none"}}`), "use tcp for an existing sshd"},
+		"raw SSH TLS":       {`export default () => ({environments:{local:{services:{shell:{[["s","sh"].join("")]:{address: "sshd:22",tls: {hostname: "sshd", ca: "system"}}}}}}});`, "use tcp for an existing sshd"},
+		"invalid ip":        {"export default " + typeScriptServiceCase("api", `{http:{app:true,access: {ip: ["invalid"]}}}`), "access.ip"},
+		"wide mapped ip":    {"export default " + typeScriptServiceCase("api", `{http:{app:true,access: {ip: ["::ffff:192.0.2.7/95"]}}}`), "access.ip"},
+		"zoned ip":          {"export default " + typeScriptServiceCase("api", `{http:{app:true,access: {ip: ["fe80::1%en0"]}}}`), "access.ip"},
+		"empty ip":          {"export default " + typeScriptServiceCase("api", `{http:{app:true,access: {ip: []}}}`), "access.ip"},
+		"257 unique ips":    {"export default " + typeScriptServiceCase("api", `{http:{app:true,access: {ip: Array.from({length: 257}, (_, i) => "2001:db8::" + i.toString(16))}}}`), "256 normalized"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "tnl.config.ts")
@@ -257,7 +247,7 @@ func TestLoadNormalizesIPAliasesInNestedServices(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "tnl.config.ts")
-			source := "export default " + typeScriptServiceCase("api", "http", `{http: {access: {ip: `+test.ip+`}}}`)
+			source := "export default " + typeScriptServiceCase("api", `{http: {app:true,access: {ip: `+test.ip+`}}}`)
 			if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -265,7 +255,7 @@ func TestLoadNormalizesIPAliasesInNestedServices(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			access := value.Deployments["local"].Targets["api"].HTTP.Access
+			access := value.Environments["local"].Services["api"].HTTP.Access
 			if access == nil || !slices.Equal(access.IP, test.want) || access.VisitorMode() != "restricted" {
 				t.Fatal("TypeScript aliases lost canonical prefixes or granted access", access)
 			}
@@ -452,18 +442,15 @@ func TestLoadPreservesParentDeadline(t *testing.T) {
 }
 
 func TestTypeScriptServicesUseCamelCaseFields(t *testing.T) {
-	value, err := unmarshalTypeScriptTNL([]byte(`{
-  "team":"Team One",
-    "services":{"web":{}}, "deployments":{"local":{"targets":{"web":{"ephemeral":true,"requirePostQuantum":true,"tls":{"allowClassical":true},"http":{"access":{"ip":["192.0.2.1"]},"readiness":{"path":"/health"}}}}}}
-}`))
+	value, err := unmarshalTypeScriptTNL([]byte(`{"team":"Team One","environments":{"local":{"services":{"web":{"http":{"app":true,"tls":{"allowClassical":true},"access":{"ip":["192.0.2.1"]},"readiness":{"path":"/health"}},"ephemeral":true,"requirePostQuantum":true}}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := value.Deployments["local"].Targets["web"]
+	service := value.Environments["local"].Services["web"]
 	if service.RequirePostQuantum == nil || !*service.RequirePostQuantum {
 		t.Fatal("TypeScript lost the public HTTPS requirement")
 	}
-	if !service.TLS.Enabled() || !service.TLS.AllowClassical {
+	if !service.HTTP.TLS.Enabled() || !service.HTTP.TLS.AllowClassical {
 		t.Fatal("TypeScript lost target TLS compatibility")
 	}
 	resolved, err := config.ResolveDeployment(value, "local")
@@ -474,19 +461,13 @@ func TestTypeScriptServicesUseCamelCaseFields(t *testing.T) {
 		service.HTTP.Readiness == nil || service.HTTP.Readiness.Path != "/health" {
 		t.Fatalf("service = %#v", service)
 	}
-	if _, err := unmarshalTypeScriptTNL([]byte(`{"services":{"web":{"dev":{"startup_timeout":"30s"}}}}`)); err == nil {
+	if _, err := unmarshalTypeScriptTNL([]byte(typeScriptServiceCase("web", `{"http":3000,"dev":{"startup_timeout":"30s"}}`))); err == nil {
 		t.Fatal("static service field name was accepted in TypeScript")
 	}
 }
 
 func TestTypeScriptDeploymentCertificateScope(t *testing.T) {
-	project, err := unmarshalTypeScriptTNL([]byte(`{
-		"services":{"web":{"protocol":"http"}},
-		"deployments":{"production":{"targets":{"web":{
-			"public":true,"hostname":"web.hosts.example.test",
-			"publisherAliasParent":"hosts.example.test","certificateScope":"hosts.example.test"
-		}}}}
-	}`))
+	project, err := unmarshalTypeScriptTNL([]byte(`{"environments":{"production":{"via":"office","services":{"web":{"http":{"app":true},"public":true,"hostname":"web.hosts.example.test","publisherAddresses":true}}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,13 +476,13 @@ func TestTypeScriptDeploymentCertificateScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope := resolved.Services["web"].CertificateScope
-	if scope == nil || *scope != "hosts.example.test" {
+	if scope == nil || *scope != "publishers.web.hosts.example.test" {
 		t.Fatalf("resolved certificate scope = %v", scope)
 	}
 }
 
 func TestTypeScriptDatabaseTargetTLSIsPublisherSide(t *testing.T) {
-	declared, err := unmarshalTypeScriptTNL([]byte(`{"services":{"web":{},"orders":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"web":{"address":3000},"orders":{"address":"db.internal:5432","tls":{"hostname":"db.internal","ca":"system"}}}}}}`))
+	declared, err := unmarshalTypeScriptTNL([]byte(`{"environments":{"local":{"services":{"web":{"http":{"address":3000}},"orders":{"postgres":{"address":"db.internal:5432","tls":{"hostname":"db.internal","ca":"system"}}}}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +505,7 @@ func TestTypeScriptDatabaseTargetTLSIsPublisherSide(t *testing.T) {
 		}
 	}
 	for _, field := range []string{"serverName", "caFile", "server_name", "ca_file"} {
-		if _, err := unmarshalTypeScriptTNL([]byte(`{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":5432,"tls":{"` + field + `":"old"}}}}}}`)); err == nil {
+		if _, err := unmarshalTypeScriptTNL([]byte(`{"environments":{"local":{"services":{"db":{"postgres":{"address":5432,"tls":{"` + field + `":"old"}}}}}}}`)); err == nil {
 			t.Fatalf("TypeScript accepted removed target TLS field %q", field)
 		}
 	}
@@ -543,7 +524,7 @@ func TestTypeScriptTargetTLSBooleanAndObjectForms(t *testing.T) {
 		{`,"tls":{}`, true, true, config.TargetSecurity{}},
 		{`,"tls":{"allowClassical":true}`, true, true, config.TargetSecurity{AllowClassicalTLS: true}},
 	} {
-		project, err := unmarshalTypeScriptTNL([]byte(`{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"db.internal:5432"` + test.fields + `}}}}}`))
+		project, err := unmarshalTypeScriptTNL([]byte(`{"environments":{"local":{"services":{"db":{"postgres":{"address":"db.internal:5432"` + test.fields + `}}}}}}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -562,7 +543,7 @@ func TestTypeScriptTargetTLSBooleanAndObjectForms(t *testing.T) {
 		`"tls":{"allowPlaintext":true}`, `"tls":{"Disabled":true}`,
 		`"targetSecurity":{}`, `"target_security":{}`,
 	} {
-		if _, err := unmarshalTypeScriptTNL([]byte(`{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"db.internal:5432",` + fields + `}}}}}`)); err == nil {
+		if _, err := unmarshalTypeScriptTNL([]byte(`{"environments":{"local":{"services":{"db":{"postgres":{"address":"db.internal:5432",` + fields + `}}}}}}`)); err == nil {
 			t.Fatal("TypeScript accepted invalid TLS or removed project syntax", fields)
 		}
 	}

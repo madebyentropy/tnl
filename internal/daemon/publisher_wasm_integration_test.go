@@ -29,7 +29,10 @@ import (
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"github.com/madebyentropy/tnl/pkg/tnl"
 )
+
+const portableDomain = "portable.example.test"
 
 var (
 	publisherWASMFile     = flag.String("tnl-publisher-wasm-fixture-file", "", "private actual Go/WASM publisher fixture descriptor")
@@ -38,43 +41,43 @@ var (
 )
 
 type publisherWASMDescriptor struct {
-	Version                    int                `json:"version"`
-	Project                    string             `json:"project"`
-	Deployment                 string             `json:"deployment"`
-	Token                      string             `json:"token"`
-	PublisherIdentityID        string             `json:"publisher_identity_id"`
-	SiblingToken               string             `json:"sibling_token"`
-	SiblingPublisherIdentityID string             `json:"sibling_publisher_identity_id"`
-	Enrollment                 string             `json:"enrollment"`
-	ControlURL                 string             `json:"control_url"`
-	ControlDialAddress         string             `json:"control_dial_address"`
-	ControlRootPEM             string             `json:"control_root_pem"`
-	RelayRootPEM               string             `json:"relay_root_pem"`
-	ServiceRootPEM             string             `json:"service_root_pem"`
-	NamedURL                   string             `json:"named_url"`
-	RestrictedURL              string             `json:"restricted_url"`
-	PrivateHost                string             `json:"private_host"`
-	PublisherAliasParent       string             `json:"publisher_alias_parent"`
-	Relays                     []wasmFixtureRelay `json:"relays"`
-	SPKIPins                   []string           `json:"spki_pins"`
-	APIURL                     string             `json:"api_url"`
-	APIToken                   string             `json:"api_token"`
-	RunnerCertificate          string             `json:"runner_certificate_pem"`
-	RunnerPrivateKeyPEM        string             `json:"runner_private_key_pem"`
-	PostQuantumProbe           portableTLSProbe   `json:"post_quantum_probe"`
+	Version              int                `json:"version"`
+	Project              string             `json:"project"`
+	Deployment           string             `json:"deployment"`
+	Token                string             `json:"token"`
+	Reference            string             `json:"reference"`
+	ControlURL           string             `json:"control_url"`
+	ControlDialAddress   string             `json:"control_dial_address"`
+	ControlRootPEM       string             `json:"control_root_pem"`
+	RelayRootPEM         string             `json:"relay_root_pem"`
+	ServiceRootPEM       string             `json:"service_root_pem"`
+	NamedURL             string             `json:"named_url"`
+	RestrictedURL        string             `json:"restricted_url"`
+	PrivateHost          string             `json:"private_host"`
+	PublisherAliasParent string             `json:"publisher_alias_parent"`
+	Relays               []wasmFixtureRelay `json:"relays"`
+	SPKIPins             []string           `json:"spki_pins"`
+	APIURL               string             `json:"api_url"`
+	APIToken             string             `json:"api_token"`
+	RunnerCertificate    string             `json:"runner_certificate_pem"`
+	RunnerPrivateKeyPEM  string             `json:"runner_private_key_pem"`
+	PostQuantumProbe     portableTLSProbe   `json:"post_quantum_probe"`
 }
 
 type publisherWASMObservation struct {
-	ServiceID         string `json:"service_id"`
-	ServiceRunID      string `json:"service_run_id"`
-	RunNumber         int64  `json:"run_number"`
-	ActiveRuns        int    `json:"active_runs"`
-	Deleted           bool   `json:"deleted"`
-	Orders            int    `json:"orders"`
-	Status            int    `json:"status"`
-	Body              string `json:"body"`
-	CertificateSHA256 string `json:"certificate_sha256"`
-	PublisherRuntime  string `json:"publisher_runtime"`
+	PublisherIdentityID string `json:"publisher_identity_id"`
+	LatestRunClosed     bool   `json:"latest_run_closed"`
+	ServiceID           string `json:"service_id"`
+	ServiceRunID        string `json:"service_run_id"`
+	RunNumber           int64  `json:"run_number"`
+	ActiveRuns          int    `json:"active_runs"`
+	Deleted             bool   `json:"deleted"`
+	Orders              int    `json:"orders"`
+	Status              int    `json:"status"`
+	Body                string `json:"body"`
+	CertificateSHA256   string `json:"certificate_sha256"`
+	SuppliedSHA256      string `json:"supplied_sha256"`
+	PublisherRuntime    string `json:"publisher_runtime"`
 }
 
 // reuse PR1's separated control/relay topology, browser-addressable relay
@@ -108,45 +111,31 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	// workerd measures time in whole milliseconds. make the first WSS round
 	// trip span a clock tick: yamux's next sample is outside the 10s window.
 	f, _, _, relays, pins := wasmFixtureRelays(t, 2*time.Millisecond)
+	root := filepath.Join(t.TempDir(), "state")
+	pair, _ := pairedRuntimeAt(t, f, root)
+	domain := publisherCustomDomain(t, f, portableDomain)
+	const canonical, parent = "exact." + portableDomain, "publishers.exact." + portableDomain
 	ingress := startSeparatedPrivateIngress(t, f, 0, "wss", nil)
 	mode, restricted, protocol := controlv1.Anonymous, controlv1.Restricted, controlv1.ServiceProtocolHTTP
 	const project, deployment = "portable-publisher", "portable"
 	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), project, controlv1.ApplyProjectConfigurationRequest{
-		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment,
+		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment, Via: &pair.Name,
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"web": protocol, "restricted": protocol, "private": protocol, "exact": protocol},
 		Configuration: controlv1.ProjectConfiguration{
-			Settings: &controlv1.DeploymentSettings{},
+			Settings: &controlv1.DeploymentSettings{DomainId: &domain},
 			Services: map[string]controlv1.ProjectServiceConfiguration{
 				"web":        {Target: "app", Protocol: &protocol, Public: new(true), Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
-				"exact":      {Target: "app", Protocol: &protocol, Public: new(true), Http: &controlv1.ProjectServiceHTTP{ExposePath: new(true), Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
+				"exact":      {Target: "app", Protocol: &protocol, Public: new(true), Hostname: new(canonical), PublisherAliasParent: new(parent), CertificateScope: new(parent), Http: &controlv1.ProjectServiceHTTP{ExposePath: new(true), Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
 				"restricted": {Target: "app", Protocol: &protocol, Public: new(true), Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &restricted}}},
 				"private":    {Target: "app", Protocol: &protocol, Public: new(false)},
 			},
 		},
 	})
-	if err != nil || applied.Deployments == nil || len(*applied.Deployments) != 1 {
+	if err != nil || applied.AssignmentId == nil || applied.Deployments == nil || len(*applied.Deployments) != 1 {
 		t.Fatal("apply portable publisher fixture", err)
-	}
-	configuration := applied.Configuration
-	for name, binding := range configuration.Services {
-		if name == "exact" {
-			binding.PublisherAliasParent = new((*applied.Deployments)[0].Namespace)
-			configuration.Services[name] = binding
-		}
-	}
-	applied, err = f.identity.routes.ApplyProjectConfiguration(t.Context(), project, controlv1.ApplyProjectConfigurationRequest{
-		TeamId: f.identity.teamID, Deployment: deployment, ExpectedRevision: applied.Revision,
-		ServiceDeclarations: applied.ServiceDeclarations, Configuration: configuration,
-	})
-	if err != nil {
-		t.Fatal("approve exact-run publisher fixture addresses", err)
 	}
 	request := controlv1.RegisterDeploymentCredentialRequest{
 		ExpiresIn: 1200, DeploymentIds: new([]string{(*applied.Deployments)[0].Id}),
-	}
-	request.Permissions.Publish = &controlv1.DeploymentPublishSelection{
-		Services:  new(controlv1.DeploymentCredentialServiceSelection{"web", "restricted", "private", "exact"}),
-		Temporary: new(controlv1.TemporaryPublicationAnonymous),
 	}
 	selection := controlv1.DeploymentCredentialServiceSelection{"web", "private"}
 	request.Permissions.Connect = &selection
@@ -154,34 +143,29 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	if err != nil || team.DisplayName == "" {
 		t.Fatal("read portable publisher team", err)
 	}
-	register := func(name string) (string, string) {
-		public, private, err := publisherproof.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		input := request
-		input.Name, input.PublicKey = name, base64.RawURLEncoding.EncodeToString(public)
-		approval, err := f.identity.routes.RegisterDeploymentCredential(t.Context(), f.identity.teamID, project, name, input)
-		if err != nil {
-			t.Fatal("register portable publisher credential", err)
-		}
-		token, err := (auth.DeploymentCredential{
-			Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: team.DisplayName,
-			Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private),
-		}).Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return token, approval.ClientId
+	authorizer, err := tnl.NewAppAuthorizer(tnl.AppAuthorizerOptions{
+		Project: team.DisplayName + "/" + project, Environment: deployment, Integration: pair.Name, StateDir: root,
+	})
+	if err != nil || authorizer.ControlURL() != f.controlConfig.ControlOrigin() || authorizer.Reference() != pair.Setup.Reference {
+		t.Fatal("open paired app authorizer", err)
 	}
-	token, publisherID := register("portable-publisher")
-	siblingToken, siblingID := register("alias-sibling")
-	enrollment, err := f.identity.routes.CreateDeploymentPublisherEnrollment(
-		t.Context(), f.identity.teamID, project, deployment, "managed-worker-fixture",
-		controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{"web", "private"}, MaxMembers: new(1), ExpiresIn: new(600)},
-	)
+	// the browser's connector key can only visit the selected services.
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
-		t.Fatal("create disposable publisher enrollment", err)
+		t.Fatal(err)
+	}
+	defer clear(private)
+	request.Name, request.PublicKey = "portable-client", base64.RawURLEncoding.EncodeToString(public)
+	approval, err := f.identity.routes.RegisterDeploymentCredential(t.Context(), f.identity.teamID, project, request.Name, request)
+	if err != nil {
+		t.Fatal("register portable client", err)
+	}
+	token, err := (auth.DeploymentCredential{
+		Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: team.DisplayName,
+		Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private),
+	}).Encode()
+	if err != nil {
+		t.Fatal(err)
 	}
 	addresses := make(map[string]string)
 	var privateHost string
@@ -227,7 +211,7 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 			return context.Cause(ctx)
 		}
 	}
-	api := newPublisherWASMAPI(t, f, apiToken, visitor, stopped, ingress.ingresses[0], restart)
+	api := newPublisherWASMAPI(t, f, apiToken, authorizer, visitor, stopped, ingress.ingresses[0], restart)
 	leaf := api.TLS.Certificates[0]
 	privateDER, err := x509.MarshalPKCS8PrivateKey(leaf.PrivateKey)
 	if err != nil {
@@ -240,13 +224,11 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	pin := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
 	pins = append(pins, base64.StdEncoding.EncodeToString(pin[:]))
 	descriptor := publisherWASMDescriptor{
-		Version: 1, Project: team.DisplayName + "/" + project, Deployment: deployment, Token: token, SiblingToken: siblingToken,
-		PublisherIdentityID: publisherID, SiblingPublisherIdentityID: siblingID,
-		Enrollment: enrollment.EnrollmentKey,
+		Version: 2, Project: team.DisplayName + "/" + project, Deployment: deployment, Token: token, Reference: authorizer.Reference(),
 		ControlURL: f.controlConfig.ControlOrigin(), ControlDialAddress: f.publicControlAddress,
 		ControlRootPEM: string(f.certificateAuthority.certificatePEM), RelayRootPEM: string(f.certificateAuthority.certificatePEM),
 		ServiceRootPEM: string(f.visitorRootPEM), NamedURL: addresses["web"], RestrictedURL: addresses["restricted"], PrivateHost: privateHost,
-		PublisherAliasParent: (*applied.Deployments)[0].Namespace,
+		PublisherAliasParent: parent,
 		Relays:               relays, SPKIPins: pins, APIURL: strings.Replace(api.URL, "127.0.0.1", "localhost", 1), APIToken: apiToken,
 		RunnerCertificate:   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]})),
 		RunnerPrivateKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER})),
@@ -311,8 +293,11 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	}
 }
 
-func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string, visitor *http.Client, stopped chan struct{}, runtime *ingressRuntime, restart func(context.Context, string) error) *httptest.Server {
+func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string, authorizer *tnl.AppAuthorizer, visitor *http.Client, stopped chan struct{}, runtime *ingressRuntime, restart func(context.Context, string) error) *httptest.Server {
 	t.Helper()
+	fixtureHost := func(name string) bool {
+		return strings.HasSuffix(name, "."+portableDomain) || strings.HasSuffix(name, "."+f.controlConfig.ManagedDomain)
+	}
 	routingObserved := runtime.server.RoutingObservedAt
 	var stopOnce sync.Once
 	pathHeaders := []string{"Tnl-Access-Path", "Tnl-Service-Run-Id", "Tnl-Visitor-Connection-Id", "Tnl-Ingress-Id", "Tnl-Ingress-Run-Id", "Tnl-Ingress-Region", "Tnl-Publisher-Rtt-Ms", "Tnl-Publisher-Rtt-Observed-At", "Tnl-Publisher-Version"}
@@ -336,13 +321,28 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 			http.Error(w, "fixture authentication required", http.StatusUnauthorized)
 			return
 		}
+		if r.URL.Path == "/authorize" && r.Method == http.MethodPost {
+			registration, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			response, err := authorizer.Authorize(r.Context(), registration)
+			if err != nil {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(response)
+			return
+		}
 		if r.URL.Path == "/peer" {
 			// browsers cannot use the in-process ingress dialer. this private
 			// fixture hop retains the real visitor TLS, ingress, relay and
 			// publisher path and accepts only this topology's service origins.
 			address, err := url.Parse(r.Header.Get("X-Tnl-Fixture-URL"))
 			if err != nil || address.Scheme != "https" || address.User != nil || address.Port() != "" ||
-				address.Fragment != "" || !strings.HasSuffix(address.Hostname(), "."+f.controlConfig.ManagedDomain) ||
+				address.Fragment != "" || !fixtureHost(address.Hostname()) ||
 				len(address.String()) > 2048 || r.Method != http.MethodGet && r.Method != http.MethodPost {
 				http.Error(w, "requires a fixture service request", http.StatusBadRequest)
 				return
@@ -418,7 +418,7 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 		address, err := url.Parse(body.URL)
 		if err != nil || address.Scheme != "https" || address.User != nil || address.Port() != "" ||
 			address.RawQuery != "" || address.Fragment != "" || address.Path != "" ||
-			!strings.HasSuffix(address.Hostname(), "."+f.controlConfig.ManagedDomain) {
+			!fixtureHost(address.Hostname()) {
 			http.Error(w, "requires an exact fixture service HTTPS origin", http.StatusBadRequest)
 			return
 		}
@@ -432,15 +432,20 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 		var readyAt time.Time
 		err = f.inspect.QueryRowContext(ctx, `
 			SELECT service.id,COALESCE(endpoint.service_run_id,''),service.deleted_at IS NOT NULL,
+				COALESCE((SELECT publisher_identity_id FROM control.service_runs WHERE service_id=service.id
+				    AND (endpoint.service_run_id IS NULL OR id=endpoint.service_run_id) ORDER BY run_number DESC LIMIT 1),''),
 				COALESCE((SELECT max(run_number) FROM control.service_runs WHERE service_id=service.id
 				    AND (endpoint.service_run_id IS NULL OR id=endpoint.service_run_id)),0),
-				(SELECT count(*) FROM control.service_runs WHERE service_id=service.id AND closed_at IS NULL),
+				COALESCE((SELECT closed_at IS NOT NULL FROM control.service_runs WHERE service_id=service.id
+				    AND (endpoint.service_run_id IS NULL OR id=endpoint.service_run_id) ORDER BY run_number DESC LIMIT 1),false),
+				(SELECT count(*) FROM control.service_runs WHERE service_id=service.id AND closed_at IS NULL AND publisher_expires_at>now()),
 				(SELECT count(*) FROM control.acme_orders WHERE service_id=service.id),
+				COALESCE((SELECT supplied_certificate_sha256 FROM control.service_runs WHERE id=endpoint.service_run_id),''),
 				(SELECT COALESCE(max(ready_at),'epoch'::timestamptz) FROM control.service_runs WHERE service_id=service.id AND closed_at IS NULL)
 			FROM control.services service
 			JOIN control.service_endpoints endpoint ON endpoint.service_id=service.id
 			WHERE endpoint.hostname=$1 AND service.team_id=$2
-		`, address.Hostname(), f.identity.teamID).Scan(&result.ServiceID, &result.ServiceRunID, &result.Deleted, &result.RunNumber, &result.ActiveRuns, &result.Orders, &readyAt)
+		`, address.Hostname(), f.identity.teamID).Scan(&result.ServiceID, &result.ServiceRunID, &result.Deleted, &result.PublisherIdentityID, &result.RunNumber, &result.LatestRunClosed, &result.ActiveRuns, &result.Orders, &result.SuppliedSHA256, &readyAt)
 		if err != nil {
 			http.Error(w, "observe saved fixture service", http.StatusBadRequest)
 			return

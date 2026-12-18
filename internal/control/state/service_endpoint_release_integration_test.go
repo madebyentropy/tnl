@@ -14,7 +14,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/tcpport"
 )
 
-func serviceReleaseProject(t *testing.T, protocol string, automation bool) (*Database, time.Time, ApplyProjectConfigurationRequest, AppliedProjectConfiguration, ServiceRecord) {
+func serviceReleaseProject(t *testing.T, protocol string, automation bool) (*Database, time.Time, ApplyProjectConfigurationRequest, AppliedProjectConfiguration, ServiceRecord, publicationHost) {
 	t.Helper()
 	d, now, _, _ := newPublishRunPrerequisites(t)
 	if err := d.ConfigureIngressServicePorts(t.Context(), PrimaryIngressPoolID, []tcpport.Range{{First: 25443, Last: 25444}}); err != nil {
@@ -26,7 +26,8 @@ func serviceReleaseProject(t *testing.T, protocol string, automation bool) (*Dat
 		"app": {Protocol: protocol, Target: "localhost:3000", Public: new(true)},
 	}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(t.Context(), r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +35,7 @@ func serviceReleaseProject(t *testing.T, protocol string, automation bool) (*Dat
 	if err != nil {
 		t.Fatal(err)
 	}
-	return d, now, r, applied, service
+	return d, now, r, applied, service, host
 }
 
 func setReleaseProjectExposure(t *testing.T, d *Database, r *ApplyProjectConfigurationRequest, applied *AppliedProjectConfiguration, public bool) ServiceRecord {
@@ -44,7 +45,7 @@ func setReleaseProjectExposure(t *testing.T, d *Database, r *ApplyProjectConfigu
 	binding.Public = new(public)
 	r.Configuration.Services["app"] = binding
 	var err error
-	*applied, err = d.ApplyProjectConfiguration(t.Context(), *r)
+	*applied, err = d.PushEnvironment(t.Context(), *r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,26 +56,16 @@ func setReleaseProjectExposure(t *testing.T, d *Database, r *ApplyProjectConfigu
 	return service
 }
 
-func serviceReleasePublisher(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, now time.Time) PublisherIdentity {
-	t.Helper()
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	return deploymentAssignmentAccess(t, d, replica, replica.assignments.Services[0], now).PublisherIdentity
-}
-
 func TestIntegrationServiceEndpointReleasePreservesServiceAndHistoricalClaims(t *testing.T) {
 	for _, protocol := range []string{"tcp", "postgres"} {
 		t.Run(protocol, func(t *testing.T) {
-			d, now, r, applied, service := serviceReleaseProject(t, protocol, false)
+			d, now, r, applied, service, host := serviceReleaseProject(t, protocol, false)
 			ctx := t.Context()
 			if _, err := d.ReleaseServiceEndpoint(ctx, service.ID, r.ActorID, service.EndpointRevision, service.Endpoint.Port, now); !errors.Is(err, ErrServiceEndpointPublic) {
 				t.Fatal("release silently disabled exposure", err)
 			}
 			service = setReleaseProjectExposure(t, d, &r, &applied, false)
-			publisher := serviceReleasePublisher(t, d, r, now)
+			publisher := host.access(t, d, r, false).PublisherIdentity
 			prepared, err := d.PrepareServiceRun(ctx, service.ID, publisher, "before-release", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 			if err != nil {
 				t.Fatal(err)
@@ -188,7 +179,7 @@ func TestIntegrationLocalServiceEndpointReleaseRetainsCapturedIdentity(t *testin
 }
 
 func TestIntegrationServiceEndpointReleaseRequiresSettledDNS(t *testing.T) {
-	d, now, r, applied, service := serviceReleaseProject(t, "postgres", true)
+	d, now, r, applied, service, _ := serviceReleaseProject(t, "postgres", true)
 	service = setReleaseProjectExposure(t, d, &r, &applied, false)
 	release := func() error {
 		_, err := d.ReleaseServiceEndpoint(t.Context(), service.ID, r.ActorID, service.EndpointRevision, service.Endpoint.Port, now)
@@ -217,10 +208,10 @@ func TestIntegrationServiceEndpointReleaseRequiresSettledDNS(t *testing.T) {
 }
 
 func TestIntegrationServiceEndpointReleaseQuarantineTracksLateIssuance(t *testing.T) {
-	d, now, r, applied, service := serviceReleaseProject(t, "postgres", false)
+	d, now, r, applied, service, host := serviceReleaseProject(t, "postgres", false)
 	service = setReleaseProjectExposure(t, d, &r, &applied, false)
 	ctx := t.Context()
-	publisher := serviceReleasePublisher(t, d, r, now)
+	publisher := host.access(t, d, r, false).PublisherIdentity
 	prepared, err := d.PrepareServiceRun(ctx, service.ID, publisher, "release-issuance", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +290,7 @@ func serviceReleaseIssuance(t *testing.T, d *Database, prepared ServiceRunPrepar
 func TestIntegrationServiceEndpointReleaseSerializesWithReenable(t *testing.T) {
 	for _, releaseFirst := range []bool{false, true} {
 		t.Run(map[bool]string{true: "release-first", false: "reenable-first"}[releaseFirst], func(t *testing.T) {
-			d, now, r, applied, service := serviceReleaseProject(t, "postgres", false)
+			d, now, r, applied, service, _ := serviceReleaseProject(t, "postgres", false)
 			service = setReleaseProjectExposure(t, d, &r, &applied, false)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -357,7 +348,7 @@ func TestIntegrationServiceEndpointReleaseSerializesWithReenable(t *testing.T) {
 }
 
 func TestIntegrationServiceEndpointReleaseRechecksWaitingManager(t *testing.T) {
-	d, now, r, applied, service := serviceReleaseProject(t, "postgres", false)
+	d, now, r, applied, service, _ := serviceReleaseProject(t, "postgres", false)
 	service = setReleaseProjectExposure(t, d, &r, &applied, false)
 	if _, err := d.pool.Exec(t.Context(), `UPDATE control.teams SET kind='organization' WHERE id=$1`, r.TeamID); err != nil {
 		t.Fatal(err)

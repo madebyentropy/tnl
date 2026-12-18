@@ -62,6 +62,8 @@ def isolated_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(key, raising=False)
 
     class IPC:
+        publisher = None
+
         def __init__(self, file: str) -> None:
             self.file = file
 
@@ -697,6 +699,15 @@ def test_snapshot_and_prepared_require_a_valid_transport_identity(transport: obj
         with pytest.raises(tnl.TnlError) as caught:
             parse()
         assert caught.value.code == "sdk.connection_invalid"
+
+
+def test_handoff_deadline_belongs_to_the_old_peer() -> None:
+    past = datetime.now(UTC) - timedelta(minutes=1)
+    handoff = {"sequence": 2, "drain_until": past.isoformat()}
+    assert _connections._snapshot(snapshot(handoff=handoff))._handoff == (2, past)
+    for bad in [None, {}, {"sequence": True}, {"sequence": 0}, {"drain_until": "invalid"}]:
+        with pytest.raises(tnl.TnlError):
+            _connections._snapshot(snapshot(handoff=handoff | bad if bad else bad))
 
 
 def test_transport_identity_is_private_native_metadata() -> None:

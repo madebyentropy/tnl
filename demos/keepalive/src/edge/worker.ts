@@ -1,9 +1,8 @@
 import "../validation.ts";
 import { tnl } from "@madebyentropy/tnl/cloudflare";
 import { Hono } from "hono";
-import { credentials, type CredentialBindings } from "./credentials.ts";
-import { deploymentCredential } from "./deployment-credential.ts";
-import { CONFIG_PATH, CREDENTIALS_PATH, hostingConfig } from "../enrollment.ts";
+import { credentials, hosting, type CredentialBindings } from "./credentials.ts";
+import { CONFIG_PATH, CREDENTIALS_PATH } from "../enrollment.ts";
 import { HOST_PARENT, PEERS_PATH } from "../peers/host.ts";
 import { AUDIENCE_PATH } from "../peers/presence.ts";
 import { createProxy, siteHeaders } from "./proxy.ts";
@@ -15,8 +14,6 @@ const release = releaseSchema.parse(KEEPALIVE_RELEASE);
 
 type Bindings = CredentialBindings & {
   ASSETS: { fetch(request: Request): Promise<Response> };
-  SITE_ORIGIN: string;
-  START_HOST: string;
   SHARED_HOST?: string;
 };
 
@@ -65,13 +62,9 @@ app.post(CREDENTIALS_PATH, (c) =>
 app.post(CONFIG_PATH, (c) => {
   const origin = new URL(c.req.url).origin;
   if (c.req.header("Origin") !== origin) return c.body(null, 403);
-  if (!deploymentCredential(c.env)) return c.body(null, 503, siteHeaders());
-  const config = hostingConfig.parse({
-    controlURL: c.env.CONTROL_URL,
-    siteOrigin: c.env.SITE_ORIGIN,
-    startHost: c.env.START_HOST,
-  });
-  return c.json(config, 200, siteHeaders("application/json"));
+  const host = hosting(c.env);
+  if (!host) return c.body(null, 503, siteHeaders());
+  return c.json(host.config, 200, siteHeaders("application/json"));
 });
 app.get("*", async (c) => {
   const request = c.req.raw;

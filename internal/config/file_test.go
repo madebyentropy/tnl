@@ -15,8 +15,8 @@ import (
 
 func TestLoadDocumentPreservesExactDNSHostnames(t *testing.T) {
 	for name, contents := range map[string]string{
-		"tnl.yml":  "version: 1\ntnl:\n  services:\n    api: {}\n  deployments:\n    local:\n      targets:\n        api:\n          hostname: api.example.test\n  aliases:\n    review:\n      service: api\n      hostname: review.example.test\n",
-		"tnl.json": `{"version":1,"tnl":{"services":{"api":{}},"deployments":{"local":{"targets":{"api":{"hostname":"api.example.test"}}}},"aliases":{"review":{"service":"api","hostname":"review.example.test"}}}}`,
+		"tnl.yml":  "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        api:\n          http:\n            app: true\n          hostname: api.example.test\n  aliases:\n    review:\n      service: api\n      hostname: review.example.test\n",
+		"tnl.json": `{"version":1,"tnl":{"environments":{"local":{"services":{"api":{"http":{"app":true},"hostname":"api.example.test"}}}},"aliases":{"review":{"service":"api","hostname":"review.example.test"}}}}`,
 	} {
 		path := filepath.Join(t.TempDir(), name)
 		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
@@ -26,7 +26,7 @@ func TestLoadDocumentPreservesExactDNSHostnames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		service := document.TNL.Deployments["local"].Targets["api"]
+		service := document.TNL.Environments["local"].Services["api"]
 		alias := document.TNL.Aliases["review"]
 		if service.Hostname == nil || *service.Hostname != "api.example.test" || alias.Hostname == nil || *alias.Hostname != "review.example.test" {
 			t.Fatalf("%s exact DNS hostnames changed: %#v", name, document.TNL)
@@ -41,14 +41,14 @@ func TestLoadDocumentRequiresVersionAndStrictFields(t *testing.T) {
 		"missing.json":       {`{"tnl":{}}`, "version is required"},
 		"future.yml":         {"version: 2\n", "unsupported configuration version 2"},
 		"future.json":        {`{"version":2}`, "unsupported configuration version 2"},
-		"unknown.yml":        {"version: 1\ntnl:\n  unexpected_key: true\n", "field unexpected_key not found"},
+		"unknown.yml":        {"version: 1\ntnl:\n  unexpected_key: true\n", `unknown configuration field "unexpected_key"`},
 		"unknown.json":       {`{"version":1,"tnl":{"unexpected_key":true}}`, `unknown object member name "unexpected_key"`},
-		"root-public.yml":    {"version: 1\ntnl:\n  public_url: {}\n", "field public_url not found"},
+		"root-public.yml":    {"version: 1\ntnl:\n  public_url: {}\n", `unknown configuration field "public_url"`},
 		"root-public.json":   {`{"version":1,"tnl":{"public_url":{}}}`, `unknown object member name "public_url"`},
-		"root-domain.yml":    {"version: 1\ntnl:\n  domain: example.test\n", "field domain not found"},
+		"root-domain.yml":    {"version: 1\ntnl:\n  domain: example.test\n", `unknown configuration field "domain"`},
 		"root-limits.json":   {`{"version":1,"tnl":{"limits":{"http":{"total":1}}}}`, `unknown object member name "limits"`},
-		"service-oauth.json": {`{"version":1,"tnl":{"services":{"api":{"oauth":true}}}}`, `unknown object member name "oauth"`},
-		"retired-ca.yml":     {"version: 1\ntnl:\n  publish:\n    ca_file: ca.pem\n", "field publish not found"},
+		"service-oauth.json": {`{"version":1,"tnl":{"environments":{"local":{"services":{"api":{"http":3000,"oauth":true}}}}}}`, `unknown object member name "oauth"`},
+		"retired-ca.yml":     {"version: 1\ntnl:\n  publish:\n    ca_file: ca.pem\n", `unknown configuration field "publish"`},
 		"retired-ca.json":    {`{"version":1,"tnl":{"publish":{"ca_file":"ca.pem"}}}`, `unknown object member name "publish"`},
 		"duplicate.yml":      {"version: 1\nversion: 1\n", "already defined"},
 		"duplicate.json":     {`{"version":1,"version":1}`, "duplicate object member name"},
@@ -80,14 +80,12 @@ tnl:
   server: https://control.example.com
   feedback: true
   oauth: true
-  services:
-    web: {}
-  deployments:
+  environments:
     local:
-      targets:
+      services:
         web:
-          address: 3000
           http:
+            address: 3000
             readiness: {path: /health}
             access: {ip: [192.0.2.1]}
             limits:
@@ -104,23 +102,23 @@ tnl:
 	}
 	if document.TNL == nil || document.TNL.Server == nil || *document.TNL.Server != "https://control.example.com" ||
 		document.TNL.Feedback == nil || !*document.TNL.Feedback || !document.TNL.OAuth ||
-		document.TNL.Deployments["local"].Targets["web"].Address == nil || string(*document.TNL.Deployments["local"].Targets["web"].Address) != "3000" ||
-		document.TNL.Deployments["local"].Targets["web"].HTTP.Readiness.Path != "/health" ||
-		document.TNL.Deployments["local"].Targets["web"].HTTP.Access == nil || document.TNL.Deployments["local"].Targets["web"].HTTP.Access.VisitorMode() != "restricted" || len(document.TNL.Deployments["local"].Targets["web"].HTTP.Access.IP) != 1 ||
-		document.TNL.Deployments["local"].Targets["web"].HTTP.Limits == nil || document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Concurrency == nil || *document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Concurrency != 750 ||
-		document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Total == nil || *document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Total != 20 ||
-		document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Rate == nil || document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Rate.Count == nil || *document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Rate.Count != 5 ||
-		document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Rate.Per == nil || document.TNL.Deployments["local"].Targets["web"].HTTP.Limits.Rate.Per.Value() != time.Minute {
+		document.TNL.Environments["local"].Services["web"].HTTP.Address == nil || string(*document.TNL.Environments["local"].Services["web"].HTTP.Address) != "3000" ||
+		document.TNL.Environments["local"].Services["web"].HTTP.Readiness.Path != "/health" ||
+		document.TNL.Environments["local"].Services["web"].HTTP.Access == nil || document.TNL.Environments["local"].Services["web"].HTTP.Access.VisitorMode() != "restricted" || len(document.TNL.Environments["local"].Services["web"].HTTP.Access.IP) != 1 ||
+		document.TNL.Environments["local"].Services["web"].HTTP.Limits == nil || document.TNL.Environments["local"].Services["web"].HTTP.Limits.Concurrency == nil || *document.TNL.Environments["local"].Services["web"].HTTP.Limits.Concurrency != 750 ||
+		document.TNL.Environments["local"].Services["web"].HTTP.Limits.Total == nil || *document.TNL.Environments["local"].Services["web"].HTTP.Limits.Total != 20 ||
+		document.TNL.Environments["local"].Services["web"].HTTP.Limits.Rate == nil || document.TNL.Environments["local"].Services["web"].HTTP.Limits.Rate.Count == nil || *document.TNL.Environments["local"].Services["web"].HTTP.Limits.Rate.Count != 5 ||
+		document.TNL.Environments["local"].Services["web"].HTTP.Limits.Rate.Per == nil || document.TNL.Environments["local"].Services["web"].HTTP.Limits.Rate.Per.Value() != time.Minute {
 		t.Fatalf("document = %#v", document)
 	}
 }
 
 func TestWebhookProviderAndSourceOverrideInStaticFiles(t *testing.T) {
 	for name, contents := range map[string]string{
-		"restricted.json":   `{"version":1,"tnl":{"services":{"api":{}},"deployments":{"local":{"targets":{"api":{}}}},"webhooks":{"payments":{"service":"api","path":"/hooks/payments","provider":"stripe","source_ips":["198.51.100.0/24"]}}}}`,
-		"unrestricted.json": `{"version":1,"tnl":{"services":{"api":{}},"deployments":{"local":{"targets":{"api":{}}}},"webhooks":{"payments":{"service":"api","path":"/hooks/payments","provider":"custom"}}}}`,
-		"restricted.yml":    "version: 1\ntnl:\n  services:\n    api: {}\n  deployments:\n    local:\n      targets:\n        api: {}\n  webhooks:\n    payments:\n      service: api\n      path: /hooks/payments\n      provider: stripe\n      source_ips: [198.51.100.0/24]\n",
-		"unrestricted.yml":  "version: 1\ntnl:\n  services:\n    api: {}\n  deployments:\n    local:\n      targets:\n        api: {}\n  webhooks:\n    payments:\n      service: api\n      path: /hooks/payments\n      provider: custom\n",
+		"restricted.json":   `{"version":1,"tnl":{"environments":{"local":{"services":{"api":{"http":{"app":true}}}}},"webhooks":{"payments":{"service":"api","path":"/hooks/payments","provider":"stripe","source_ips":["198.51.100.0/24"]}}}}`,
+		"unrestricted.json": `{"version":1,"tnl":{"environments":{"local":{"services":{"api":{"http":{"app":true}}}}},"webhooks":{"payments":{"service":"api","path":"/hooks/payments","provider":"custom"}}}}`,
+		"restricted.yml":    "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        api:\n          http:\n            app: true\n  webhooks:\n    payments:\n      service: api\n      path: /hooks/payments\n      provider: stripe\n      source_ips:\n        - 198.51.100.0/24\n",
+		"unrestricted.yml":  "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        api:\n          http:\n            app: true\n  webhooks:\n    payments:\n      service: api\n      path: /hooks/payments\n      provider: custom\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), name)
@@ -176,8 +174,8 @@ func TestValidateTNLRejectsInvalidServiceNames(t *testing.T) {
 
 func TestPathMountsUseConfiguredServicesAndCleanPrefixes(t *testing.T) {
 	for name, contents := range map[string]string{
-		"json": `{"version":1,"tnl":{"services":{"web":{},"api":{}},"deployments":{"local":{"targets":{"web":{"http":{"paths":{"/api":"api","/v1":{"service":"api","strip_prefix":true}}}},"api":{}}}}}}`,
-		"yml":  "version: 1\ntnl:\n  services:\n    web: {}\n    api: {}\n  deployments:\n    local:\n      targets:\n        web:\n          http:\n            paths:\n              /api: api\n              /v1:\n                service: api\n                strip_prefix: true\n        api: {}\n",
+		"json": `{"version":1,"tnl":{"environments":{"local":{"services":{"web":{"http":{"app":true,"paths":{"/api":"api","/v1":{"service":"api","strip_prefix":true}}}},"api":{"http":{"app":true}}}}}}}`,
+		"yml":  "version: 1\ntnl:\n  environments:\n    local:\n      services:\n        web:\n          http:\n            app: true\n            paths:\n              /api: api\n              /v1:\n                service: api\n                strip_prefix: true\n        api:\n          http:\n            app: true\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			filename := "tnl." + name
@@ -189,8 +187,8 @@ func TestPathMountsUseConfiguredServicesAndCleanPrefixes(t *testing.T) {
 				t.Fatal(err)
 			}
 			parsed, err := LoadDocument(path)
-			if err != nil || parsed.TNL.Deployments["local"].Targets["web"].HTTP.Paths["/api"].Service != "api" ||
-				parsed.TNL.Deployments["local"].Targets["web"].HTTP.Paths["/v1"].Service != "api" || !parsed.TNL.Deployments["local"].Targets["web"].HTTP.Paths["/v1"].StripPrefix {
+			if err != nil || parsed.TNL.Environments["local"].Services["web"].HTTP.Paths["/api"].Service != "api" ||
+				parsed.TNL.Environments["local"].Services["web"].HTTP.Paths["/v1"].Service != "api" || !parsed.TNL.Environments["local"].Services["web"].HTTP.Paths["/v1"].StripPrefix {
 				t.Fatalf("paths = %+v, %v", parsed.TNL, err)
 			}
 		})
@@ -350,8 +348,8 @@ func TestRemovedSSHProtocolDirectsExistingSSHDToTCP(t *testing.T) {
 
 func TestStaticFormatsShareTargetIPAndDurationValidation(t *testing.T) {
 	for extension, valid := range map[string]string{
-		"json": `{"version":1,"tnl":{"inspection":{"mode":"none"},"services":{"web":{}},"deployments":{"local":{"targets":{"web":{"inspection":{"mode":"summary"},"address":3000,"http":{"readiness":{"path":"/health"},"access":{"ip":["192.0.2.1"]}}}}}}}}`,
-		"yml":  "version: 1\ntnl:\n  inspection: {mode: none}\n  services:\n    web: {}\n  deployments:\n    local:\n      targets:\n        web:\n          inspection: {mode: summary}\n          address: 3000\n          http:\n            readiness: {path: /health}\n            access: {ip: [192.0.2.1]}\n",
+		"json": `{"version":1,"tnl":{"inspection":{"mode":"none"},"environments":{"local":{"services":{"web":{"http":{"address":3000,"readiness":{"path":"/health"},"access":{"ip":["192.0.2.1"]}},"inspection":{"mode":"summary"}}}}}}}`,
+		"yml":  "version: 1\ntnl:\n  inspection:\n    mode: none\n  environments:\n    local:\n      services:\n        web:\n          http:\n            address: 3000\n            readiness:\n              path: /health\n            access:\n              ip:\n                - 192.0.2.1\n          inspection:\n            mode: summary\n",
 	} {
 		t.Run(extension, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "tnl."+extension)
@@ -364,32 +362,32 @@ func TestStaticFormatsShareTargetIPAndDurationValidation(t *testing.T) {
 		})
 	}
 	for name, test := range map[string]struct{ source, category string }{
-		"zero concurrency":           {serviceCase("web", "", `{"http":{"limits":{"concurrency":0}}}`), "positive safe integers"},
-		"negative total":             {serviceCase("web", "", `{"http":{"limits":{"total":-1}}}`), "positive safe integers"},
-		"missing rate period":        {serviceCase("web", "", `{"http":{"limits":{"rate":{"count":2}}}}`), "rate requires count and per"},
-		"retired request limit":      {serviceCase("web", "", `{"http":{"request_limit":2}}`), "request_limit"},
+		"zero concurrency":           {serviceCase("web", `{"http":{"app":true,"limits":{"concurrency":0}}}`), "positive safe integers"},
+		"negative total":             {serviceCase("web", `{"http":{"app":true,"limits":{"total":-1}}}`), "positive safe integers"},
+		"missing rate period":        {serviceCase("web", `{"http":{"app":true,"limits":{"rate":{"count":2}}}}`), "rate requires count and per"},
+		"retired request limit":      {serviceCase("web", `{"http":{"app":true,"request_limit":2}}`), "request_limit"},
 		"invalid inspection":         {`{"inspection":{"mode":"all"}}`, "inspection: mode must be none or summary"},
-		"invalid service inspection": {serviceCase("web", "", `{"inspection":{"mode":"all"}}`), "services.web.inspection: mode must be none or summary"},
+		"invalid service inspection": {serviceCase("web", `{"http":{"app":true},"inspection":{"mode":"all"}}`), "services.web.inspection: mode must be none or summary"},
 		"retired dev":                {`{"dev":{"startup_timeout":"+1s"}}`, "dev"},
 		"server URL":                 {`{"server":"http://control.example"}`, "server must be an HTTPS origin"},
-		"uppercase domain":           {serviceCase("web", "", `{"domain":"API.EXAMPLE.TEST"}`), "domain must be a canonical DNS hostname"},
+		"uppercase domain":           {serviceCase("web", `{"http":{"app":true},"domain":"API.EXAMPLE.TEST"}`), "domain must be a canonical DNS hostname"},
 		"multi-label name":           {`{"name":"api.example"}`, "name must be one lowercase DNS label"},
-		"hostname path":              {serviceCase("web", "", `{"hostname":"https://api.example.test/path"}`), "hostname must be a canonical DNS hostname"},
+		"hostname path":              {serviceCase("web", `{"http":{"app":true},"hostname":"https://api.example.test/path"}`), "hostname must be a canonical DNS hostname"},
 		"root hostname":              {`{"hostname":"api.example"}`, "hostname"},
-		"service server":             {`{"services":{"web":{"server":"https://control.example"}}}`, "server"},
-		"service team":               {`{"services":{"web":{"team":"studio"}}}`, "team"},
-		"service feedback":           {`{"services":{"web":{"feedback":true}}}`, "feedback"},
-		"obsolete subdomain":         {serviceCase("web", "", `{"subdomain":"api"}`), "subdomain"},
-		"target":                     {serviceCase("web", "", `{"address":"https://example.com/path"}`), "target.address:"},
-		"raw SSH":                    {serviceCase("shell", "ssh", `{"inspection":{"mode":"none"},"address":"sshd:22"}`), "use tcp for an existing sshd"},
-		"raw SSH target TLS":         {serviceCase("shell", "ssh", `{"address":"sshd:22","tls":{}}`), "use tcp for an existing sshd"},
-		"ip":                         {serviceCase("web", "", `{"http":{"access":{"ip":["::ffff:192.0.2.7/95"]}}}`), "access.ip"},
-		"invalid ip":                 {serviceCase("web", "", `{"http":{"access":{"ip":["invalid"]}}}`), "access.ip"},
-		"obsolete provider grant":    {serviceCase("web", "", `{"http":{"access":{"allow_providers":["stripe"]}}}`), "allow_providers"},
-		"unknown webhook provider":   {`{"services":{"api":{}},"deployments":{"local":{"targets":{"api":{}}}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe","provider":"other"}}}`, "provider must be"},
-		"missing webhook provider":   {`{"services":{"api":{}},"deployments":{"local":{"targets":{"api":{}}}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe"}}}`, "provider must be"},
-		"obsolete webhook source":    {`{"services":{"api":{}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe","provider":"stripe","allow_from":"*"}}}`, "allow_from"},
-		"obsolete webhook grant":     {`{"services":{"api":{}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe","allow_providers":["stripe"]}}}`, "allow_providers"},
+		"service server":             {serviceCase("web", `{"http":3000,"server":"https://control.example"}`), "server"},
+		"service team":               {serviceCase("web", `{"http":3000,"team":"studio"}`), "team"},
+		"service feedback":           {serviceCase("web", `{"http":3000,"feedback":true}`), "feedback"},
+		"obsolete subdomain":         {serviceCase("web", `{"http":{"app":true},"subdomain":"api"}`), "subdomain"},
+		"target":                     {serviceCase("web", `{"http":{"address":"https://example.com/path"}}`), "target.address:"},
+		"raw SSH":                    {serviceCase("shell", `{"ssh":{"address":"sshd:22"},"inspection":{"mode":"none"}}`), "use tcp for an existing sshd"},
+		"raw SSH target TLS":         {serviceCase("shell", `{"ssh":{"address":"sshd:22","tls":{}}}`), "use tcp for an existing sshd"},
+		"ip":                         {serviceCase("web", `{"http":{"app":true,"access":{"ip":["::ffff:192.0.2.7/95"]}}}`), "access.ip"},
+		"invalid ip":                 {serviceCase("web", `{"http":{"app":true,"access":{"ip":["invalid"]}}}`), "access.ip"},
+		"obsolete provider grant":    {serviceCase("web", `{"http":{"app":true,"access":{"allow_providers":["stripe"]}}}`), "allow_providers"},
+		"unknown webhook provider":   {`{"environments":{"local":{"services":{"api":{"http":{"app":true}}}}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe","provider":"other"}}}`, "provider must be"},
+		"missing webhook provider":   {`{"environments":{"local":{"services":{"api":{"http":{"app":true}}}}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe"}}}`, "provider must be"},
+		"obsolete webhook source":    {`{"environments":{"local":{"services":{"api":{"http":3000}}}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe","provider":"stripe","allow_from":"*"}}}`, "allow_from"},
+		"obsolete webhook grant":     {`{"environments":{"local":{"services":{"api":{"http":3000}}}},"webhooks":{"stripe":{"service":"api","path":"/hooks/stripe","allow_providers":["stripe"]}}}`, "allow_providers"},
 	} {
 		var value map[string]any
 		if err := json.Unmarshal([]byte(test.source), &value); err != nil {

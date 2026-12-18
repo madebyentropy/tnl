@@ -2,11 +2,11 @@ package public
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/failure"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -15,6 +15,7 @@ import (
 type IntegrationStore interface {
 	CreateIntegration(context.Context, string, string, state.IntegrationSpec, time.Time) (state.Integration, error)
 	ListIntegrations(context.Context, string, string, string, time.Time) (state.IntegrationPage, error)
+	ListIntegrationPublishers(context.Context, string, string, string, string, time.Time) (controlv1.IntegrationPublisherPage, error)
 	GetIntegrationSetup(context.Context, string, string, string, time.Time) (state.VerifiedInstallation, error)
 	ApproveIntegration(context.Context, string, string, string, time.Time) (state.Integration, error)
 	SetIntegrationUse(context.Context, string, string, string, string, bool, time.Time) error
@@ -41,15 +42,15 @@ func (h *handler) integrationMember(w http.ResponseWriter, r *http.Request, team
 
 func integrationProblem(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, state.ErrServiceAccess):
+	case failure.OnlyAny(err, state.ErrServiceAccess, state.ErrServiceManagerRequired, state.ErrAuthorityAccess):
 		writeProblem(w, 403, controlv1.Forbidden, "check team permissions and the current integration or setup reference")
-	case errors.Is(err, state.ErrProjectConfigurationInvalid):
+	case failure.Only(err, state.ErrProjectConfigurationInvalid):
 		writeProblem(w, 400, controlv1.InvalidRequest, "check the integration name, provider and compute settings")
-	case errors.Is(err, state.ErrDiscoveryCursor):
+	case failure.Only(err, state.ErrDiscoveryCursor):
 		writeProblem(w, 400, controlv1.InvalidRequest, "invalid integration cursor")
-	case errors.Is(err, state.ErrIntegrationInUse):
+	case failure.Only(err, state.ErrIntegrationInUse):
 		writeProblem(w, 409, controlv1.Conflict, "reassign or remove the environments using this integration first")
-	case errors.Is(err, state.ErrServiceConflict):
+	case failure.Only(err, state.ErrServiceConflict):
 		writeProblem(w, 409, controlv1.Conflict, "this integration name or installation is already in use")
 	default:
 		writeControlStateProblem(r.Context(), w, "manage integration", err)
@@ -62,7 +63,7 @@ func integrationSpec(s state.IntegrationSpec) controlv1.IntegrationSpec {
 }
 
 func integrationRecord(i state.Integration) controlv1.Integration {
-	return controlv1.Integration{Spec: integrationSpec(i.IntegrationSpec), TeamId: i.TeamID, IntegrationId: i.ID, Paired: i.Paired, CanUse: i.CanUse}
+	return controlv1.Integration{Spec: integrationSpec(i.IntegrationSpec), TeamId: i.TeamID, IntegrationId: i.ID, Paired: i.Paired, CanUse: i.CanUse, ResourceId: i.ResourceID}
 }
 
 func (h *handler) CreateIntegration(w http.ResponseWriter, r *http.Request, params controlv1.CreateIntegrationParams) {
@@ -76,6 +77,12 @@ func (h *handler) CreateIntegration(w http.ResponseWriter, r *http.Request, para
 		return
 	}
 	spec := state.IntegrationSpec{Name: body.Name, Provider: string(body.Provider), Compute: string(body.Compute), AccountID: body.AccountId, Region: body.Region}
+	if h.config.HostedAWSBuilds && spec.Provider == "aws" {
+		if _, ok := h.config.AWSIntegrations[spec.Region]; !ok {
+			writeProblem(w, 400, controlv1.InvalidRequest, "choose an AWS region supported by this tnl release")
+			return
+		}
+	}
 	i, err := h.dependencies.Integrations.CreateIntegration(r.Context(), params.TeamId, actor, spec, time.Now())
 	if err != nil {
 		integrationProblem(w, r, err)
@@ -104,6 +111,19 @@ func (h *handler) ListIntegrations(w http.ResponseWriter, r *http.Request, param
 	writeJSON(w, 200, result)
 }
 
+func (h *handler) ListIntegrationPublishers(w http.ResponseWriter, r *http.Request, id string, params controlv1.ListIntegrationPublishersParams) {
+	actor, ok := h.integrationMember(w, r, params.TeamId)
+	if !ok {
+		return
+	}
+	page, err := h.dependencies.Integrations.ListIntegrationPublishers(r.Context(), params.TeamId, actor, id, optionalServiceString(params.Cursor), time.Now())
+	if err != nil {
+		integrationProblem(w, r, err)
+		return
+	}
+	writeJSON(w, 200, page)
+}
+
 func (h *handler) GetIntegrationSetup(w http.ResponseWriter, r *http.Request, reference string, params controlv1.GetIntegrationSetupParams) {
 	actor, ok := h.integrationMember(w, r, params.TeamId)
 	if !ok {
@@ -121,25 +141,9 @@ func (h *handler) GetIntegrationSetup(w http.ResponseWriter, r *http.Request, re
 	}
 	if p.LauncherARN != "" {
 		result.LauncherArn = &p.LauncherARN
+		result.OnDemand = &p.OnDemand
 	}
 	writeJSON(w, 200, result)
-}
-
-func (h *handler) ApproveIntegration(w http.ResponseWriter, r *http.Request, reference string, params controlv1.ApproveIntegrationParams) {
-	actor, ok := h.integrationMember(w, r, params.TeamId)
-	if !ok {
-		return
-	}
-	if r.ContentLength != 0 {
-		writeProblem(w, 400, controlv1.InvalidRequest, "approve the verified installation without a request body")
-		return
-	}
-	i, err := h.dependencies.Integrations.ApproveIntegration(r.Context(), params.TeamId, actor, reference, time.Now())
-	if err != nil {
-		integrationProblem(w, r, err)
-		return
-	}
-	writeJSON(w, 200, integrationRecord(i))
 }
 
 func (h *handler) SetIntegrationUse(w http.ResponseWriter, r *http.Request, id string, params controlv1.SetIntegrationUseParams) {

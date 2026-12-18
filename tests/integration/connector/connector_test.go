@@ -593,9 +593,38 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 			_ = json.NewEncoder(w).Encode(current)
 		case r.URL.Path == "/v1/workload/services":
 			_ = json.NewEncoder(w).Encode(map[string]any{"services": []any{map[string]any{"id": service, "service": serviceName, "protocol": protocol, "endpoint": map[string]any{"hostname": managedHostname, "port": publicPort, "public": true}}}})
+		case strings.HasSuffix(r.URL.Path, "/select"):
+			var input controlv1.SelectDeploymentServiceRunJSONRequestBody
+			var source controlv1.VisitorTokenWorkloadSource
+			if startup != "action-pinned" && startup != "go-pinned" || r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&input) != nil || input.Publisher == nil || json.Unmarshal(input.Source, &source) != nil || source.Kind != controlv1.VisitorTokenWorkload {
+				t.Error("named selection lost the workload or requested publisher")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			current = sessions[source.Credential]
+			if current == nil || current.revoked || r.URL.Path != "/v1/projects/"+current.ProjectKey+"/deployments/remote/services/"+serviceName+"/select" || r.URL.Query().Get("team_id") != team {
+				t.Error("named selection used a different service or authority")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			if *input.Publisher != actionPublisher {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"code":"publisher_unavailable","status":503,"title":"publisher unavailable"}`)
+				return
+			}
+			fallthrough
 		case strings.HasSuffix(r.URL.Path, "/run"):
+			var publisher *string
+			if startup == "action-pinned" || startup == "go-pinned" {
+				if strings.HasSuffix(r.URL.Path, "/run") {
+					t.Error("pinned job tried to select any publisher")
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				publisher = new(actionPublisher)
+			}
 			_ = json.NewEncoder(w).Encode(controlv1.ServiceSelection{ServiceId: service, ServiceRunId: serviceRun, RunNumber: 1,
-				Protocol: controlv1.ServiceProtocol(protocol), TrustRevision: trustRevision, ExpiresAt: time.Now().Add(time.Minute), Subject: current.Subject,
+				Protocol: controlv1.ServiceProtocol(protocol), Publisher: publisher, TrustRevision: trustRevision, ExpiresAt: time.Now().Add(time.Minute), Subject: current.Subject,
 				Endpoint: &controlv1.ServiceEndpoint{Hostname: managedHostname, Port: publicPort, Public: true}, PairReady: &native.Ready})
 		case strings.HasPrefix(r.URL.Path, "/v1/services/"+service+"/connector-peer-pairs/") && strings.HasSuffix(r.URL.Path, "/retire"):
 			parts := strings.Split(r.URL.Path, "/")
@@ -701,12 +730,11 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 			return verifier.Verify(ctx, trust, raw)
 		}
 	}
-	target := "http://unused.invalid:3000"
-	targetDefinition := map[string]any{"type": "address", "address": target}
+	targetDefinition := map[string]any{"address": "http://unused.invalid:3000"}
 	if protocol == "kubernetes" {
-		targetDefinition = map[string]any{"type": "eks", "cluster": "fixture", "region": "us-east-1"}
+		targetDefinition = map[string]any{"eks": "fixture", "region": "us-east-1"}
 	}
-	workloadPolicy := map[string]any{"deployment": "remote", "github": map[string]any{"workflow": ".github/workflows/test.yml", "branch": "main", "events": []string{"push"}}, "services": []string{serviceName}}
+	workloadPolicy := map[string]any{"environment": "remote", "github": map[string]any{"workflow": ".github/workflows/test.yml", "branch": "main", "events": []string{"push"}}, "services": []string{serviceName}}
 	if startup == "borrowed-refresh" {
 		workloadPolicy["token"] = map[string]any{"file": "assertion"}
 	}
@@ -719,10 +747,10 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 			workloadPolicy["token"] = map[string]any{"env": "FIXTURE_GOOGLE_ASSERTION"}
 		}
 	}
-	targetDefinition["public"] = true
-	configuration := map[string]any{"version": 1, "tnl": map[string]any{"server": server, "team": team, "services": map[string]any{serviceName: map[string]any{"protocol": protocol}}, "deployments": map[string]any{"remote": map[string]any{"targets": map[string]any{serviceName: targetDefinition}}}, "workloads": map[string]any{"test": workloadPolicy}}}
+	binding := map[string]any{protocol: targetDefinition, "public": true}
+	configuration := map[string]any{"version": 1, "tnl": map[string]any{"server": server, "team": team, "environments": map[string]any{"remote": map[string]any{"via": "fixture", "services": map[string]any{serviceName: binding}}}, "workloads": map[string]any{"test": workloadPolicy}}}
 	if startup == "action-wrong-provider" {
-		configuration["tnl"].(map[string]any)["workloads"] = map[string]any{"test": map[string]any{"deployment": "remote", "fly": map[string]any{"app": "fixture", "org": "example"}, "services": []string{serviceName}}}
+		configuration["tnl"].(map[string]any)["workloads"] = map[string]any{"test": map[string]any{"environment": "remote", "fly": map[string]any{"app": "fixture", "org": "example"}, "services": []string{serviceName}}}
 	}
 	data, _ := json.Marshal(configuration)
 	if err := os.WriteFile(filepath.Join(root, "tnl.json"), data, 0o600); err != nil {
@@ -840,12 +868,17 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 			env = append(env, "FIXTURE_GOOGLE_ASSERTION="+assertion)
 		}
 	}
-	if strings.HasPrefix(startup, "javascript") || strings.HasPrefix(startup, "python") {
+	if strings.HasPrefix(startup, "javascript") || strings.HasPrefix(startup, "python") || startup == "go-pinned" {
 		manifest := workloadmanifest.Manifest{Schema: 1, Server: scope.Server, Team: scope.TeamID, ProjectKey: scope.ProjectKey, SourceFingerprint: scope.SourceID, ProjectLabel: scope.ProjectLabel,
 			Workloads: map[string]workloadmanifest.Workload{"test": {Deployment: "production", Provider: "github", Services: []string{serviceName}, MaxDurationSeconds: 3600, Acquisition: workloadmanifest.Acquisition{Method: "github-actions", Audience: scope.Server}}}, Services: map[string]string{serviceName: protocol}}
 		if strings.HasSuffix(startup, "-refresh") {
 			policy := manifest.Workloads["test"]
 			policy.MaxDurationSeconds = 0
+			manifest.Workloads["test"] = policy
+		}
+		if startup == "go-pinned" {
+			policy := manifest.Workloads["test"]
+			policy.Deployment = scope.Deployment
 			manifest.Workloads["test"] = policy
 		}
 		if err := manifest.Validate(); err != nil {
@@ -861,6 +894,13 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 		}
 		if err := os.WriteFile(filepath.Join(root, "assertion"), []byte(assertion), 0o600); err != nil {
 			t.Fatal(err)
+		}
+		if startup == "go-pinned" {
+			runGoEnvironmentChild(t, root, binary, env)
+			if visits.Load() != 1 || retirements.Load() != 1 || !revoked.Load() || exchangeAttempts.Load() != 2 {
+				t.Fatalf("Go workload visits=%d retired=%d revoked=%v exchanges=%d", visits.Load(), retirements.Load(), revoked.Load(), exchangeAttempts.Load())
+			}
+			return selectionCalls()
 		}
 		fixture, _ := filepath.Abs("../../../packages/ts/test/fixtures/connections/native-selection.ts")
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -1105,9 +1145,13 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 		if startup == "action-wrong-audience" {
 			audience = "https://wrong.example.test"
 		}
-		request, _ = json.Marshal(map[string]any{"schema": 1, "context": scope, "assertion": assertion, "github_actions_refresh": map[string]string{
-			"audience": audience, "request_url": server + "/action-provider-token?keep=yes&audience=wrong", "request_token": "action-private-runtime-bearer",
-		}})
+		startRequest.GitHubActionsRefresh = &connectorruntime.GitHubActionsRefresh{
+			Audience: audience, RequestURL: server + "/action-provider-token?keep=yes&audience=wrong", RequestToken: "action-private-runtime-bearer",
+		}
+		if startup == "action-pinned" {
+			startRequest.Publisher = actionPublisher
+		}
+		request, _ = json.Marshal(startRequest)
 	}
 	var state connectorruntime.Status
 	startArgs := []string{"start", "--directory", root, "--workload", "test", "--runner-temp", root}
@@ -1396,7 +1440,8 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 	}
 	if strings.HasPrefix(startup, "action-") {
 		qualifyActionBackgroundRefresh(t, actionRefreshFixture{
-			root: root, state: state, prepared: prepared, roots: roots, expiry: initialProofExpiry, mode: startup,
+			project: scope.TeamID + "/" + scope.ProjectKey,
+			root:    root, state: state, prepared: prepared, roots: roots, expiry: initialProofExpiry, mode: startup,
 			providerCalls: &providerCalls, redirectedCalls: &redirectedProviderCalls, streams: &refreshStreams,
 			signedRetirements: &retirements,
 			refreshed:         refreshedProof, release: refreshAfter, providerCanceled: providerCanceled,

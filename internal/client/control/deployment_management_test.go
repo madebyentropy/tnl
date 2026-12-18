@@ -119,33 +119,9 @@ func TestNativeManagementRetainsKnownHTTPProblemsWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestNativeManagementPublisherOperationsShareGeneratedClient(t *testing.T) {
-	var methods, paths []string
+func TestNativeManagementRejectsPublisherOperations(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		methods = append(methods, r.Method)
-		paths = append(paths, r.URL.Path)
-		if r.URL.Query().Get("team_id") != "team" || r.Header.Get("Authorization") != "Bearer pta_scoped" {
-			t.Error("publisher operation lost exact scope")
-		}
-		switch r.Method {
-		case http.MethodPost:
-			if r.Header.Get("Idempotency-Key") != "setup-original" {
-				t.Error("publisher enrollment lost original key")
-			}
-			w.WriteHeader(201)
-			_, _ = w.Write([]byte(`{"enrollment_key":"private","enrollment_id":"original","deployment_id":"dpl_0123456789ABCDEFGHIJKL","expires_at":"2026-11-13T10:00:00Z","max_members":1,"services":{"db":"postgres"}}`))
-		case http.MethodDelete:
-			w.WriteHeader(204)
-		default:
-			if r.URL.Query().Get("after") != "" {
-				if r.URL.Query().Get("after") != "previous" || r.URL.Query().Get("limit") != "1" {
-					t.Error("lost pagination")
-				}
-				_, _ = w.Write([]byte(`{"publishers":[],"next_cursor":"next"}`))
-			} else {
-				_, _ = w.Write([]byte(`{"team_id":"team","project_key":"shop","deployment_id":"dpl_0123456789ABCDEFGHIJKL"}`))
-			}
-		}
+		t.Error("retired operation reached control", r.URL.Path)
 	}))
 	defer server.Close()
 	client, err := New(server.URL, server.Client(), "pta_scoped")
@@ -155,14 +131,11 @@ func TestNativeManagementPublisherOperationsShareGeneratedClient(t *testing.T) {
 	for _, request := range []DeploymentManagementRequest{
 		{Operation: "publishers.create_enrollment", Deployment: "selected", IdempotencyKey: "setup-original", Body: json.RawMessage(`{"services":["db"]}`)},
 		{Operation: "publishers.list", Deployment: "selected", After: "previous", Limit: 1},
-		{Operation: "publishers.get", Deployment: "selected", Publisher: "publisher"},
-		{Operation: "publishers.revoke", Deployment: "selected", Publisher: "publisher"},
+		{Operation: "publishers.get", Deployment: "selected"},
+		{Operation: "publishers.revoke", Deployment: "selected"},
 	} {
-		if _, err := client.ManageDeployment(t.Context(), "team", "shop", request); err != nil {
-			t.Fatal(err)
+		if _, err := client.ManageDeployment(t.Context(), "team", "shop", request); !errors.Is(err, ErrDeploymentManagementRequest) {
+			t.Fatal(request.Operation, err)
 		}
-	}
-	if len(paths) != 4 || paths[0] != "/v1/projects/shop/deployments/selected/publisher-enrollments" || paths[2] != "/v1/projects/shop/deployments/selected/publishers/publisher" || methods[3] != http.MethodDelete {
-		t.Fatal("publisher adapter did not use canonical operations", methods, paths)
 	}
 }

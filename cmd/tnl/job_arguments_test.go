@@ -19,12 +19,12 @@ func TestBackgroundFlagSpellingsShareOneValue(t *testing.T) {
 		{[]string{"--bg", "--background=false"}, false},
 		{[]string{"--background=false", "--bg"}, true},
 	} {
-		for _, invocation := range [][]string{{"publish", "3000"}, {"connect", "orders"}, {"publisher", "serve"}} {
+		for _, invocation := range [][]string{{"publish", "3000"}, {"connect", "orders"}} {
 			var flags cli
 			parse := commandForTest(&flags, io.Discard)
 			args := append(slices.Clone(invocation), tc.args...)
 			_, err := parse(args)
-			chosen := flags.Publish.Background || flags.Connect.Start.Background || flags.Publisher.Serve.Background
+			chosen := flags.Publish.Background || flags.Connect.Start.Background
 			if err != nil || chosen != tc.want {
 				t.Fatalf("%v: %t, %v; want %t", args, chosen, err, tc.want)
 			}
@@ -45,8 +45,8 @@ func TestBackgroundInvocationCarriesParsedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded backgroundInvocation
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	decoded, err := decodeBackgroundInvocation(raw)
+	if err != nil {
 		t.Fatal(err)
 	}
 	var restored cli
@@ -59,5 +59,17 @@ func TestBackgroundInvocationCarriesParsedValues(t *testing.T) {
 		!slices.Equal(publish.IP, []string{"10.0.0.0/8", "192.168.0.0/16"}) || publish.TargetTLS == nil || *publish.TargetTLS ||
 		!slices.Contains(decoded.Changed, "target-tls") || slices.Contains(decoded.Changed, "server") {
 		t.Fatalf("invalid restored operation: %+v, %v", publish, err)
+	}
+}
+
+func TestBackgroundInvocationRejectsRetiredCredentials(t *testing.T) {
+	for _, field := range []string{"EnrollmentKey", "PublisherIdentityID", "PublisherCredentialFile", "Enrolled"} {
+		payload, err := json.Marshal(map[string]any{"Publish": map[string]any{"Target": "3000", field: "old-selection"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeBackgroundInvocation(payload); err == nil {
+			t.Errorf("ignored %s on a signed-in publication", field)
+		}
 	}
 }

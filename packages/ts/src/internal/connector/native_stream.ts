@@ -2,6 +2,7 @@ import { connect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { TnlError } from "../../errors.js";
 import type { TnlOpenStream, TnlTLSStream } from "../../project.js";
+import { activationReplyTimeout } from "./cancellation.js";
 import type { ConnectionSnapshot } from "./snapshot.js";
 import { wasmStream } from "./wasm_stream.js";
 
@@ -115,7 +116,9 @@ async function openSocket(snapshot: ConnectionSnapshot, signal: AbortSignal, rel
       (snapshot.protocol === "mysql" && mysqlRequest.length !== 36)
     )
       throw new TnlError("sdk.configuration_invalid");
-    const timer = setTimeout(stop, 10_000);
+    // MySQL already received its greeting. the other protocols can still
+    // be waiting for the first response from a sleeping publisher.
+    const timer = setTimeout(stop, snapshot.protocol === "mysql" ? 10_000 : activationReplyTimeout);
     try {
       if (snapshot.protocol === "postgres") {
         await write(raw.socket, postgresSSLRequest);

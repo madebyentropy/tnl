@@ -226,6 +226,10 @@ func runAvailability(r *runTraffic, limits TrafficLimits, now time.Time) string 
 }
 
 func (a *trafficAdmission) acquirePending(key trafficKey, addr netip.Addr) (func(), string) {
+	return a.acquirePendingRun(key, addr, false)
+}
+
+func (a *trafficAdmission) acquirePendingRun(key trafficKey, addr netip.Addr, sourceHeld bool) (func(), string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -243,7 +247,7 @@ func (a *trafficAdmission) acquirePending(key trafficKey, addr netip.Addr) (func
 		a.pendingRuns[key] = p
 	}
 	s.seen, p.seen = now, now
-	if s.active >= a.pending.SourceConnections {
+	if !sourceHeld && s.active >= a.pending.SourceConnections {
 		return nil, "pending_source_connections"
 	}
 	if p.active >= a.pending.ServiceConnections {
@@ -251,19 +255,23 @@ func (a *trafficAdmission) acquirePending(key trafficKey, addr netip.Addr) (func
 	}
 	// check both rate buckets before spending either. a full run must not
 	// consume another source token when the same visitor tries a sibling.
-	if s.pending.refill(float64(a.pending.SourceRate), float64(a.pending.SourceBurst), now) < 1 {
+	if !sourceHeld && s.pending.refill(float64(a.pending.SourceRate), float64(a.pending.SourceBurst), now) < 1 {
 		return nil, "pending_source_rate"
 	}
 	if p.attempts.refill(float64(a.pending.ServiceRate), float64(a.pending.ServiceBurst), now) < 1 {
 		return nil, "pending_service_rate"
 	}
-	s.pending.tokens--
+	if !sourceHeld {
+		s.pending.tokens--
+		s.active++
+	}
 	p.attempts.tokens--
-	s.active++
 	p.active++
 	return sync.OnceFunc(func() {
 		a.mu.Lock()
-		s.active--
+		if !sourceHeld {
+			s.active--
+		}
 		p.active--
 		s.seen = time.Now()
 		p.seen = s.seen

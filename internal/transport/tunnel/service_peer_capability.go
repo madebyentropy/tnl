@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/madebyentropy/tnl/internal/failure"
@@ -51,7 +52,10 @@ func readServicePeerPrefix(stream io.ReadWriter) ([4]byte, error) {
 		return prefix, err
 	}
 	return continueServicePeerProbe(stream, prefix, func() error {
-		return tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnPeerAccepted})
+		if err := tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnPeerAccepted}); err != nil {
+			return fmt.Errorf("acknowledge service peer probe: %w", err)
+		}
+		return nil
 	})
 }
 

@@ -225,18 +225,44 @@ Run `SHARD=1/16` through `SHARD=16/16` to cover each suite once.
 For a focused runtime check, use `runtime:shard:run SHARD=1/1 RUN=...`;
 it also accepts `COUNT` and `FLAGS`.
 
-To exercise a real ECS rollout and two on-demand MicroVMs, select a dedicated
-AWS lab profile and region. Use a private artifact bucket and a Docker login
+To exercise Fargate activation, rollout and scale-in, select a dedicated
+AWS lab profile and region. The lab uses `usw2-az3` in `us-west-2` by default.
+For another region, pass `ZONE=<zone-id>` for an Availability Zone that
+supports ARM64 Fargate. Use a private artifact bucket and a Docker login
 for the same account's `tnl-integration-lab` ECR repository. Mirror the ARM64
 PostgreSQL manifest pinned in `development/customer-lab/fixture.yaml` there first.
 
 ```sh
 mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:postgres ACCOUNT=123456789012 BUCKET=example-lab-artifacts
+mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:warm ACCOUNT=123456789012 BUCKET=example-lab-artifacts
 ```
 
-This creates billable resources. The task builds the Linux binaries, runs
-PostgreSQL through both publishers in an isolated VPC, checks termination,
-then removes its three stacks, retained certificate buckets and build artifacts.
+Both create billable resources. `postgres` starts at zero. `warm` checks
+that a fresh service reaches its minimum and keeps extra capacity across
+a CloudFormation deployment. Each task builds the Linux binaries, runs
+PostgreSQL and HTTPS through the integration in an isolated VPC, then removes
+its two stacks, retained certificate bucket and temporary image tags.
+
+To time the first authenticated PostgreSQL query and verified HTTPS response
+from zero, or measure Fargate startup separately:
+
+```sh
+mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:activation ACCOUNT=123456789012 BUCKET=example-lab-artifacts
+mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:ecs ACCOUNT=123456789012 BUCKET=example-lab-artifacts
+```
+
+Both create billable resources. Set `SAMPLES=2` through `12` (default 6).
+`activation` starts each task through the customer Lambda. `ecs` starts
+each task directly and runs capacity tests on the last one. For `ecs`,
+set `CPU=256`, `512` or `1024` (512, 1024 or 2048 MiB). See the
+[lab notes](development/customer-lab/ecs.md) for what each timer measures.
+
+To check concurrent certificate renewal separately, use the lab profile and
+region. This creates and removes one private S3 bucket:
+
+```sh
+mise exec -- task go:test:integration:customer-lab:certificates ACCOUNT=123456789012
+```
 
 Measure shared peer and visitor memory in native Go and JS/WASM:
 
@@ -518,6 +544,11 @@ The npm step lints the packed launcher with `publint`, then installs the tarball
 with npm and pnpm to check the CLI and SDK.
 All include `LICENSE`, `NOTICE`, and `THIRD_PARTY_LICENSES.txt`. Add dependency
 licenses only to `THIRD_PARTY_LICENSES.txt`.
+
+To check the AWS integration build, run `mise exec -- task release:aws:check`
+with Docker Buildx. Inspect the ARM64 image, both Lambda archives and
+`console.yaml` in `dist/aws/`. The example uses two regions and needs no AWS
+credentials. `task package` replaces `dist/`.
 
 For publishing, use the [release skill](.opencode/skills/release/SKILL.md).
 

@@ -247,8 +247,6 @@ class Publication:
         serve_task: asyncio.Task[None],
         listener: socket.socket,
         directory: str,
-        publisher_credential_file: str | None,
-        publisher_identity_id: str | None,
         server_url: str | None,
         state_dir: str | None,
         access_mode: str | None,
@@ -256,23 +254,17 @@ class Publication:
         limits: Limits | None,
         require_post_quantum: bool | None = None,
         telemetry: bool = True,
-        deployment: dict[str, str] | None = None,
         service: str | None = None,
         on_close: Callable[[Publication], None] | None = None,
         environment: Mapping[str, str] | None = None,
         shutdown_deadline: Callable[[], float | None] | None = None,
         public: bool | None = None,
-        enrolled_service: str | None = None,
+        assigned_service: str | None = None,
         certificate: ServiceCertificate | None = None,
         certificate_source: ServiceCertificateSource | None = None,
     ) -> None:
-        deployment = None if deployment is None else dict(deployment)
         self._service = service
-        self._named = (
-            service is not None
-            or enrolled_service is not None
-            or (deployment is not None and deployment.get("service") is not None)
-        )
+        self._named = service is not None or assigned_service is not None
         self._on_close = on_close
         self._certificate_source = certificate_source
         environment = dict(os.environ if environment is None else environment)
@@ -293,16 +285,10 @@ class Publication:
             "telemetry_disabled": not telemetry
             or environment.get("TNL_NO_TELEMETRY", "").lower() in {"1", "true"},
         }
-        if deployment is not None:
-            self._payload["deployment"] = deployment
         if certificate is not None:
             self._payload["certificate"] = certificate_payload(certificate)
-        if enrolled_service is not None:
-            self._payload["enrolled_service"] = enrolled_service
-        if publisher_credential_file is not None:
-            self._payload["publisher_credential_file"] = publisher_credential_file
-        if publisher_identity_id is not None:
-            self._payload["publisher_identity_id"] = publisher_identity_id
+        if assigned_service is not None:
+            self._payload["assigned_service"] = assigned_service
         if server_url is not None:
             self._payload["server_url"] = server_url
         self._initial_registration: asyncio.Task[None] | None = None
@@ -337,7 +323,6 @@ class Publication:
             payload,
             service=self._service,
             invocation_id=self._id if self._service is None else None,
-            publications=deployment is not None,
             environment=environment,
             target=self._target,
         )
@@ -675,8 +660,6 @@ async def _start_asgi(app: ASGIApp) -> tuple[_OwnedServer, asyncio.Task[None], s
 async def start_publication(
     app: ASGIApp,
     *,
-    publisher_credential_file: str | Path | None = None,
-    publisher_identity_id: str | None = None,
     server: str | None = None,
     directory: str | Path | None = None,
     state_dir: str | Path | None = None,
@@ -685,13 +668,12 @@ async def start_publication(
     require_post_quantum: bool | None = None,
     public: bool | None = None,
     telemetry: bool = True,
-    deployment: dict[str, str] | None = None,
     service: str | None = None,
     on_close: Callable[[Publication], None] | None = None,
     on_start: Callable[[Publication], None] | None = None,
     environment: Mapping[str, str] | None = None,
     shutdown_deadline: Callable[[], float | None] | None = None,
-    enrolled_service: str | None = None,
+    assigned_service: str | None = None,
     certificate: ServiceCertificateSource | None = None,
     native: NativeRuntime | None = None,
 ) -> Publication:
@@ -703,32 +685,11 @@ async def start_publication(
                 "sdk.capability_unsupported",
                 "configured app registrations cannot supply certificates",
             )
-    if enrolled_service is not None:
-        service_name(enrolled_service)
-        if native is None or any(
-            value is not None
-            for value in (
-                deployment,
-                service,
-                server,
-                publisher_identity_id,
-                publisher_credential_file,
-            )
-        ):
+    if assigned_service is not None:
+        service_name(assigned_service)
+        if native is None or service is not None or server is not None:
             raise TnlError("sdk.configuration_invalid", "select one captured publication owner")
-    if deployment is not None and (
-        service is not None
-        or server is not None
-        or publisher_identity_id is not None
-        or publisher_credential_file is not None
-    ):
-        raise TnlError("sdk.configuration_invalid", "select one captured publication owner")
-    if (
-        service is not None
-        or enrolled_service is not None
-        or deployment is not None
-        and "service" in deployment
-    ) and (
+    if (service is not None or assigned_service is not None) and (
         access is not None
         or limits is not None
         or require_post_quantum is not None
@@ -745,34 +706,14 @@ async def start_publication(
         raise TnlError("sdk.configuration_invalid", "public must be a boolean")
     if type(telemetry) is not bool:
         raise TnlError("sdk.configuration_invalid", "telemetry must be a boolean")
-    if publisher_credential_file is not None and publisher_identity_id is not None:
-        raise TnlError("sdk.configuration_invalid", "select a publisher file or publisher ID")
-    # a running connector owner does not inherit later changes to the app's env.
-    # send the path, never the credential contents, with this invocation.
-    if (
-        publisher_credential_file is None
-        and publisher_identity_id is None
-        and deployment is None
-        and service is None
-        and enrolled_service is None
-    ):
-        publisher_credential_file = (os.environ if environment is None else environment).get(
-            "TNL_PUBLISHER_CREDENTIAL_FILE"
-        )
-    if publisher_credential_file is not None and (
-        not isinstance(publisher_credential_file, str | Path)
-        or not Path(publisher_credential_file).is_absolute()
-        or not 0 < len(str(publisher_credential_file)) <= 4096
-        or "\0" in str(publisher_credential_file)
-    ):
-        raise TnlError(
-            "sdk.configuration_invalid", "publisher_credential_file must be an absolute path"
-        )
-    if publisher_identity_id is not None and (
-        not isinstance(publisher_identity_id, str)
-        or re.fullmatch(r"pub_[A-Za-z0-9]{22}", publisher_identity_id) is None
-    ):
-        raise TnlError("sdk.configuration_invalid", "pass a stored publisher ID")
+    if service is None and assigned_service is None:
+        env = os.environ if environment is None else environment
+        for key in ("TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"):
+            if env.get(key):
+                raise TnlError(
+                    "sdk.publisher_credentials_retired",
+                    f"unset {key} before publishing with your sign-in",
+                )
     if server is not None:
         origin = urlsplit(server)
         if (
@@ -797,8 +738,6 @@ async def start_publication(
         task,
         listener,
         root,
-        None if publisher_credential_file is None else str(publisher_credential_file),
-        publisher_identity_id,
         server,
         None if state_dir is None else str(state_dir),
         access_mode,
@@ -806,13 +745,12 @@ async def start_publication(
         limits,
         require_post_quantum,
         telemetry,
-        deployment,
         service,
         on_close,
         environment,
         shutdown_deadline,
         public=public,
-        enrolled_service=enrolled_service,
+        assigned_service=assigned_service,
         certificate=material,
         certificate_source=certificate,
     )

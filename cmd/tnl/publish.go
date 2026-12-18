@@ -20,31 +20,36 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
-	"github.com/madebyentropy/tnl/internal/publisher/target"
 	"github.com/madebyentropy/tnl/internal/region"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-type publishCommand struct {
-	PathSelection           string   `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto (default) or prefer-direct. Both retain failure recovery."`
-	PreferredRegions        []string `name:"prefer-region" env:"TNL_PREFERRED_REGIONS" help:"Prefer an exact provider:region, such as fly:sjc; repeat in priority order. Nearby capacity is a fallback, not a hard provider constraint."`
-	openOptions             `embed:""`
-	remoteFlags             `embed:""`
-	tunnelFlags             `embed:""`
-	backgroundPublishFlags  `embed:""`
-	Target                  string            `arg:"" name:"service-or-target" optional:"" env:"TNL_TARGET" help:"Configured service name, local port, HTTP origin, or TCP host:port."`
-	Protocol                string            `name:"protocol" env:"TNL_PROTOCOL" help:"Service protocol: http (default), tcp, mysql, or postgres. Set public: true on a configured binding for public endpoint access."`
-	TargetTLS               *bool             `name:"target-tls" help:"Verify publisher-to-target TLS using native protocol negotiation. Independent of visitor TLS."`
-	TargetTLSName           string            `name:"target-tls-name" env:"TNL_TARGET_TLS_NAME" help:"Hostname expected in the target's TLS certificate; defaults to the target host."`
-	EnrollmentKey           string            `name:"enroll-key" env:"TNL_ENROLL_KEY" help:"One-use publisher enrollment key; use - to read stdin."`
-	Enrolled                bool              `name:"enrolled" help:"Use only this target's retained publisher identity; enroll on first start with TNL_ENROLL_KEY."`
-	PublisherIdentityID     string            `name:"publisher-identity" env:"TNL_PUBLISHER_IDENTITY_ID" help:"Saved scoped publisher identity ID."`
-	PublisherCredentialFile string            `name:"publisher-credential-file" env:"TNL_PUBLISHER_CREDENTIAL_FILE" type:"path" help:"Portable scoped publisher identity file; no login session is used."`
-	Output                  publishOutputMode `name:"output" enum:"human,json,ndjson" default:"human" help:"Human output, a JSON background receipt, or foreground NDJSON events."`
-	Demo                    bool              `name:"demo" help:"Publish a built-in local demo; anonymous when signed in unless --anonymous=false."`
+type backgroundPublishFlags struct {
+	Foreground     bool   `name:"foreground" help:"Run in this terminal (the default)."`
+	Install        bool   `name:"install" help:"Install a publisher supervisor and keep this saved publication running."`
+	Background     bool   `name:"bg" help:"Run independently of the terminal without automatic restart."`
+	System         bool   `name:"system" help:"Use the unattended system supervisor with --install."`
+	ServiceName    string `name:"service-name" help:"Display name for the installed job; defaults to the configured service."`
+	SystemStateDir string `name:"system-state-dir" type:"path" help:"Private installed supervisor state directory."`
+	ServerCAFile   string `name:"server-ca-file" type:"path" help:"Additional PEM certificate authorities for this job's control server."`
+}
 
-	serverFromConfig  bool
+type publishCommand struct {
+	PathSelection          string   `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto (default) or prefer-direct. Both retain failure recovery."`
+	PreferredRegions       []string `name:"prefer-region" env:"TNL_PREFERRED_REGIONS" help:"Prefer an exact provider:region, such as fly:sjc; repeat in priority order. Nearby capacity is a fallback, not a hard provider constraint."`
+	openOptions            `embed:""`
+	remoteFlags            `embed:""`
+	tunnelFlags            `embed:""`
+	backgroundPublishFlags `embed:""`
+	Target                 string            `arg:"" name:"service-or-target" optional:"" env:"TNL_TARGET" help:"Configured service name, local port, HTTP origin, or TCP host:port."`
+	Protocol               string            `name:"protocol" env:"TNL_PROTOCOL" help:"Service protocol: http (default), tcp, mysql, or postgres. Set public: true on a configured binding for public endpoint access."`
+	TargetTLS              *bool             `name:"target-tls" help:"Verify publisher-to-target TLS using native protocol negotiation. Independent of visitor TLS."`
+	TargetTLSName          string            `name:"target-tls-name" env:"TNL_TARGET_TLS_NAME" help:"Hostname expected in the target's TLS certificate; defaults to the target host."`
+	Output                 publishOutputMode `name:"output" enum:"human,json,ndjson" default:"human" help:"Human output, a JSON background receipt, or foreground NDJSON events."`
+	Demo                   bool              `name:"demo" help:"Publish a built-in local demo; anonymous when signed in unless --anonymous=false."`
+
 	selectedTeam      string
 	projectRoot       string
 	projectArgs       []string
@@ -73,14 +78,6 @@ func runPublish(ctx context.Context, flags publishCommand, stdout, stderr io.Wri
 	if err != nil {
 		return failure.Wrap("select publisher regions", failure.InvalidTunnelFlags, err)
 	}
-	if flags.Enrolled {
-		var err error
-		flags, err = retainedPublishFlags(ctx, flags)
-		if err != nil {
-			return err
-		}
-	}
-	selection := enrolledPublishSelection{EnrollmentKey: flags.EnrollmentKey, PublisherIdentityID: flags.PublisherIdentityID, PublisherCredentialFile: flags.PublisherCredentialFile}
 	if flags.Foreground && (flags.Install || flags.Background) {
 		return publisherCLIError("select only one of --foreground, --bg, or --install")
 	}
@@ -90,21 +87,10 @@ func runPublish(ctx context.Context, flags publishCommand, stdout, stderr io.Wri
 	if !flags.Install && (flags.System || flags.ServiceName != "" || flags.SystemStateDir != "" || flags.ServerCAFile != "") {
 		return publisherCLIError("--system, --service-name, --system-state-dir, and --server-ca-file require --install")
 	}
-	credentialOwned := flags.EnrollmentKey != "" || flags.PublisherIdentityID != "" || flags.PublisherCredentialFile != ""
-	if len(flags.PreferredRegions) != 0 && flags.Service != "" && !credentialOwned {
-		return publisherCLIError("--prefer-region requires an ad-hoc target or scoped publisher credentials; named publications use the project owner")
+	if len(flags.PreferredRegions) != 0 && flags.Service != "" {
+		return publisherCLIError("--prefer-region requires an ad-hoc target; named publications use the project owner")
 	}
-	if credentialOwned && flags.Service != "" {
-		resolved, err := target.ResolveTarget(ctx, flags.project.Project, flags.Service, runtimeTargetResolver)
-		if err != nil {
-			return err
-		}
-		if resolved.Target == nil {
-			return publisherCLIError("scoped publication requires an address, Docker, or Compose target")
-		}
-		flags.Target = string(*resolved.Target)
-	}
-	if !flags.Install && flags.Service != "" && !credentialOwned {
+	if !flags.Install && flags.Service != "" {
 		selected, err := namedInvocation(flags)
 		if err != nil {
 			return err
@@ -133,10 +119,7 @@ func runPublish(ctx context.Context, flags publishCommand, stdout, stderr io.Wri
 		if flags.Output != "human" {
 			return publishOutputModeError("--install")
 		}
-		if !credentialOwned && (flags.Service == "" || flags.System) {
-			return runPublicationInstall(ctx, flags, stdout, stderr)
-		}
-		return runEnrolledBackgroundPublish(ctx, flags, selection, flags.backgroundPublishFlags, stdout, os.Stdin, nil)
+		return runPublicationInstall(ctx, flags, stdout, stderr)
 	}
 	output, err := newPublishOutput(flags.Output, "tnl publish", stdout, stderr, nil)
 	if err != nil {
@@ -144,9 +127,6 @@ func runPublish(ctx context.Context, flags publishCommand, stdout, stderr io.Wri
 	}
 	output.jobContext = ctx
 	defer func() { result = output.finish(ctx, result) }()
-	if credentialOwned {
-		return runEnrolledPublish(ctx, flags, selection, output, os.Stdin)
-	}
 	protocol, err := publishProtocol(flags.Protocol)
 	if err != nil {
 		return err
@@ -254,6 +234,11 @@ func (flags *tunnelFlags) resolveVisitorTLSFlags() error {
 
 func (a *commandApp) publish(call commandCall) error {
 	ctx, flags := call.ctx, a.flags
+	if name := identity.RetiredCredentialVariable(); name != "" {
+		return &commandGuidance{error: publisherCLIError("retired publisher credentials"),
+			message: "Unset " + name + " to publish with your sign-in. To run a self-managed publisher, pair this host.",
+			help:    []string{"tnl", "publisher", "pair", "NAME", "--team", "TEAM"}}
+	}
 	flags.Publish.projectArgs = scopedConfigArgv(*flags)
 	if flags.Publish.Foreground && (flags.Publish.Install || flags.Publish.Background) {
 		return publisherCLIError("select only one of --foreground, --bg, or --install")
@@ -265,9 +250,6 @@ func (a *commandApp) publish(call commandCall) error {
 		return publishOutputModeError("--install")
 	}
 	if flags.Publish.Background {
-		if flags.Publish.EnrollmentKey == "-" {
-			return publisherCLIError("--bg cannot read an enrollment key from stdin; use --publisher-identity or --publisher-credential-file")
-		}
 		if flags.Publish.Output == publishOutputNDJSON {
 			return &commandGuidance{error: publisherCLIError("background output"), message: "--bg supports --output human or json. Use NDJSON in the foreground."}
 		}
@@ -297,12 +279,6 @@ func (a *commandApp) preparePublish(ctx context.Context, cmd *cobra.Command) err
 		if err != nil || selection.Path == "" {
 			return err
 		}
-	} else if flags.Publish.PublisherCredentialFile != "" {
-		server, err := invocation.PublisherCredentialFileServer(flags.Publish.ServerURL, flags.Publish.PublisherCredentialFile)
-		if err != nil {
-			return err
-		}
-		flags.Publish.ServerURL = server
 	}
 	root, err := commandStateRoot(cmd)
 	if err != nil {

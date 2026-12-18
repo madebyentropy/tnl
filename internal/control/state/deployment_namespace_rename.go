@@ -80,7 +80,7 @@ func (d *Database) RenameDeploymentNamespace(ctx context.Context, r RenameDeploy
 	}
 	deployment, err := q.LockDeployment(ctx, controlstatedb.LockDeploymentParams{TeamID: r.TeamID, ProjectKey: r.ProjectKey, Selector: r.Deployment})
 	if err != nil {
-		return result, publisherLookupError(err, ErrDeploymentPublisher)
+		return result, err
 	}
 	id, name, namespace := deployment.ID, deployment.Name, deployment.Namespace
 	record, err := d.openAppliedProjectRecord(row)
@@ -101,20 +101,29 @@ func (d *Database) RenameDeploymentNamespace(ctx context.Context, r RenameDeploy
 	if err = lockDeploymentPublications(ctx, tx, id, nil); err != nil {
 		return result, err
 	}
-	nextNamespace, err := d.deploymentNamespaceName(ctx, tx, r.TeamID, row.ProjectLabel, snapshot.Settings.DomainID, r.NamespaceLabel)
+	if err = authorizeAssignedEdit(ctx, tx, id, member); err != nil {
+		return result, err
+	}
+	namespaces, err := d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, row.ProjectLabel, r.NamespaceLabel, "",
+		ProjectConfiguration{Settings: &snapshot.Settings, Services: snapshot.Services}, true, namespace)
 	if err != nil {
 		return result, err
 	}
-	if err = lockDeploymentConfigurationNames(ctx, tx, nextNamespace, ProjectConfiguration{Services: snapshot.Services}, namespace); err != nil {
-		return result, err
+	// only automatic names move. keep exact names and their publisher
+	// subtrees claimed throughout the rename.
+	var retained []string
+	for _, s := range snapshot.Services {
+		if s.Hostname != "" {
+			retained = append(retained, s.Hostname, s.CertificateScope)
+		}
 	}
-	if err = retireServiceNamespace(ctx, tx, id, r.Now); err != nil {
+	if err = retireServiceNamespace(ctx, tx, id, r.Now, retained...); err != nil {
 		return result, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE control.deployments SET namespace='' WHERE id=$1`, id); err != nil {
 		return result, err
 	}
-	if err = d.ensureDeploymentNamespace(ctx, tx, ApplyProjectConfigurationRequest{TeamID: r.TeamID, ProjectKey: r.ProjectKey, Now: r.Now}, id, name, snapshot.Settings, r.NamespaceLabel); err != nil {
+	if err = namespaces.claim(ctx, tx, ApplyProjectConfigurationRequest{TeamID: r.TeamID, ProjectKey: r.ProjectKey, Now: r.Now}, id, name, snapshot.Settings); err != nil {
 		return result, err
 	}
 	services, err := q.ListDeploymentPublisherServices(ctx, id)
@@ -129,10 +138,7 @@ func (d *Database) RenameDeploymentNamespace(ctx context.Context, r RenameDeploy
 			return result, err
 		}
 		selection := snapshot.Services[service.Service]
-		if err = d.ensureServiceEndpoint(ctx, tx, service.ServiceID.String, id, r.ActorID, deploymentServicePlacement(selection), projectServicePublic(selection), r.DNSAutomation, r.Now); err != nil {
-			return result, err
-		}
-		if err = d.reconcileAppliedPublisherGrants(ctx, tx, q, service, r.ActorID, r.Now); err != nil {
+		if err = d.ensureServiceEndpoint(ctx, tx, service.ServiceID.String, id, r.ActorID, namespaces, selection, r.DNSAutomation, r.Now); err != nil {
 			return result, err
 		}
 	}

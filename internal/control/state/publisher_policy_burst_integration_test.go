@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"sync"
@@ -27,21 +26,19 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 			}
 			r := appliedProjectRequest(t, d, now)
 			domain := appliedEndpointDomain(t, d, r.TeamID, r.ActorID, "startup.example.test", now)
-			parent := "publishers." + domain.CanonicalDomain
+			canonical := "production." + domain.CanonicalDomain
+			parent := "publishers." + canonical
+			r.DNSAutomation = true
 			r.Configuration = ProjectConfiguration{
 				Settings: &DeploymentSettings{DomainID: domain.ID},
 				Services: map[string]ProjectServiceConfiguration{"web": {
 					Target: "http://localhost:3000", Public: new(true),
-					Hostname: "production." + parent, RunAliasParent: parent, CertificateScope: parent,
+					Hostname: canonical, RunAliasParent: parent, CertificateScope: parent,
 				}},
 			}
 			r = selectedProjectRequest(r, "production")
-			if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
-				t.Fatal(err)
-			}
-			enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey,
-				r.Deployment, r.ActorID, publishers, time.Hour, now)
-			if err != nil {
+			host := pairPublicationHost(t, d, &r)
+			if _, err := d.PushEnvironment(t.Context(), r); err != nil {
 				t.Fatal(err)
 			}
 			if err := d.PrepareVisitorSigningKeys(t.Context(), testVisitorIssuer, now); err != nil {
@@ -60,17 +57,15 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 				controls[index] = control
 			}
 			keys := make([]publisherproof.PrivateKey, publishers)
+			proofs := make([]VerifiedPublisher, publishers)
 			for index := range keys {
-				_, keys[index], err = publisherproof.GenerateKey(rand.Reader)
-				if err != nil {
-					t.Fatal(err)
-				}
+				proofs[index], keys[index] = testPublisherProof(t, host.installation, host.integration.ID, fmt.Sprintf("startup-%d", index), now)
 			}
 			type attempt struct {
-				member DeploymentPublisherIdentity
-				run    ServiceRunState
-				stage  string
-				err    error
+				publisher IntegrationPublisher
+				run       ServiceRunState
+				stage     string
+				err       error
 			}
 			results := make([]attempt, publishers)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -87,26 +82,28 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 					result := &results[index]
 					control := controls[index%controlCount]
 					other := controls[(index+1)%controlCount]
-					result.stage = "enroll"
-					result.member, result.err = control.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key,
-						keys[index].Public().(publisherproof.PublicKey), time.Now())
+					result.stage = "register"
+					result.publisher, result.err = control.RegisterIntegrationPublisher(ctx, proofs[index], time.Now())
 					if result.err != nil {
 						return
 					}
 					result.err = func() error {
-						member := result.member
-						result.stage = "deployment lease"
-						const audience = "https://control.example/v1/deployment-runtime/lease"
-						assertion, err := publisherproof.Sign(member.PublisherIdentityID, member.KeyID, member.DeploymentID, audience, keys[index], time.Now())
+						p := result.publisher
+						if len(p.Assignments) != 1 || p.Assignments[0].Name != r.Deployment {
+							return errors.New("expected only the production assignment")
+						}
+						grant := p.Assignments[0].GrantID
+						result.stage = "publisher access"
+						assertion, err := publisherproof.Sign(p.ID, p.KeyID, grant, publisherTestAudience, keys[index], time.Now())
 						if err != nil {
 							return err
 						}
-						lease, err := other.AcquireDeploymentPublisherLease(ctx, member.PublisherIdentityID, member.DeploymentID, assertion, audience, time.Now())
+						access, err := other.ExchangePublisherAssertion(ctx, p.ID, grant, publisherTestAudience, assertion, "", time.Now())
 						if err != nil {
 							return err
 						}
 						result.stage = "assignments"
-						assignments, err := control.GetDeploymentPublisherAssignments(ctx, lease.AccessToken, time.Now())
+						assignments, err := control.AssignedEnvironment(ctx, access.Token, time.Now())
 						if err != nil {
 							return err
 						}
@@ -114,15 +111,6 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 							return errors.New("deployment did not select exactly web")
 						}
 						a := assignments.Services[0]
-						result.stage = "publisher access"
-						assertion, err = publisherproof.Sign(member.PublisherIdentityID, member.KeyID, a.GrantID, publisherTestAudience, keys[index], time.Now())
-						if err != nil {
-							return err
-						}
-						access, err := other.ExchangePublisherAssertion(ctx, member.PublisherIdentityID, a.GrantID, publisherTestAudience, assertion, "", time.Now())
-						if err != nil {
-							return err
-						}
 						result.stage = "prepare"
 						prepared, err := control.PrepareServiceRun(ctx, a.ServiceID, access.PublisherIdentity, fmt.Sprintf("startup-%d", index), time.Now(),
 							ServiceRunRequest{Metadata: ServiceMetadata{Protocol: "http", PublisherPool: true, TrustRevision: a.TrustRevision}})
@@ -138,7 +126,7 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 						if run.RunHostname == "" {
 							return errors.New("shared run omitted its alias")
 						}
-						for _, hostname := range []string{"production." + parent, run.RunHostname} {
+						for _, hostname := range []string{canonical, run.RunHostname} {
 							result.stage = "initial policy " + hostname
 							call, stop := context.WithTimeout(ctx, 2*time.Second)
 							policy, err := control.ReadPublisherVisitorPolicy(call, visitorscope.Scope{Kind: visitorscope.Service, ID: a.ServiceID},
@@ -160,7 +148,7 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 			close(start)
 			workers.Wait()
 			complete := 0
-			enrolled := 0
+			registered := 0
 			for index, result := range results {
 				if result.err != nil {
 					t.Errorf("publisher=%d stage=%s: %v", index, result.stage, result.err)
@@ -169,11 +157,10 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 				} else {
 					t.Errorf("publisher=%d was not completed: stage=%s", index, result.stage)
 				}
-				if result.member.PublisherIdentityID != "" {
-					enrolled++
+				if result.publisher.ID != "" {
+					registered++
 					call, stop := context.WithTimeout(t.Context(), 5*time.Second)
-					err := d.RevokeDeploymentPublisher(call, DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID},
-						enrollment.DeploymentID, result.member.PublisherIdentityID, time.Now())
+					err := d.RevokePublisherIdentity(call, r.TeamID, result.publisher.ID, r.ActorID, time.Now())
 					stop()
 					if err != nil {
 						t.Errorf("publisher=%d cleanup: %v", index, err)
@@ -188,12 +175,12 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 				}
 			}
 			var retired int
-			if err := d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.deployment_publisher_members member
-				JOIN control.publisher_identities publisher ON publisher.id=member.publisher_identity_id
-				WHERE member.enrollment_id=$1 AND publisher.revoked_at IS NOT NULL
+			if err := d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.integration_publishers process
+				JOIN control.publisher_identities publisher ON publisher.id=process.publisher_identity_id
+				WHERE process.integration_id=$1 AND publisher.revoked_at IS NOT NULL
 				AND NOT EXISTS(SELECT 1 FROM control.service_runs run WHERE run.publisher_identity_id=publisher.id AND run.closed_at IS NULL)`,
-				enrollment.ID).Scan(&retired); err != nil || retired != enrolled {
-				t.Errorf("startup cleanup omitted enrolled publishers: retired=%d enrolled=%d error=%v", retired, enrolled, err)
+				host.integration.ID).Scan(&retired); err != nil || retired != registered {
+				t.Errorf("startup cleanup omitted registered publishers: retired=%d registered=%d error=%v", retired, registered, err)
 			}
 			t.Logf("offered=%d completed=%d controls=%d pool=8 policy_deadline=2s", publishers, complete, controlCount)
 		})

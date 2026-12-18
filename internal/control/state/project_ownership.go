@@ -14,7 +14,9 @@ var ErrProjectManaged = errors.New("resource is managed by project configuration
 
 func rejectDeploymentPublisherGrantMutation(ctx context.Context, tx pgx.Tx, publisher string) error {
 	var member bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.deployment_publisher_members WHERE publisher_identity_id=$1)`, publisher).Scan(&member); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.deployment_publisher_members WHERE publisher_identity_id=$1)
+		OR EXISTS(SELECT 1 FROM control.integration_publishers WHERE publisher_identity_id=$1)
+		OR EXISTS(SELECT 1 FROM control.publisher_grants WHERE publisher_identity_id=$1 AND kind='deployment_credential')`, publisher).Scan(&member); err != nil {
 		return err
 	}
 	if member {
@@ -40,7 +42,8 @@ func rejectProjectManagedGrant(ctx context.Context, tx pgx.Tx, id string) error 
 	var managed bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.applied_project_services WHERE visitor_grant_id=$1)
 	    OR EXISTS(SELECT 1 FROM control.local_project_services WHERE visitor_grant_id=$1)
-	    OR EXISTS(SELECT 1 FROM control.deployment_publisher_service_grants WHERE grant_id=$1)`, id).Scan(&managed)
+	    OR EXISTS(SELECT 1 FROM control.deployment_publisher_service_grants WHERE grant_id=$1)
+	    OR EXISTS(SELECT 1 FROM control.integration_publisher_scopes WHERE grant_id=$1)`, id).Scan(&managed)
 	if err != nil {
 		return err
 	}

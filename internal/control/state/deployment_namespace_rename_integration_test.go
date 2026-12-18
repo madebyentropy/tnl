@@ -18,29 +18,29 @@ func TestIntegrationPublisherNamespaceRenameAtomicAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := appliedProjectRequest(t, d, now)
+	host := pairPublicationHost(t, d, &r)
 	r.ProjectLabel = "storefront"
 	r.DNSAutomation = true
 	r.Configuration = ProjectConfiguration{Services: map[string]ProjectServiceConfiguration{
 		"api": {Target: "http://api.internal:3000", Public: new(true), Access: &ProjectServiceAccess{Team: true}},
 	}}
 	staging := projectServiceSelection(r, "staging")
-	first, err := d.ApplyProjectConfiguration(t.Context(), staging)
+	first, err := d.PushEnvironment(t.Context(), staging)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r = projectServiceSelection(r, "production", "api")
 	r.ExpectedRevision = first.Revision
-	applied, err := d.ApplyProjectConfiguration(t.Context(), r)
+	applied, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
+	access := host.access(t, d, r, false)
+	env, err := d.AssignedEnvironment(t.Context(), access.Token, now)
+	if err != nil || len(env.Services) != 1 {
+		t.Fatal("assigned environment", err)
 	}
-	replica := enrollAppliedDeployment(t, d, r, e, now)
-	assignment := replica.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
+	assignment := env.Services[0]
 	prep, err := d.PrepareServiceRun(t.Context(), assignment.ServiceID, access.PublisherIdentity, "old-run", now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}})
 	if err != nil {
 		t.Fatal(err)
@@ -88,13 +88,13 @@ func TestIntegrationPublisherNamespaceRenameAtomicAuthority(t *testing.T) {
 	}
 	current, err := d.GetProjectConfiguration(t.Context(), r.TeamID, r.ProjectKey, r.ActorID, "production")
 	if err != nil || !reflect.DeepEqual(current, applied) {
-		// enrollment changes member status, not desired state.
+		// registration changes publisher status, not desired state.
 		if err != nil || current.Revision != applied.Revision || !reflect.DeepEqual(current.Services, applied.Services) || !reflect.DeepEqual(current.Deployments, applied.Deployments) {
 			t.Fatal("collision partially mutated state", err)
 		}
 	}
 	request.NamespaceLabel = "live"
-	request.Deployment = replica.member.DeploymentID
+	request.Deployment = env.EnvironmentID
 	renamed, err := d.RenameDeploymentNamespace(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
@@ -109,16 +109,11 @@ func TestIntegrationPublisherNamespaceRenameAtomicAuthority(t *testing.T) {
 	if _, err := d.HeartbeatServiceRun(t.Context(), run.ServiceID, run.RunID, run.Token, request.Now, ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 0}); err == nil {
 		t.Fatal("old run token survived namespace rename")
 	}
-	if _, err := d.PrepareServiceRun(t.Context(), assignment.ServiceID, access.PublisherIdentity, "stale-authority", request.Now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}}); err == nil {
-		t.Fatal("old publication authority survived rename")
+	next, err := d.AssignedEnvironment(t.Context(), access.Token, request.Now)
+	if err != nil || next.AssignmentID != env.AssignmentID || next.Revision <= env.Revision || !reflect.DeepEqual(next.Services, env.Services) {
+		t.Fatal("DNS rename replaced the assignment or lost its new revision", err)
 	}
-	next, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, request.Now)
-	if err != nil || next.Member != replica.member || next.Services[0].GrantID == assignment.GrantID {
-		t.Fatal("deployment lease or replacement assignment lost", err)
-	}
-	replica.assignments = next
-	newAccess := deploymentAssignmentAccess(t, d, replica, next.Services[0], request.Now)
-	newPrep, err := d.PrepareServiceRun(t.Context(), assignment.ServiceID, newAccess.PublisherIdentity, "new-run", request.Now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}})
+	newPrep, err := d.PrepareServiceRun(t.Context(), assignment.ServiceID, access.PublisherIdentity, "new-run", request.Now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}})
 	if err != nil || newPrep.CertificatePlan.Scope == prep.CertificatePlan.Scope || reflect.DeepEqual(newPrep.CertificatePlan.Identifiers, prep.CertificatePlan.Identifiers) {
 		t.Fatal("old certificate scope reused", err)
 	}

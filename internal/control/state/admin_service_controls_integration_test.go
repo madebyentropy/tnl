@@ -30,12 +30,12 @@ func TestIntegrationServiceCreationMaintenanceCoversInsertionOwners(t *testing.T
 			if owner == "temporary" {
 				f := newDeploymentPublicationFixture(t)
 				d, now, actor = f.d, f.now, f.project.ActorID
-				_, _, access, _ := f.approve(t, nil, "restricted")
-				requests := map[string]AllocateDeploymentPublicationRequest{
-					"original": f.allocation(t, access), "new": f.allocation(t, access),
+				access := f.namespace(t)
+				requests := map[string]AllocateServiceRequest{
+					"original": temporaryRequest(t), "new": temporaryRequest(t),
 				}
 				create = func(key string) (string, error) {
-					service, err := d.AllocateDeploymentPublication(t.Context(), requests[key])
+					service, err := d.AllocatePublisherService(t.Context(), access.PublisherIdentity, requests[key], now)
 					return service.ID, err
 				}
 			} else {
@@ -174,8 +174,8 @@ func TestIntegrationGuestServiceCreationMaintenancePreservesRecoveryAndNumber(t 
 func TestIntegrationServiceRunMaintenanceOnlyBlocksNewAdmission(t *testing.T) {
 	for _, protocol := range []string{"http", "tcp"} {
 		t.Run(protocol, func(t *testing.T) {
-			d, now, request, _, service := serviceReleaseProject(t, protocol, false)
-			publisher := serviceReleasePublisher(t, d, request, now)
+			d, now, request, _, service, host := serviceReleaseProject(t, protocol, false)
+			publisher := host.access(t, d, request, false).PublisherIdentity
 			input := ServiceRunRequest{Metadata: service.ServiceMetadata}
 			prepared, err := d.PrepareServiceRun(t.Context(), service.ID, publisher, "original", now, input)
 			if err != nil {

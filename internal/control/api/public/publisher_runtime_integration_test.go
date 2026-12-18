@@ -20,7 +20,6 @@ import (
 	controlProxy "github.com/madebyentropy/tnl/internal/control/proxy"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
-	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	processidentity "github.com/madebyentropy/tnl/internal/publisher/processidentity"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
@@ -116,22 +115,12 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployment := "remote"
-	applied, err := owner.ApplyProjectConfiguration(ctx, "egress", controlv1.ApplyProjectConfigurationRequest{Deployment: deployment, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": "http", "db": "postgres"}, TeamId: m.TeamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}, "db": {Target: "db.internal:5432", Protocol: new(controlv1.Postgres)}}}})
+	host := controltest.PairHost(t, d, m.TeamID, session.Identity.Identity.ID)
+	applied, err := owner.ApplyProjectConfiguration(ctx, "egress", controlv1.ApplyProjectConfigurationRequest{Deployment: deployment, Via: &host.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": "http", "db": "postgres"}, TeamId: m.TeamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}, "db": {Target: "db.internal:5432", Protocol: new(controlv1.Postgres)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := owner.CreateDeploymentPublisherEnrollment(ctx, m.TeamID, "egress", deployment, "runtime-enrollment", controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{"api", "db"}, MaxMembers: new(2), ExpiresIn: new(600)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, key, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := client.RedeemDeploymentPublisherEnrollment(ctx, e.EnrollmentKey, public)
-	if err != nil {
-		t.Fatal(err)
-	}
+	member, key := host.PublisherWithKey(t, d, "egress", deployment)
 	read := func(id string) *controlv1.PublisherRuntimeStatus {
 		t.Helper()
 		page, err := owner.ListPublisherIdentities(ctx, m.TeamID, "")
@@ -146,45 +135,39 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 		t.Fatal("publisher missing from authorized status")
 		return nil
 	}
-	if read(member.PublisherIdentityId) != nil {
-		t.Fatal("enrollment recorded operator egress")
+	if read(member.ID) != nil {
+		t.Fatal("registration recorded operator egress")
 	}
-	runtime, err := processidentity.New(client, server, member.PublisherIdentityId, member.KeyId, member.DeploymentId, key)
+	runtime, err := processidentity.New(client, server, member.ID, member.KeyID, member.GrantID, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = runtime.Renew(ctx); err != nil {
 		t.Fatal(err)
 	}
-	first := read(member.PublisherIdentityId)
+	first := read(member.ID)
 	if first == nil || first.AddressFamily != "ipv4" || !first.Active {
 		t.Fatalf("proxy source: %+v", first)
 	}
 	transport.set(proxy, "10.0.0.2:1234", "8.8.4.4")
-	deploymentClient, err := publisherdeployment.NewClient(server, httpClient)
-	if err != nil {
-		t.Fatal(err)
+	previous, err := client.GetAssignedEnvironment(ctx, member.Token)
+	if err != nil || len(previous.Services) != 2 {
+		t.Fatal("missing assigned bindings", err)
 	}
-	if _, err = deploymentClient.Verify(ctx, member, key); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = deploymentClient.Lease(ctx, member, key); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(read(member.PublisherIdentityId), first) {
-		t.Fatal("operator verification/preflight overwrote replica")
+	if !reflect.DeepEqual(read(member.ID), first) {
+		t.Fatal("assignment read overwrote the process observation")
 	}
 	if _, err = owner.RenameDeployment(ctx, "egress", deployment, controlv1.RenameDeploymentRequest{TeamId: m.TeamID, Name: "live", ExpectedRevision: applied.Revision}); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(read(member.PublisherIdentityId), first) {
+	if !reflect.DeepEqual(read(member.ID), first) {
 		t.Fatal("rename lost immutable observation")
 	}
 	transport.set(proxy, "10.0.0.2:1234", "2606:4700:4700::1111")
 	if _, err = runtime.Renew(ctx); err != nil {
 		t.Fatal(err)
 	}
-	current := read(member.PublisherIdentityId)
+	current := read(member.ID)
 	if current.AddressFamily != "ipv6" {
 		t.Fatalf("IPv6 NAT change: %+v", current)
 	}
@@ -194,7 +177,7 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 			t.Fatal("invalid proxy accepted", tc)
 		}
 		transport.set(proxy, "10.0.0.2:1234", "8.8.8.8")
-		if !reflect.DeepEqual(read(member.PublisherIdentityId), current) {
+		if !reflect.DeepEqual(read(member.ID), current) {
 			t.Fatal("rejected proxy wrote observation")
 		}
 	}
@@ -203,14 +186,14 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 	if _, err = runtime.Renew(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if s := read(member.PublisherIdentityId); s.AddressFamily != "ipv4" {
+	if s := read(member.ID); s.AddressFamily != "ipv4" {
 		t.Fatal("spoofed direct forwarding headers won", s)
 	}
 	transport.set(proxy, "10.0.0.2:1234", "127.0.0.1")
 	if _, err = runtime.Renew(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if s := read(member.PublisherIdentityId); s.AddressFamily != "unknown" || !s.Active {
+	if s := read(member.ID); s.AddressFamily != "unknown" || !s.Active {
 		t.Fatal("local workflow failed", s)
 	}
 	if _, err = client.ListPublisherIdentities(ctx, m.TeamID, ""); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
@@ -223,8 +206,17 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 		t.Fatal("anonymous project status", err)
 	}
 	project, err := owner.GetProjectConfiguration(ctx, m.TeamID, "egress", "live")
-	if err != nil || len(project.Members) != 1 || project.Members[0].Runtime == nil {
-		t.Fatal("server status missing runtime", err)
+	if err != nil || project.Publishers == nil || len(*project.Publishers) != 2 {
+		t.Fatal("server status missing assigned services", err)
+	}
+	live, err := owner.IntegrationPublishers(ctx, m.TeamID, host.ID)
+	if err != nil || len(live) != 1 {
+		t.Fatal("expected one live host publisher", err)
+	}
+	for _, p := range *project.Publishers {
+		if p.Publisher == nil || p.State != "preparing" || *p.Publisher != live[0].Publisher {
+			t.Fatal("both services should show the same preparing publisher")
+		}
 	}
 	metadata, err := owner.GetProjectPublicMetadata(ctx, m.TeamID, "egress")
 	if err != nil {
@@ -235,61 +227,34 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 		t.Fatal("runtime leaked into project metadata")
 	}
 	// a publication proof cannot start or replace a runtime, even for this identity.
-	proof, _ := publisherproof.Sign(member.PublisherIdentityId, member.KeyId, member.DeploymentId, server+"/v1/publisher/deployments/verify", key, time.Now())
-	if _, err = client.PublisherRuntime(ctx, controlv1.PublisherRuntimeRequest{PublisherIdentityId: member.PublisherIdentityId, ScopeId: member.DeploymentId, ProcessRunId: strings.Repeat("e", 32), ExpectedEpoch: 1, Action: controlv1.RuntimeStart, Assertion: proof}); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+	proof, err := publisherproof.Sign(member.ID, member.KeyID, member.GrantID, server+"/v1/publisher-token", key, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.PublisherRuntime(ctx, controlv1.PublisherRuntimeRequest{PublisherIdentityId: member.ID, ScopeId: member.GrantID, ProcessRunId: strings.Repeat("e", 32), ExpectedEpoch: 1, Action: controlv1.RuntimeStart, Assertion: proof}); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("verification proof started runtime", err)
 	}
 	if err = runtime.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if s := read(member.PublisherIdentityId); s.Active || s.StoppedAt == nil {
+	if s := read(member.ID); s.Active || s.StoppedAt == nil {
 		t.Fatal("stop not visible", s)
 	}
-	// the deployment publisher owns one runtime for its services and joins their shutdown.
+	// one disposable process owns both bindings, including after a rename.
 	transport.set(proxy, "10.0.0.2:1234", "8.8.8.8")
-	deploymentCtx, cancel := context.WithCancel(ctx)
-	started := make(chan struct{}, 2)
-	observed := make(chan struct{}, 1)
-	done := make(chan error, 1)
-	go func() {
-		done <- (publisherdeployment.Runtime{Control: deploymentClient, Member: member, Private: key, PollInterval: time.Second, Observe: func(int64, bool) error {
-			select {
-			case observed <- struct{}{}:
-			default:
-			}
-			return nil
-		}, Publish: func(ctx context.Context, _ controlv1.DeploymentPublisherServiceAssignment, health func(bool), _ func() time.Time) error {
-			started <- struct{}{}
-			health(true)
-			<-ctx.Done()
-			return nil
-		}}).Serve(deploymentCtx)
-	}()
-	for range 2 {
-		select {
-		case <-started:
-		case <-time.After(10 * time.Second):
-			cancel()
-			t.Fatal("deployment publisher did not start both assignments")
+	task := host.Publisher(t, d, "egress", "live")
+	env, err := client.GetAssignedEnvironment(ctx, task.Token)
+	if err != nil || env.Name != "live" || applied.AssignmentId == nil || env.AssignmentId != *applied.AssignmentId || len(env.Services) != 2 ||
+		task.ID == member.ID || task.GrantID == member.GrantID || env.AssignmentId != previous.AssignmentId {
+		t.Fatal("replacement lost a target or changed assignment", err)
+	}
+	for _, service := range env.Services {
+		if service.GrantId != task.GrantID {
+			t.Fatal("replacement did not own both targets")
 		}
 	}
-	deploymentStatus := read(member.PublisherIdentityId)
-	if deploymentStatus.Epoch != 2 || !deploymentStatus.Active {
-		cancel()
-		t.Fatal("deployment publisher did not own one replacement epoch")
-	}
-	select {
-	case <-observed:
-	case <-time.After(10 * time.Second):
-		cancel()
-		t.Fatal("deployment publisher did not acknowledge its assignments")
-	}
-	cancel()
-	if err = <-done; err != nil {
-		t.Fatal(err)
-	}
-	if s := read(member.PublisherIdentityId); s.Active || s.Epoch != 2 {
-		t.Fatal("deployment publisher stop", s)
+	if s := read(member.ID); s.Active || s.Epoch != 1 {
+		t.Fatal("replacement resumed the old runtime", s)
 	}
 
 	// an HTTP service's installed identity uses the same signed lifecycle. the

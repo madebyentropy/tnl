@@ -9,13 +9,9 @@ import (
 )
 
 func TestIntegrationAppliedServiceEndpointRejectsUnauthorizedMoveAtomically(t *testing.T) {
-	for _, registered := range []bool{true, false} {
-		protocol := "tcp"
-		if registered {
-			protocol = "http"
-		}
+	for _, protocol := range []string{"http", "tcp"} {
 		t.Run(protocol, func(t *testing.T) {
-			f := newAppliedEndpointFixture(t, protocol, registered, true)
+			f := newAppliedEndpointFixture(t, protocol, true)
 			ctx := t.Context()
 			if _, err := f.d.pool.Exec(ctx, `UPDATE control.teams SET kind='organization' WHERE id=$1`, f.request.TeamID); err != nil {
 				t.Fatal(err)
@@ -34,6 +30,14 @@ func TestIntegrationAppliedServiceEndpointRejectsUnauthorizedMoveAtomically(t *t
 			}
 			foreign := appliedEndpointDomain(t, f.d, foreignTeam.ID, f.request.ActorID, "foreign.example.test", f.now)
 			before, pairBefore := f.authority(t), connectorPairSavedAuthority(t, f.d, f.pair.ID)
+			var assigned []AssignedEnvironment
+			for _, host := range f.hosts {
+				env, err := f.d.AssignedEnvironment(ctx, host.Token, f.now)
+				if err != nil || env.AssignmentID != f.applied.AssignmentID || len(env.Services) != 2 {
+					t.Fatal("initial assigned environment", err)
+				}
+				assigned = append(assigned, env)
+			}
 			for _, test := range []struct {
 				name, domain, hostname, deploymentDomain string
 				want                                     error
@@ -70,12 +74,10 @@ func TestIntegrationAppliedServiceEndpointRejectsUnauthorizedMoveAtomically(t *t
 					if !bytes.Equal(before, f.authority(t)) || !bytes.Equal(pairBefore, connectorPairSavedAuthority(t, f.d, f.pair.ID)) {
 						t.Fatal("denied apply changed an actual grant, run, slot, or connector")
 					}
-					for _, replica := range f.replicas {
-						assignments, err := f.d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, r.Now)
-						if err != nil || assignments.Revision != replica.assignments.Revision ||
-							assignments.ConfigurationHash != replica.assignments.ConfigurationHash ||
-							!bytes.Equal(appliedEndpointWorkerDefinitions(t, assignments), appliedEndpointWorkerDefinitions(t, replica.assignments)) {
-							t.Fatal("denied apply changed an enrolled publication assignment", err)
+					for i, host := range f.hosts {
+						env, err := f.d.AssignedEnvironment(ctx, host.Token, r.Now)
+						if err != nil || !reflect.DeepEqual(env, assigned[i]) {
+							t.Fatal("denied apply changed the assigned environment", err)
 						}
 					}
 				})
@@ -85,13 +87,9 @@ func TestIntegrationAppliedServiceEndpointRejectsUnauthorizedMoveAtomically(t *t
 }
 
 func TestIntegrationAppliedServiceEndpointDomainMovePreservesAuthority(t *testing.T) {
-	for _, registered := range []bool{true, false} {
-		protocol := "tcp"
-		if registered {
-			protocol = "http"
-		}
+	for _, protocol := range []string{"http", "tcp"} {
 		t.Run(protocol, func(t *testing.T) {
-			f := newAppliedEndpointFixture(t, protocol, registered, true)
+			f := newAppliedEndpointFixture(t, protocol, true)
 			domain := appliedEndpointDomain(t, f.d, f.request.TeamID, f.request.ActorID, "other.example.test", f.now)
 			assertAppliedEndpointMove(t, f, domain.ID, "relocated.other.example.test")
 		})

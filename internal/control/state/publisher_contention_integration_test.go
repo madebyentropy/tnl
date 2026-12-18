@@ -71,28 +71,26 @@ func TestIntegrationPublisherRuntimeWaitIsIdentityScoped(t *testing.T) {
 	r := appliedProjectRequest(t, d, now)
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}}}
 	r = selectedProjectRequest(r, "remote")
-	if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
-		t.Fatal(err)
-	}
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "remote", r.ActorID, 2, time.Hour, now)
+	host := pairPublicationHost(t, d, &r)
+	saved, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := enrollAppliedDeployment(t, d, r, e, now)
-	second := enrollAppliedDeployment(t, d, r, e, now)
-	request := func(member DeploymentPublisherIdentity, key publisherproof.PrivateKey) PublisherRuntimeRequest {
+	first, second := host.register(t, d, r, false), host.register(t, d, r, false)
+	request := func(member publicationProcess) PublisherRuntimeRequest {
 		t.Helper()
-		request := PublisherRuntimeRequest{PublisherIdentityID: member.PublisherIdentityID, ScopeID: member.DeploymentID,
+		request := PublisherRuntimeRequest{PublisherIdentityID: member.ID, ScopeID: member.GrantID,
 			ProcessRunID: strings.Repeat("a", 32), Action: "start", Audience: "https://control.example/v1/publisher-runtime", Now: now}
 		var err error
-		request.Assertion, err = publisherproof.Sign(member.PublisherIdentityID, member.KeyID,
-			publisherproof.RuntimeScope(member.DeploymentID, request.Action, request.ProcessRunID, 0, ""), request.Audience, key, now)
+		request.Assertion, err = publisherproof.Sign(member.ID, member.KeyID,
+			publisherproof.RuntimeScope(member.GrantID, request.Action, request.ProcessRunID, 0), request.Audience, member.private, now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return request
 	}
-	firstRequest, secondRequest := request(first.member, first.private), request(second.member, second.private)
+	firstRequest, secondRequest := request(first), request(second)
+	access := publisherAccess(t, d, second.PublisherIdentity, second.private, "", now)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	workers := newIntegrationWorkers(t, cancel)
@@ -102,7 +100,7 @@ func TestIntegrationPublisherRuntimeWaitIsIdentityScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rollbackTestTransaction(t, gate)
-	if _, err := controlstatedb.New(gate).LockPublisherIdentity(ctx, first.member.PublisherIdentityID); err != nil {
+	if _, err := controlstatedb.New(gate).LockPublisherIdentity(ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -114,16 +112,15 @@ func TestIntegrationPublisherRuntimeWaitIsIdentityScoped(t *testing.T) {
 	progress, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
 	started, err := d.PublisherRuntime(progress, secondRequest)
-	if err != nil || started.Epoch != 1 || started.DeploymentLease == nil {
+	if err != nil || started.Epoch != 1 || started.LeaseExpiresAt == nil {
 		t.Fatal("one publisher blocked another publisher's runtime", err)
 	}
-	assignments, err := d.GetDeploymentPublisherAssignments(progress, started.DeploymentLease.AccessToken, now)
-	if err != nil {
+	env, err := d.AssignedEnvironment(progress, access.Token, now)
+	if err != nil || len(env.Services) != 1 || env.AssignmentID != saved.AssignmentID {
 		t.Fatal("one publisher blocked another publisher's assignments", err)
 	}
-	if err := d.AcknowledgeDeploymentPublisherConfiguration(progress, started.DeploymentLease.AccessToken,
-		assignments.Revision, assignments.ConfigurationHash, true, now); err != nil {
-		t.Fatal("one publisher blocked another publisher's acknowledgement", err)
+	if _, err := d.GetServiceForPublisher(progress, env.Services[0].ServiceID, access.PublisherIdentity, now); err != nil {
+		t.Fatal("one publisher blocked another publisher's binding check", err)
 	}
 	if err := gate.Commit(ctx); err != nil {
 		t.Fatal(err)

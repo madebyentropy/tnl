@@ -28,8 +28,6 @@ func (a *commandApp) launchBackground(call commandCall, kind background.Kind, st
 	switch kind {
 	case background.KindConnect:
 		label = "Starting connector"
-	case background.KindPublisher:
-		label = "Starting deployment publisher"
 	}
 	stopProgress := clioutput.StartProgress(call.ctx, a.out, a.errOut, !machine, label)
 	defer stopProgress()
@@ -53,9 +51,9 @@ func (a *commandApp) newRuntimeJobCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "job", Hidden: true, Args: cobra.NoArgs}
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		return background.RunChild(cmd.Context(), func(ctx context.Context, spec background.Bootstrap) error {
-			var inv backgroundInvocation
-			if err := json.Unmarshal(spec.Payload, &inv); err != nil {
-				return errors.New("invalid background operation")
+			inv, err := decodeBackgroundInvocation(spec.Payload)
+			if err != nil {
+				return err
 			}
 			serving := commandApp{flags: &cli{}, out: a.out, errOut: a.errOut, factories: a.factories}
 			root := serving.root()
@@ -119,9 +117,6 @@ func writeBackgroundReceipt(output, diagnostics io.Writer, entry background.Entr
 	}
 	if len(entry.ConnectCommand) != 0 {
 		return writeResult(output, clioutput.Literal(guidanceCommand(entry.ConnectCommand)))
-	}
-	if entry.Kind == background.KindPublisher {
-		return writeResult(output, clioutput.Line("Deployment publisher ready: "+entry.Target))
 	}
 	return nil
 }

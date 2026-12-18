@@ -314,7 +314,7 @@ func TestServiceShareCommandsSelectTheirExactDeployment(t *testing.T) {
 		var flags cli
 		parser := commandForTest(&flags, io.Discard)
 		command := append([]string{"share", "service"}, args...)
-		command = append(command, "--deployment", "staging")
+		command = append(command, "--env", "staging")
 		if _, err := parser(command); err != nil {
 			t.Fatal(err)
 		}

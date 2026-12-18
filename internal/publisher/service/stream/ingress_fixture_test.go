@@ -26,6 +26,10 @@ type nativeIngressControl struct {
 	relays       []ingressv1.ServiceRelay
 }
 
+func (c nativeIngressControl) RequestHTTPActivation(context.Context, string, ingressv1.HTTPActivationRequest) (bool, error) {
+	return false, ingress.ErrServiceAdmission
+}
+
 func (c nativeIngressControl) ReadIngressServices(context.Context, string, ingressv1.IngressLeaseIdentity) (ingressv1.IngressServices, error) {
 	now := time.Now()
 	return ingressv1.IngressServices{ObservedAt: now, ValidUntil: now.Add(30 * time.Second), Runs: []ingressv1.IngressServiceRun{}}, nil

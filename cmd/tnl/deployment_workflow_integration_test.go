@@ -48,6 +48,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/publisher/local"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	"github.com/madebyentropy/tnl/internal/relay"
@@ -63,7 +64,7 @@ import (
 
 var cliWorkflowChild = flag.Bool("tnl-cli-workflow-child", false, "isolate the CLI workflow's local infrastructure trust")
 
-// this uses the real CLI dispatcher, protected task keys, PostgreSQL authority,
+// this uses the real CLI dispatcher, a paired host, PostgreSQL authority,
 // relay claims and ingress forwarding. only the infrastructure CA is local.
 func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	if !cliWorkflowInChild(t) {
@@ -100,14 +101,24 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 		_, _ = io.WriteString(w, "local application")
 	}))
 	t.Cleanup(target.Close)
+	host := f.pairHost(t, person, "office")
+	approveWorkflowIntegration(t, f.database, team, session.Identity().Identity.Id, "original")
+	awsIntegration, err := control.IntegrationByName(t.Context(), team, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RenameIntegration(t.Context(), team, awsIntegration.IntegrationId, "aws-production"); err != nil {
+		t.Fatal(err)
+	}
 	configuration := filepath.Join(root, "tnl.json")
-	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "oauth": true, "webhooks": map[string]any{"review": map[string]any{"service": "web", "path": "/hooks/review", "provider": "custom", "source_ips": []string{"127.0.0.1"}}}, "services": map[string]any{"api": map[string]any{}, "publicapi": map[string]any{}, "internal": map[string]any{}, "web": map[string]any{}, "db": map[string]any{"protocol": "postgres"}}, "deployments": map[string]any{
-		"rds":      map[string]any{"targets": map[string]any{"db": map[string]any{"type": "rds", "region": "eu-west-1", "cluster": "orders"}}},
-		"cluster":  map[string]any{"description": "CLI workflow", "targets": map[string]any{"api": map[string]any{"address": target.URL, "access": map[string]any{"team": true}}}},
-		"external": map[string]any{"targets": map[string]any{"publicapi": map[string]any{"address": target.URL, "public": true, "http": map[string]any{}, "access": map[string]any{"team": true}}}},
-		"local": map[string]any{"targets": map[string]any{
-			"internal": map[string]any{"name": "local-internal", "access": map[string]any{"team": true}},
-			"web":      map[string]any{"public": true, "http": map[string]any{"access": "anonymous"}},
+	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "oauth": true, "webhooks": map[string]any{"review": map[string]any{"service": "web", "path": "/hooks/review", "provider": "custom", "source_ips": []string{"127.0.0.1"}}}, "environments": map[string]any{
+		"rds":      map[string]any{"via": "aws-production", "services": map[string]any{"db": map[string]any{"postgres": map[string]any{"rds_cluster": "orders"}}}},
+		"manual":   map[string]any{"via": "aws-production", "services": map[string]any{"api": map[string]any{"http": "https://shop.internal", "access": "team"}}},
+		"cluster":  map[string]any{"via": "office", "description": "CLI workflow", "services": map[string]any{"api": map[string]any{"http": target.URL, "access": "team"}}},
+		"external": map[string]any{"via": "office", "services": map[string]any{"publicapi": map[string]any{"http": target.URL, "public": true, "access": "team"}}},
+		"local": map[string]any{"services": map[string]any{
+			"internal": map[string]any{"name": "local-internal", "access": "team", "http": map[string]any{"app": true}},
+			"web":      map[string]any{"public": true, "http": map[string]any{"app": true, "access": "anonymous"}},
 		}},
 	}}})
 	if err != nil {
@@ -116,7 +127,13 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	if err := os.WriteFile(configuration, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	result := cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--state-dir", person, "--output", "json"})
+	for _, args := range [][]string{{"check"}, {"generate"}, {"generate", "--check"}} {
+		cliCall(t, t.Context(), append([]string{"--config", configuration}, args...))
+	}
+	change := func(command, env string) []string {
+		return []string{"--config", configuration, command, env, "--state-dir", person, "--output", "json"}
+	}
+	result := cliCall(t, t.Context(), change("push", "local"))
 	var applied controlv1.AppliedProjectConfiguration
 	if err := json.Unmarshal(result, &applied); err != nil || applied.Revision != 1 {
 		t.Fatalf("applied configuration: %v", err)
@@ -124,18 +141,36 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	if applied.Configuration.Oauth || len(applied.Configuration.Webhooks) != 0 {
 		t.Fatal("publisher-only OAuth/webhook handlers reached control")
 	}
-	for _, deployment := range []string{"rds", "external", "cluster"} {
-		args := []string{"--config", configuration, "apply", "--deployment", deployment, "--state-dir", person, "--output", "json", "--diff"}
+	for _, deployment := range []string{"rds", "manual", "external", "cluster"} {
+		args := change("diff", deployment)
 		var plan applyDiff
 		if err := json.Unmarshal(cliCall(t, t.Context(), args), &plan); err != nil || len(plan.Changes) == 0 {
 			t.Fatalf("initial diff: %+v (%v)", plan, err)
 		}
-		result := cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--deployment", deployment, "--state-dir", person, "--output", "json"})
-		if err := json.Unmarshal(result, &applied); err != nil {
-			t.Fatal(err)
+		if deployment == "rds" {
+			review := plan.Infrastructure
+			if review == nil || review.Approval != "approved" || !review.CanUse || len(review.Targets) != 1 ||
+				review.Targets[0].Resource != "arn:aws:rds:eu-west-1:123456789012:cluster:orders" ||
+				review.Targets[0].Stack != "unknown" || review.Targets[0].Metadata != "unknown" {
+				t.Fatalf("diff without an AWS profile: %+v", review)
+			}
 		}
+		result := cliCall(t, t.Context(), change("push", deployment))
+		applied = controlv1.AppliedProjectConfiguration{}
+		if err := json.Unmarshal(result, &applied); err != nil || applied.AssignmentId == nil || applied.Publishers == nil || len(*applied.Publishers) != 1 || (*applied.Publishers)[0].Publisher != nil {
+			t.Fatal("push did not save the environment before publication", err)
+		}
+		if deployment == "rds" && (applied.Region == nil || *applied.Region != "eu-west-1" || applied.Compute == nil || *applied.Compute != "ecs") {
+			t.Fatal("push did not resolve the integration region")
+		}
+		plan = applyDiff{}
 		if err := json.Unmarshal(cliCall(t, t.Context(), args), &plan); err != nil || plan.Base != applied.Revision || len(plan.Changes) != 0 {
 			t.Fatalf("diff after apply: %+v (%v)", plan, err)
+		}
+		if deployment == "manual" {
+			t.Run("inspect unchanged environment after integration rename", func(t *testing.T) {
+				checkWorkflowStackDiff(t, args)
+			})
 		}
 	}
 	live, err := control.GetDeployment(t.Context(), team, applied.ProjectKey, "cluster")
@@ -149,12 +184,8 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	apply := []string{"--config", configuration, "apply", "--deployment", "cluster", "--state-dir", person, "--output", "json"}
-	diffArgs := append(slices.Clone(apply), "--diff")
+	diffArgs := change("diff", "cluster")
 	rawDiff := cliCall(t, t.Context(), diffArgs)
-	if dryRun := cliCall(t, t.Context(), append(slices.Clone(apply), "--dry-run")); !bytes.Equal(dryRun, rawDiff) {
-		t.Fatalf("preview aliases differ:\n--dry-run: %s\n--diff: %s", dryRun, rawDiff)
-	}
 	var plan applyDiff
 	if err := json.Unmarshal(rawDiff, &plan); err != nil || plan.Base != applied.Revision ||
 		len(plan.Changes) != 2 || plan.Changes[0].Field != "target" || string(plan.Changes[0].Before) != `"`+replacement+`"` ||
@@ -170,7 +201,7 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	if err != nil || savedAfterPreview.Revision != plan.Base {
 		t.Fatalf("preview changed the saved revision: got %d, want %d (%v)", savedAfterPreview.Revision, plan.Base, err)
 	}
-	if err := json.Unmarshal(cliCall(t, t.Context(), apply), &applied); err != nil {
+	if err := json.Unmarshal(cliCall(t, t.Context(), change("push", "cluster")), &applied); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(cliCall(t, t.Context(), diffArgs), &plan); err != nil || plan.Base != applied.Revision || len(plan.Changes) != 0 {
@@ -456,50 +487,74 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 			t.Fatal("local CLI connector did not join")
 		}
 	}
-	bootstrap := strings.TrimSpace(string(cliCall(t, t.Context(), []string{"--config", configuration, "publisher", "setup", "--deployment", "cluster", "--service", "api", "--members", "2", "--expires-in", "1h", "--state-dir", person})))
-	externalKey := strings.TrimSpace(string(cliCall(t, t.Context(), []string{"--config", configuration, "publisher", "setup", "--deployment", "external", "--service", "publicapi", "--members", "1", "--expires-in", "1h", "--state-dir", person})))
-	externalCtx, stopExternal := context.WithCancel(t.Context())
-	f.command(t, externalCtx, stopExternal, []string{"--no-config", "publisher", "serve", "--deployment", "external", "--project-key", applied.ProjectKey, "--instance", "public", "--enroll-key", externalKey, "--server", f.url, "--state-dir", f.state(t, "external")})
-	if bootstrap == "" || strings.ContainsAny(bootstrap, "\r\n ") || strings.Contains(bootstrap, "+--") {
-		t.Fatal("deployment bootstrap was not one exact raw secret")
-	}
-	var members []string
-	var taskCancels []context.CancelFunc
-	var taskStates []string
-	var taskJoins []<-chan struct{}
-	for _, instance := range []string{"one", "two"} {
-		state := f.state(t, "task-"+instance)
-		taskStates = append(taskStates, state)
-		ctx, cancel := context.WithCancel(t.Context())
-		taskCancels = append(taskCancels, cancel)
-		_, joined := f.command(t, ctx, cancel, []string{"--no-config", "publisher", "serve", "--deployment", "cluster", "--project-key", applied.ProjectKey, "--instance", instance, "--enroll-key", bootstrap, "--server", f.url, "--state-dir", state})
-		taskJoins = append(taskJoins, joined)
-	}
-	deploymentWaitStarted := time.Now()
-	loggedRuns := false
-	workflowWait(t, 35*time.Second, func() bool {
-		if time.Since(deploymentWaitStarted) > 20*time.Second && !loggedRuns {
-			f.logRuns(t)
-			loggedRuns = true
+	// one installation can serve both environments. each invocation must
+	// publish with its own process key, even when it reuses a certificate.
+	readyPublishers := func(env string) []string {
+		status, err := control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, env)
+		if err != nil || status.Via == nil || *status.Via != "office" || status.Publishers == nil {
+			return nil
 		}
-		status, err := control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, "cluster")
-		if err != nil || len(status.Members) != 2 {
+		var ids []string
+		for _, p := range *status.Publishers {
+			if p.State == "ready" && p.Publisher != nil && naming.ValidPublisherDisplayID(*p.Publisher) {
+				ids = append(ids, *p.Publisher)
+			}
+		}
+		return ids
+	}
+	startHost := func(previous ...string) (string, context.CancelFunc, <-chan struct{}) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		_, joined := f.command(t, ctx, cancel, serveHostArgs(host))
+		var id string
+		workflowWait(t, 35*time.Second, func() bool {
+			cluster, public := readyPublishers("cluster"), readyPublishers("external")
+			for _, candidate := range cluster {
+				if !slices.Contains(previous, candidate) && slices.Contains(public, candidate) {
+					id = candidate
+					return true
+				}
+			}
+			return false
+		})
+		return id, cancel, joined
+	}
+	first, _, _ := startHost()
+	second, stopSecond, secondJoined := startHost(first)
+	inventory := cliCall(t, t.Context(), []string{"--no-config", "integration", "publishers", "office", "--server", f.url, "--team", team, "--state-dir", person, "--output=json"})
+	var processes controlv1.IntegrationPublisherPage
+	if err := json.Unmarshal(inventory, &processes); err != nil || len(processes.Publishers) != 2 {
+		t.Fatal("expected one observation per process across both environments", err, string(inventory))
+	}
+	want := []string{first, second}
+	slices.Sort(want)
+	for i, p := range processes.Publishers {
+		if p.Publisher != want[i] || p.Services != 2 || p.Connections != 4 || p.State != "ready" {
+			t.Fatal("wrong publisher observation", p)
+		}
+	}
+	// control can see both connections before the publisher's next startup
+	// heartbeat confirms that the public endpoint is ready.
+	workflowWait(t, 25*time.Second, func() bool {
+		var status deployment.HostStatus
+		data := cliCall(t, t.Context(), []string{"publisher", "status", "--state-dir", host.StateDir, "--output=json"})
+		if err := json.Unmarshal(data, &status); err != nil || len(status.Processes) != 2 {
 			return false
 		}
-		members = nil
-		for _, m := range status.Members {
-			if !m.Healthy || m.ObservedRevision != m.CurrentRevision {
-				return false
-			}
-			if m.DeploymentName == "cluster" {
-				members = append(members, m.PublisherIdentityId)
-			}
+		ids := make(map[string]bool)
+		for _, process := range status.Processes {
+			ids[process.Publisher] = process.State == "ready" && process.Ready == 2 && process.Services == 2
 		}
-		external, err := control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, "external")
-		return err == nil && len(external.Members) == 1 && external.Members[0].Healthy && external.Members[0].ObservedRevision == external.Members[0].CurrentRevision
+		return ids[first] && ids[second]
 	})
-	if members[0] == members[1] {
-		t.Fatal("replicas shared a publisher identity")
+	if err := run(t.Context(), []string{"publisher", "unpair", "--state-dir", host.StateDir}, io.Discard, io.Discard); err == nil {
+		t.Fatal("removed pairing while publishers were running")
+	}
+	report := cliCall(t, t.Context(), []string{"--config", configuration, "status", "--env", "cluster", "--server-only", "--state-dir", person})
+	for _, value := range []string{first, second, "office", "ready"} {
+		if !bytes.Contains(report, []byte(value)) {
+			t.Fatalf("missing %s in saved observations: %s", value, report)
+		}
 	}
 	var publicService controlv1.Service
 	external, err := control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, "external")
@@ -541,7 +596,7 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	address := listen.Addr().String()
 	_ = listen.Close()
 	connectCtx, stopConnect := context.WithCancel(t.Context())
-	_, connectJoined := f.command(t, connectCtx, stopConnect, []string{"--config", configuration, "connect", "api", "--deployment", "cluster", "--listen", address, "--state-dir", person}, connectorstream.ErrServiceConnection)
+	_, connectJoined := f.command(t, connectCtx, stopConnect, []string{"--config", configuration, "connect", "api", "--env", "cluster", "--publisher", second, "--listen", address, "--state-dir", person}, connectorstream.ErrServiceConnection)
 	savedService, err := control.GetService(t.Context(), serviceID)
 	if err != nil {
 		t.Fatal(err)
@@ -573,35 +628,16 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	if err := inspect.QueryRow(t.Context(), `SELECT id,service_run_id,publisher_identity_id FROM control.connector_peer_pairs WHERE service_id=$1 AND publisher_prepared_until>now() AND expires_at>now()`, serviceID).Scan(&oldPair, &oldRun, &selectedPublisher); err != nil {
 		t.Fatal("selected connector owner missing", err)
 	}
-	stoppedTask := -1
-	for i, state := range taskStates {
-		database, err := clientstate.OpenWithOptions(t.Context(), state, clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
-		if err != nil {
-			t.Fatal(err)
-		}
-		profile, err := database.Server(t.Context(), f.url)
-		if err != nil {
-			_ = database.Close()
-			t.Fatal(err)
-		}
-		_, found, err := profile.PublisherIdentity(t.Context(), selectedPublisher)
-		_ = database.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if found {
-			stoppedTask = i
-		}
-	}
-	if stoppedTask < 0 {
-		t.Fatal("native selection was not owned by either deployment task")
+	var pinned string
+	if err := inspect.QueryRow(t.Context(), `SELECT display_id FROM control.integration_publishers WHERE publisher_identity_id=$1`, selectedPublisher).Scan(&pinned); err != nil || pinned != second {
+		t.Fatal("native selection ignored the requested publisher", pinned, err)
 	}
 	// losing the selected publisher ends this owner. a new invocation, not an
 	// automatic reconnect or transferred admission, can select the surviving run.
 	transition, cancelTransition := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancelTransition()
 	transitionUntil, _ := transition.Deadline()
-	taskCancels[stoppedTask]()
+	stopSecond()
 	select {
 	case <-connectJoined:
 	case <-transition.Done():
@@ -612,7 +648,7 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 		t.Fatal("terminal connector owner still accepted application traffic")
 	}
 	successorCtx, stopSuccessor := context.WithCancel(t.Context())
-	_, successorJoined := f.command(t, successorCtx, stopSuccessor, []string{"--config", configuration, "connect", "api", "--deployment", "cluster", "--listen", address, "--state-dir", person})
+	_, successorJoined := f.command(t, successorCtx, stopSuccessor, []string{"--config", configuration, "connect", "api", "--env", "cluster", "--listen", address, "--state-dir", person})
 	workflowWait(t, time.Until(transitionUntil), func() bool {
 		response, err := client.Get("https://" + address + "/surviving-replica")
 		if err != nil {
@@ -636,40 +672,27 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 		t.Fatal("surviving publisher's native CLI owner did not join")
 	}
 	select {
-	case <-taskJoins[stoppedTask]:
+	case <-secondJoined:
 	case <-time.After(35 * time.Second):
 		t.Fatal("stopped deployment task did not join")
 	}
-	restartCtx, stopRestart := context.WithCancel(t.Context())
-	restarted, _ := f.command(t, restartCtx, stopRestart, []string{"--no-config", "publisher", "serve", "--deployment", "cluster", "--project-key", applied.ProjectKey, "--instance", []string{"one", "two"}[stoppedTask], "--enroll-key", bootstrap, "--server", f.url, "--state-dir", taskStates[stoppedTask]})
-	select {
-	case <-restarted:
-	case <-time.After(25 * time.Second):
-		t.Fatal("persisted task did not restart with its own key")
+	third, _, _ := startHost(first, second)
+	if ids := readyPublishers("cluster"); len(ids) != 2 || !slices.Contains(ids, first) || !slices.Contains(ids, third) {
+		t.Fatal("restart did not preserve the surviving process and replace the stopped one", ids)
 	}
-	workflowWait(t, 20*time.Second, func() bool {
-		status, err := control.GetProjectConfiguration(t.Context(), team, applied.ProjectKey, "cluster")
-		if err != nil || len(status.Members) != 2 {
-			return false
-		}
-		for _, member := range status.Members {
-			if !member.Healthy || member.ObservedRevision != member.CurrentRevision {
-				return false
-			}
-			if member.DeploymentName == "cluster" && member.PublisherIdentityId != members[0] && member.PublisherIdentityId != members[1] {
-				t.Fatal("restarted task consumed another enrollment member")
-			}
-		}
-		return true
-	})
+	var orders int
+	if err := inspect.QueryRow(t.Context(), `SELECT count(*) FROM control.acme_orders WHERE service_id=$1`, serviceID).Scan(&orders); err != nil || orders != 1 {
+		t.Fatal("replicas did not reuse a single service certificate", orders, err)
+	}
 	var page controlv1.ServiceAuditPage
 	if err := json.Unmarshal(audit, &page); err != nil || len(page.Events) == 0 {
 		t.Fatalf("real control audit was not readable: %v", err)
 	}
-	t.Log("CLI apply -> local public app/webhook and connector-only app readiness/traffic -> two signed deployment publishers -> authenticated connect -> HTTP bytes; portable generation, runtime endpoint metadata, and audit read passed")
+	t.Log("push, local app and webhook traffic, paired host replicas, exact publisher selection, restart, shared certificate and audit passed")
 }
 
 type cliWorkflow struct {
+	database                     *controlstate.Database
 	publicIngress                *ingress.Server
 	url                          string
 	identityIssuer               string
@@ -730,6 +753,7 @@ func newCLIWorkflow(t *testing.T, additionalRoots ...[]byte) *cliWorkflow {
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	f.url = server.URL
+	f.database = database
 	// match control startup before any publisher prepares its first policy view.
 	if err := database.PrepareVisitorSigningKeys(t.Context(), f.url, time.Now()); err != nil {
 		t.Fatal("workflow visitor signing preparation failed")
@@ -904,6 +928,106 @@ func (w *workflowProblemWriter) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
+func checkWorkflowStackDiff(t *testing.T, args []string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false")
+	if err := os.WriteFile(os.Getenv("AWS_CONFIG_FILE"), []byte("[profile shop]\naws_access_key_id=EXAMPLE\naws_secret_access_key=fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const stack = "arn:aws:cloudformation:eu-west-1:123456789012:stack/original/instance"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.FormValue("Action") {
+		case "GetCallerIdentity":
+			fmt.Fprint(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
+		case "DescribeStacks":
+			if r.FormValue("StackName") != stack {
+				t.Error("did not use the original approved stack ARN")
+			}
+			fmt.Fprintf(w, `<DescribeStacksResponse><DescribeStacksResult><Stacks><member>
+<StackId>%s</StackId><StackStatus>CREATE_COMPLETE</StackStatus><Parameters>
+<member><ParameterKey>MinTasks</ParameterKey><ParameterValue>0</ParameterValue></member>
+<member><ParameterKey>MaxTasks</ParameterKey><ParameterValue>8</ParameterValue></member>
+<member><ParameterKey>PublicEgress</ParameterKey><ParameterValue>ServiceManaged</ParameterValue></member>
+</Parameters></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`, stack)
+		default:
+			t.Error("unexpected AWS operation", r.FormValue("Action"))
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("AWS_ENDPOINT_URL_STS", server.URL)
+	t.Setenv("AWS_ENDPOINT_URL_CLOUDFORMATION", server.URL)
+	t.Setenv("AWS_PROFILE", "shop")
+	var offline, live applyDiff
+	if err := json.Unmarshal(cliCall(t, t.Context(), args), &offline); err != nil || calls.Load() != 0 || offline.Infrastructure == nil || offline.Infrastructure.Estimate != nil {
+		t.Fatal("implicit profile triggered AWS inspection", err)
+	}
+	if err := json.Unmarshal(cliCall(t, t.Context(), append(args, "--aws-profile", "shop")), &live); err != nil || calls.Load() != 2 || len(live.Changes) != 0 {
+		t.Fatal("unexpected AWS inspection", err)
+	}
+	review := live.Infrastructure
+	if review == nil || review.Integration != "aws-production" || len(review.Targets) != 1 ||
+		review.Targets[0].Port != "443" || review.Targets[0].Action != "" || review.Estimate == nil ||
+		review.Estimate.ComputeMin != 0 || review.Estimate.ComputeMax != 57.67 || review.Estimate.PublicIPv4PerTask != 3.65 {
+		t.Fatalf("missing manual target or stack estimate: %+v", review)
+	}
+}
+
+func approveWorkflowIntegration(t *testing.T, database *controlstate.Database, team, actor, name string) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ref, err := database.RecordVerifiedInstallation(t.Context(), controlstate.VerifiedInstallation{
+		IntegrationSpec: controlstate.IntegrationSpec{Name: name, Provider: "aws", Compute: "ecs", AccountID: "123456789012", Region: "eu-west-1"},
+		TeamID:          team, VerifiedAt: now, ApproveBefore: now.Add(time.Hour),
+		ResourceID:      "arn:aws:cloudformation:eu-west-1:123456789012:stack/" + name + "/instance",
+		RuntimeIdentity: "arn:aws:iam::123456789012:role/" + name,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = database.ApproveIntegration(t.Context(), team, actor, ref, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *cliWorkflow) pairHost(t *testing.T, person, name string) deployment.Host {
+	t.Helper()
+	return f.pairTeamHost(t, person, name, "", filepath.Join(t.TempDir(), "host"))
+}
+
+func (f *cliWorkflow) pairTeamHost(t *testing.T, person, name, selected, state string) deployment.Host {
+	t.Helper()
+	session, err := openTeamSession(t.Context(), remoteFlags{ServerURL: f.url, StateDir: person, ProjectTeam: selected}, "pair host", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	current, err := session.Current(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	team := current.Team()
+	var host deployment.HostPairing
+	data := cliCall(t, t.Context(), []string{"--no-config", "publisher", "pair", name, "--server", f.url, "--team", team.DisplayName, "--state-dir", state, "--output=json"})
+	if err = json.Unmarshal(data, &host); err != nil || host.Setup.Reference == "" {
+		t.Fatal("host pairing", err)
+	}
+	approved, err := f.database.ApproveIntegration(t.Context(), team.Id, session.Identity().Identity.Id, host.Setup.Reference, time.Now())
+	if err != nil || !approved.Paired || !approved.CanUse {
+		t.Fatal("approve paired host", err)
+	}
+	return deployment.Host{Name: name, StateDir: state}
+}
+
+func serveHostArgs(host deployment.Host) []string {
+	return []string{"publisher", "serve", "--state-dir", host.StateDir}
+}
+
 func (f *cliWorkflow) state(t *testing.T, name string) string {
 	t.Helper()
 	directory, err := os.MkdirTemp("", "tnl-cli-state-")
@@ -955,6 +1079,16 @@ func (f *cliWorkflow) command(t *testing.T, ctx context.Context, cancel context.
 	})
 }
 
+func pushWorkflowEnvironment(t *testing.T, path, state, name string) controlv1.AppliedProjectConfiguration {
+	t.Helper()
+	var result controlv1.AppliedProjectConfiguration
+	data := cliCall(t, t.Context(), []string{"--config", path, "push", name, "--state-dir", state, "--output=json"})
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
 func (f *cliWorkflow) commandWithStop(t *testing.T, ctx context.Context, cancel context.CancelFunc, args []string, expectedStop func(error) bool) (<-chan struct{}, <-chan struct{}) {
 	t.Helper()
 	done := make(chan error, 1)
@@ -992,7 +1126,7 @@ func (w workflowLifecycleLog) run(ctx context.Context, args []string) error {
 	case slices.Contains(args, "publish"):
 		return run(ctx, append(slices.Clone(args), "--output=ndjson"), w, io.Discard)
 	default:
-		// publisher serve reports deployment state on stderr.
+		// publisher serve reports process readiness on stderr.
 		return run(ctx, args, io.Discard, w)
 	}
 }
@@ -1004,7 +1138,7 @@ func (w workflowLifecycleLog) Write(value []byte) (int, error) {
 		ConnectorRequired bool   `json:"connector_required"`
 	}
 	ready := json.Unmarshal(value, &record) == nil && (record.Type == "ready" || record.ConnectorRequired)
-	if w.ready != nil && (ready || bytes.Contains(value, []byte("  ready\n"))) {
+	if w.ready != nil && (ready || bytes.Contains(value, []byte(": 1/1 ready.")) || bytes.Contains(value, []byte(": 2/2 ready."))) {
 		w.ready()
 	}
 	return len(value), nil

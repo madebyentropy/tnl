@@ -5,7 +5,7 @@ import (
 )
 
 func TestTelemetryInstallationPreservesInstallerChoiceForEveryJobKind(t *testing.T) {
-	for _, kind := range []Kind{KindService, KindConnector, KindDeployment} {
+	for _, kind := range []Kind{KindService, KindConnector, KindIntegration} {
 		for _, choice := range []string{"default", "disabled"} {
 			t.Run(string(kind)+"/"+choice, func(t *testing.T) {
 				options := testOptions(t)
@@ -22,15 +22,7 @@ func TestTelemetryInstallationPreservesInstallerChoiceForEveryJobKind(t *testing
 				if err := registry.database.SetTelemetryEnabled(ctx, job.TelemetryDisabled); err != nil {
 					t.Fatal(err)
 				}
-				switch kind {
-				case KindDeployment:
-					_, err = registry.InstallDeployment(ctx, job, *job.DeploymentMember, key)
-				case KindConnector:
-					_, err = registry.InstallConnector(ctx, job)
-				default:
-					_, err = registry.Install(ctx, job, identity, key)
-				}
-				if err != nil {
+				if err := installKind(t, registry, kind, job, identity, key); err != nil {
 					t.Fatal(err)
 				}
 				if err := registry.database.SetTelemetryEnabled(t.Context(), true); err != nil {
@@ -50,25 +42,5 @@ func TestTelemetryInstallationPreservesInstallerChoiceForEveryJobKind(t *testing
 				}
 			})
 		}
-	}
-}
-
-func TestTelemetryFixedDeploymentsCaptureInvocationOptOut(t *testing.T) {
-	options := testOptions(t)
-	options.StandaloneDeployments = true
-	registry, err := Open(t.Context(), options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer registry.Close()
-	job, _, key := kindFixture(t, KindDeployment)
-	ctx := t.Context()
-	job.TelemetryDisabled = true
-	if _, err := registry.ReplaceDeployments(ctx, []DeploymentInstall{{Job: job, Private: key}}); err != nil {
-		t.Fatal(err)
-	}
-	jobs, err := registry.List(t.Context())
-	if err != nil || len(jobs) != 1 || !jobs[0].TelemetryDisabled {
-		t.Fatalf("fixed deployment lost invocation choice: %+v, err=%v", jobs, err)
 	}
 }

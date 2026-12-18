@@ -12,9 +12,8 @@ import (
 	"sync/atomic"
 )
 
-// VisitorProtocolRefusal is issued only by visitor TLS negotiation. the TLS
-// library owns parsing and protocol errors; its fallible local dependencies are
-// captured separately before it can wrap or discard their failures.
+// VisitorProtocolRefusal identifies a single visitor's rejected negotiation
+// or login. keep socket, callback and cleanup failures separate.
 type VisitorProtocolRefusal struct{ err error }
 
 func (e *VisitorProtocolRefusal) Error() string { return e.err.Error() }

@@ -6,6 +6,8 @@ import (
 )
 
 const (
+	// cold connections share this upper bound across selection and setup.
+	ActivationTimeout                  = 90 * time.Second
 	DefaultIngressPeerLimit            = 128
 	DefaultIngressRelayConnectionLimit = 256
 )

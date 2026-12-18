@@ -190,10 +190,8 @@ func (f *privateFixtureDNS) VerifyPublisherAliasWildcardOwnership(_ context.Cont
 	return len(f.ip[dns.Fqdn("*."+record.CanonicalHostname)]) != 0, nil
 }
 
-func privateFixtureACME(t *testing.T, owner *runtimeTopology, d *controlstate.Database, cfg *daemonconfig.Config) (integrationPebble, *privateFixtureDNS) {
+func privateFixtureACME(t *testing.T, pebble integrationPebble, d *controlstate.Database, cfg *daemonconfig.Config) {
 	t.Helper()
-	provider := newPrivateFixtureDNS(t, owner)
-	pebble := startIntegrationPebble(t, 0, provider.address, owner)
 	cfg.Route53ManagedZoneID = "fixture-zone"
 	cfg.IngressIPv4Addresses = []string{"127.0.0.1"}
 	cfg.ACMEDirectoryURL = pebble.directoryURL
@@ -204,7 +202,6 @@ func privateFixtureACME(t *testing.T, owner *runtimeTopology, d *controlstate.Da
 	if _, err = certificates.ReconcileACMEAccount(t.Context(), d, pebble.httpClient, account, true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	return pebble, provider
 }
 
 func startPrivateFixtureWorkers(t *testing.T, ctx context.Context, process *daemon, d *controlstate.Database, cfg daemonconfig.Config, pebble integrationPebble, provider *privateFixtureDNS) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
@@ -20,17 +21,19 @@ import (
 	"github.com/madebyentropy/tnl/internal/security/certificateidentity"
 )
 
-func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstatedb.ControlService, publisher, grant string, now time.Time) (CertificatePlan, error) {
+func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstatedb.ControlService, publisher, grant, alias string, now time.Time) (CertificatePlan, error) {
 	if service.CertificateHostname == "" || service.CertificateScope == "" || !service.DomainID.Valid {
 		return CertificatePlan{}, ErrCertificateIssuanceInvalid
 	}
 	if _, err := controlstatedb.New(tx).GetPublisherDomain(ctx, controlstatedb.GetPublisherDomainParams{ID: service.DomainID.String, TeamID: service.TeamID}); err != nil {
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
-	var kind string
-	if err := tx.QueryRow(ctx, `SELECT g.kind FROM control.publisher_grants g
+	var kind, assignment string
+	if err := tx.QueryRow(ctx, `SELECT g.kind,COALESCE(s.assignment_id,'')
+		FROM control.publisher_grants g
+		LEFT JOIN control.integration_publisher_scopes s ON s.publisher_identity_id=g.publisher_identity_id AND s.grant_id=g.id
 		WHERE g.id=$1 AND g.publisher_identity_id=$2
-		AND EXISTS(SELECT 1 FROM control.publisher_service_permission($2,$1,$3,$4))`, grant, publisher, service.ID, now).Scan(&kind); err != nil {
+		AND EXISTS(SELECT 1 FROM control.publisher_service_permission($2,$1,$3,$4))`, grant, publisher, service.ID, now).Scan(&kind, &assignment); err != nil {
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
 	scope := service.CertificateScope
@@ -43,37 +46,58 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 			if plan.Scope != parent || !certificateidentity.Covers(plan.Identifiers, service.CertificateHostname) {
 				return CertificatePlan{}, ErrServiceAccess
 			}
-			return CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: plan.Identifiers, ChallengeMethod: certificateidentity.ChallengeDNS01}, nil
+			return certificatePlanWithRunAlias(CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: plan.Identifiers, ChallengeMethod: certificateidentity.ChallengeDNS01}, service.CertificateHostname, alias), nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return CertificatePlan{}, err
 		}
 	}
-	if kind == DeploymentCredentialGrant {
-		scope = service.CertificateHostname
-	}
 	if scope != service.CertificateHostname {
+		if assignment == "" {
+			return CertificatePlan{}, ErrServiceAccess
+		}
+		// publisher_service_permission above bound this grant to the current
+		// assignment. only a namespace claimed by its environment can be shared.
 		var allowed bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1
-		    FROM control.applied_project_services assignment
-		    JOIN control.deployments g ON g.id=assignment.deployment_id AND g.deleted_at IS NULL
-		    JOIN control.deployment_publisher_members member ON member.deployment_id=g.id
+		    FROM control.integration_assignments a
+		    JOIN control.deployments g ON g.id=a.environment_id AND g.deleted_at IS NULL
 		    JOIN control.service_namespace_claims claim ON claim.deployment_id=g.id
-		      AND claim.namespace=$3 AND claim.retired_at IS NULL
-		    WHERE assignment.service_id=$1 AND member.publisher_identity_id=$2
-		      AND (claim.namespace=g.namespace OR (claim.namespace=$4 AND claim.domain_id=$5)))`,
-			service.ID, publisher, scope, service.RunAliasParent, service.DomainID).Scan(&allowed); err != nil {
+		      AND claim.namespace=$3 AND claim.domain_id=$5 AND claim.retired_at IS NULL
+		    WHERE a.id=$2 AND a.revoked_at IS NULL
+		      AND (claim.namespace=g.namespace OR claim.namespace=$4 OR
+		        EXISTS(SELECT 1 FROM control.service_endpoints ep
+		          WHERE ep.deployment_id=g.id AND ep.service_id=$1 AND ep.domain_id=claim.domain_id
+		          AND ep.namespace=claim.namespace AND ep.hostname=$6 AND ep.service_run_id IS NULL
+		          AND ep.retired_at IS NULL)))`,
+			service.ID, assignment, scope, service.RunAliasParent, service.DomainID, service.CertificateHostname).Scan(&allowed); err != nil {
 			return CertificatePlan{}, err
 		}
 		if !allowed {
 			return CertificatePlan{}, ErrServiceAccess
 		}
 	}
-	plan := authorization.ServiceCertificatePlan(service.CertificateHostname, scope, false, true)
+	plan := publisherCertificatePlan(service.CertificateHostname, service.RunAliasParent, scope)
 	if plan == nil || !certificateidentity.Covers(plan.Identifiers, service.CertificateHostname) {
 		return CertificatePlan{}, ErrCertificateIssuanceInvalid
 	}
-	return CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, nil
+	captured := certificatePlanWithRunAlias(CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, service.CertificateHostname, alias)
+	if assignment != "" {
+		captured = assignmentCertificatePlan(assignment, captured)
+	}
+	return captured, nil
+}
+
+// the public name is outside its publisher subtree. both names belong to
+// one certificate, independent of how many processes serve this assignment.
+func publisherCertificatePlan(hostname, parent, scope string) *authorization.CertificatePlan {
+	if config.ValidPublisherCertificateScope(hostname, parent, scope) {
+		return &authorization.CertificatePlan{
+			Scope: scope, CacheKey: scope, Identifiers: []string{"*." + scope, hostname},
+			ChallengeMethod: certificateidentity.ChallengeDNS01,
+		}
+	}
+	return authorization.ServiceCertificatePlan(hostname, scope, false, true)
 }
 
 const assignmentCertificatePrefix = "assignment/"
@@ -81,19 +105,15 @@ const assignmentCertificatePrefix = "assignment/"
 // only control constructs a shared cache key. include the immutable assignment
 // so reassigning the same service back to a previous integration starts fresh.
 // the digest bounds the key even for a maximum-length hostname.
-func assignmentCertificatePlan(ctx context.Context, tx pgx.Tx, publisher, grant string, plan CertificatePlan) (CertificatePlan, error) {
-	var assignment string
-	err := tx.QueryRow(ctx, `SELECT assignment_id FROM control.integration_publisher_scopes
-		WHERE publisher_identity_id=$1 AND grant_id=$2`, publisher, grant).Scan(&assignment)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return plan, nil
+func assignmentCertificatePlan(assignment string, plan CertificatePlan) CertificatePlan {
+	key := plan.CacheKey
+	if len(plan.Identifiers) == 1 && plan.Identifiers[0] == "*."+plan.Scope {
+		// an exact certificate for the bare parent has the same scope.
+		key = plan.Identifiers[0]
 	}
-	if err != nil {
-		return CertificatePlan{}, err
-	}
-	digest := sha256.Sum256([]byte(plan.CacheKey))
+	digest := sha256.Sum256([]byte(key))
 	plan.CacheKey = assignmentCertificatePrefix + assignment + "/" + hex.EncodeToString(digest[:])
-	return plan, nil
+	return plan
 }
 
 // the run captured this plan under publisher and namespace authority at
@@ -108,17 +128,18 @@ func serviceRunCertificatePlan(ctx context.Context, tx pgx.Tx, run controlstated
 	}); err != nil {
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
-	plan := authorization.ServiceCertificatePlan(run.CertificateHostname, run.CertificateScope, false, true)
+	plan := publisherCertificatePlan(run.CertificateHostname, run.RunAliasParent, run.CertificateScope)
 	if plan == nil {
 		return CertificatePlan{}, ErrServiceAccess
 	}
 	captured := certificatePlanWithRunAlias(CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, run.CertificateHostname, run.RunHostname)
 	if strings.HasPrefix(run.CertificateCacheKey, assignmentCertificatePrefix) {
-		var err error
-		captured, err = assignmentCertificatePlan(ctx, tx, run.PublisherIdentityID, run.PublisherGrantID, captured)
-		if err != nil {
-			return CertificatePlan{}, err
+		var assignment string
+		if err := tx.QueryRow(ctx, `SELECT assignment_id FROM control.integration_publisher_scopes
+			WHERE publisher_identity_id=$1 AND grant_id=$2`, run.PublisherIdentityID, run.PublisherGrantID).Scan(&assignment); err != nil {
+			return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 		}
+		captured = assignmentCertificatePlan(assignment, captured)
 	}
 	if captured.CacheKey != run.CertificateCacheKey || captured.Scope != run.CertificateScope ||
 		!slices.Equal(captured.Identifiers, run.CertificateIdentifiers) || !certificateidentity.Covers(captured.Identifiers, run.CertificateHostname) {

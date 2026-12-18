@@ -38,11 +38,11 @@ func TestConnectDeclaredServiceRequiresSelectedDeploymentBinding(t *testing.T) {
 		t.Run(deployment, func(t *testing.T) {
 			project := clientproject.Project{
 				Declared: &config.Project{
-					Services: map[string]config.ServiceDeclaration{"db": {Protocol: new("postgres")}},
-					Deployments: map[string]config.Deployment{
-						deployment: {Targets: map[string]config.DeploymentBinding{}},
-						"production": {Targets: map[string]config.DeploymentBinding{
-							"db": {ServiceTarget: config.ServiceTarget{Address: new(config.Target("production.internal:5432"))}},
+
+					Environments: map[string]config.Environment{
+						deployment: {Services: map[string]config.Binding{}},
+						"production": {Via: new("office"), Services: map[string]config.Binding{
+							"db": {Postgres: &config.ProtocolTarget{Address: new(config.Target("production.internal:5432"))}},
 						}},
 					},
 				},
@@ -64,16 +64,12 @@ func TestConnectDeclaredServiceRequiresSelectedDeploymentBinding(t *testing.T) {
 
 func TestConnectTCPRequiresItsExplicitDeploymentBinding(t *testing.T) {
 	project := clientproject.Project{Declared: &config.Project{
-		Services: map[string]config.ServiceDeclaration{
-			"internal": {Protocol: new("tcp")},
-			"shell":    {Protocol: new("tcp")},
-		},
-		Deployments: map[string]config.Deployment{
-			"internal": {Targets: map[string]config.DeploymentBinding{
-				"internal": {ServiceTarget: config.ServiceTarget{Address: new(config.Target("sshd.internal:2222"))}},
+		Environments: map[string]config.Environment{
+			"internal": {Via: new("office"), Services: map[string]config.Binding{
+				"internal": {TCP: &config.ProtocolTarget{Address: new(config.Target("sshd.internal:2222"))}},
 			}},
-			"production": {Targets: map[string]config.DeploymentBinding{
-				"shell": {ServiceTarget: config.ServiceTarget{Address: new(config.Target("sshd.internal:2222"))}},
+			"production": {Via: new("office"), Services: map[string]config.Binding{
+				"shell": {TCP: &config.ProtocolTarget{Address: new(config.Target("sshd.internal:2222"))}},
 			}},
 		},
 	}}
@@ -109,7 +105,7 @@ func TestConnectTCPRequiresItsExplicitDeploymentBinding(t *testing.T) {
 
 func TestConnectUnboundProjectKeyDoesNotSelectAnotherServicesAlias(t *testing.T) {
 	project := clientproject.Project{
-		Declared: &config.Project{Services: map[string]config.ServiceDeclaration{"orders": {}, "other": {}}},
+		Declared: &config.Project{Environments: map[string]config.Environment{"production": {Via: new("office"), Services: map[string]config.Binding{"orders": {HTTP: &config.ProtocolTarget{App: new(true)}}, "other": {HTTP: &config.ProtocolTarget{App: new(true)}}}}}},
 		Config:   config.TNL{Deployment: "staging", Services: config.Services{"other": {Name: new("orders")}}},
 	}
 	reader := &deploymentSelectionReader{}
@@ -122,7 +118,7 @@ func TestConnectUnboundProjectKeyDoesNotSelectAnotherServicesAlias(t *testing.T)
 func TestConnectExactServiceIDRemainsExplicitWithUnboundDeclarations(t *testing.T) {
 	const id = "svc_0123456789abcdefghijkl"
 	project := clientproject.Project{
-		Declared: &config.Project{Services: map[string]config.ServiceDeclaration{"db": {Protocol: new("postgres")}}},
+		Declared: &config.Project{Environments: map[string]config.Environment{"production": {Via: new("office"), Services: map[string]config.Binding{"db": {Postgres: &config.ProtocolTarget{Address: new(config.Target("db:5432"))}}}}}},
 		Config:   config.TNL{Deployment: "staging", Services: config.Services{}},
 	}
 	reader := &deploymentSelectionReader{services: []controlv1.ServiceSummary{{

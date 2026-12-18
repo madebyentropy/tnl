@@ -19,7 +19,7 @@ func TestInitPlansNextIntegrationWithoutWriting(t *testing.T) {
 	if plan.PackageManager != "pnpm" || plan.Framework != "next" || !slices.Equal(plan.MissingPackages, []string{"@madebyentropy/tnl"}) || len(plan.FrameworkSource) == 0 || !bytes.Contains(plan.NewFrameworkConfig, []byte("withTnl(config")) || len(plan.Actions) != 0 {
 		t.Fatalf("plan = %#v", plan)
 	}
-	for _, fragment := range []string{"app:", `type: "app"`, "deployments:", "targets:", "defineConfig"} {
+	for _, fragment := range []string{"app: true", "http:", "environments:", "services:", "defineConfig"} {
 		if !strings.Contains(string(plan.NewConfiguration), fragment) {
 			t.Fatalf("planned configuration missing %q: %s", fragment, plan.NewConfiguration)
 		}

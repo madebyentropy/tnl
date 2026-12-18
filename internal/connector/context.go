@@ -38,11 +38,14 @@ type ContextOptions struct {
 type OwnerStartOptions struct {
 	TelemetryDisabled bool
 	ContextOptions
-	RunnerTemp                                         string
-	ParentPID                                          int
-	SDKRegistry                                        string
-	RequestHandle                                      string
-	beforeStart                                        func(string) error
+	RunnerTemp    string
+	ParentPID     int
+	SDKRegistry   string
+	RequestHandle string
+	beforeStart   func(string) error
+	// SDK callers launch tnl rather than re-executing the application.
+	executable                                         string
+	join                                               func(*os.Process, <-chan error)
 	KubeTokenFile, KubeUserConfig, KubeUser, Namespace string
 }
 
@@ -258,7 +261,7 @@ func (o Operations) ServeOwner(ctx context.Context, options OwnerServeOptions, i
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(request.Context, scope) || (scope.Workload == "") != (request.Assertion == "") {
+	if !reflect.DeepEqual(request.Context, scope) || (scope.Workload == "") != (request.Assertion == "") || !scope.ValidJobPublisher(request.Publisher, options.ParentPID != 0 || options.SDKRegistry != "") {
 		return connectorruntime.ErrInvalid
 	}
 	if err := validateGitHubActionsRefresh(options.OwnerStartOptions, project, request); err != nil {
@@ -297,7 +300,13 @@ func (o Operations) ServeOwner(ctx context.Context, options OwnerServeOptions, i
 		backend.sdk = &SDKOptions{OwnerStartOptions: options.OwnerStartOptions, Registry: options.SDKRegistry}
 	}
 	if options.ParentPID == 0 {
-		backend.initialServices = slices.Clone(scope.Services)
+		for _, name := range scope.Services {
+			key, err := (connectorruntime.Request{Service: name, Publisher: request.Publisher}).ListenerKey()
+			if err != nil {
+				return err
+			}
+			backend.initialServices = append(backend.initialServices, key)
+		}
 	}
 	if options.Manifest != "" {
 		m, err := workloadmanifest.Read(options.Manifest)
@@ -321,7 +330,9 @@ func (o Operations) ServeOwner(ctx context.Context, options OwnerServeOptions, i
 	}
 	backend.executable = executable
 	writer := &connectionReadinessWriter{Writer: output}
-	err = connectorruntime.Serve(ctx, scope, options.OwnerDirectory, executable, backend.ownerConfig(), writer)
+	owner := backend.ownerConfig()
+	owner.Publisher = request.Publisher
+	err = connectorruntime.Serve(ctx, scope, options.OwnerDirectory, executable, owner, writer)
 	if err != nil && !writer.written {
 		reason := Reason(err)
 		if reason == "" {
@@ -386,12 +397,16 @@ func Reason(err error) failure.Reason {
 }
 
 func KubeCredential(ctx context.Context, path, service string) (credentialv1.ExecCredential, error) {
+	name, publisher, err := connectorruntime.SplitListenerKey(service)
+	if err != nil {
+		return credentialv1.ExecCredential{}, err
+	}
 	h, err := connectorruntime.ReadHandle(path)
 	if err != nil {
 		return credentialv1.ExecCredential{}, err
 	}
 	var credential credentialv1.ExecCredential
-	if err := connectorruntime.Call(ctx, path, "kube-credential", connectorruntime.Request{Schema: 1, Directory: h.Directory, ConfigDigest: h.ConfigDigest, Service: service}, &credential); err != nil {
+	if err := connectorruntime.Call(ctx, path, "kube-credential", connectorruntime.Request{Schema: 1, Directory: h.Directory, ConfigDigest: h.ConfigDigest, Service: name, Publisher: publisher}, &credential); err != nil {
 		return credentialv1.ExecCredential{}, err
 	}
 	return credential, nil

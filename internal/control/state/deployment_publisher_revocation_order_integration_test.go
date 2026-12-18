@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -10,22 +9,8 @@ import (
 )
 
 func TestIntegrationDeploymentPublisherRevocationOrdersManagerAndTargetFences(t *testing.T) {
-	d, now := newControlStateIntegrationDatabase(t, "deployment_revocation_fences")
-	_, setup := deploymentPublisherRequest(t, d, now)
-	credentials := make([]DeploymentCredential, 2)
-	for index := range credentials {
-		request, _ := managementRegistration(t, setup.DeploymentScope, now)
-		request.IdempotencyKey = fmt.Sprintf("fence-manager-%d", index)
-		credential, err := d.RegisterDeploymentCredential(t.Context(), request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		credentials[index] = credential
-	}
-	if credentials[0].ClientID > credentials[1].ClientID {
-		credentials[0], credentials[1] = credentials[1], credentials[0]
-	}
-	caller, _ := openAuditAuthorityReader(t, servicePublicationFixture{database: d})
+	f := newDeploymentRevocationRunFixture(t, true)
+	d := f.database
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	gate, err := d.pool.Begin(ctx)
@@ -33,59 +18,36 @@ func TestIntegrationDeploymentPublisherRevocationOrdersManagerAndTargetFences(t 
 		t.Fatal(err)
 	}
 	defer rollbackTestTransaction(t, gate)
-	if _, err := controlstatedb.New(gate).LockLocalTeamForSession(ctx, setup.TeamID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controlstatedb.New(gate).LockPublisherIdentity(ctx, credentials[0].ClientID); err != nil {
+	if _, err := controlstatedb.New(gate).LockPublisherIdentity(ctx, f.manager); err != nil {
 		t.Fatal(err)
 	}
 	workers := newIntegrationWorkers(t, cancel)
 	defer workers.stop()
-	first, second := make(chan error, 1), make(chan error, 1)
-	lock := func(manager, target DeploymentCredential) (retErr error) {
-		tx, err := caller.pool.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer rollback(ctx, tx, "deployment revocation fence proof", &retErr)()
-		if _, err := controlstatedb.New(tx).LockLocalTeamForSession(ctx, setup.TeamID); err != nil {
-			return err
-		}
-		access := deploymentAccess{scope: setup.DeploymentScope, mode: deploymentRead,
-			principalID: manager.ClientID, grantID: manager.GrantID}
-		if err := lockDeploymentRevocationPublishers(ctx, tx, access, target.ClientID); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
+	remove, revoke := make(chan error, 1), make(chan error, 1)
+	workers.Go(func() { remove <- f.revoke(ctx, d) })
+	pid := waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), remove)
+	// a manager removes its own environment, never the shared process.
+	// even when blocked on its credential it holds only the service parent.
+	if _, err := gate.Exec(ctx, `SELECT id FROM control.publisher_identities WHERE id=$1 FOR UPDATE NOWAIT`, f.replica.ID); err != nil {
+		t.Fatal("environment removal locked the shared process", err)
 	}
-	// exercise only the fence owner with real identities/grants. this is not
-	// a claim that these management identities are enrolled deployment members.
-	workers.Go(func() { first <- lock(credentials[0], credentials[1]) })
-	gatePID := int32(gate.Conn().PgConn().PID())
-	firstPID := waitForPostgresBlock(t, ctx, d, gatePID, first)
-	workers.Go(func() { second <- lock(credentials[1], credentials[0]) })
-	waitForSiblingRevocationBlock(t, ctx, d, gatePID, firstPID, second)
-	// both directions must queue at the lower identity before touching the
-	// higher one, even when that higher identity is the first caller's target.
-	check, err := d.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackTestTransaction(t, check)
-	if _, err := check.Exec(ctx, `SELECT id FROM control.publisher_identities WHERE id=$1 FOR UPDATE NOWAIT`,
-		credentials[1].ClientID); err != nil {
-		t.Fatal("revocation took its target before the globally earlier manager fence", err)
-	}
-	if err := check.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	workers.Go(func() {
+		revoke <- d.RevokePublisherIdentity(ctx, f.scope.TeamID, f.replica.ID, f.owner, f.now)
+	})
+	waitForPostgresBlock(t, ctx, d, pid, revoke)
 	if err := gate.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, done := range []<-chan error{first, second} {
+	for _, done := range []<-chan error{remove, revoke} {
 		if err := awaitIntegrationResult(t, ctx, done); err != nil {
-			t.Fatal("ordered shared-manager/exclusive-target fences did not settle", err)
+			t.Fatal("manager removal and administrator revocation did not settle", err)
 		}
 	}
 	workers.Wait()
+	var retired bool
+	if err := d.pool.QueryRow(ctx, `SELECT e.deleted_at IS NOT NULL AND p.revoked_at IS NOT NULL
+		AND r.closed_at IS NOT NULL FROM control.deployments e,control.publisher_identities p,control.service_runs r
+		WHERE e.id=$1 AND p.id=$2 AND r.id=$3`, f.replica.EnvironmentID, f.replica.ID, f.run.RunID).Scan(&retired); err != nil || !retired {
+		t.Fatal("overlapping operations left a live process or environment", err)
+	}
 }

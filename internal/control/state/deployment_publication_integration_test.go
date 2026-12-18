@@ -15,16 +15,85 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
+
+type publicationHost struct {
+	installation VerifiedInstallation
+	integration  Integration
+}
+
+func pairPublicationHost(t *testing.T, d *Database, r *ApplyProjectConfigurationRequest) publicationHost {
+	t.Helper()
+	p := VerifiedInstallation{IntegrationSpec: IntegrationSpec{Provider: "host", Compute: "host", Name: "office"},
+		TeamID: r.TeamID, ResourceID: "host:" + r.TeamID, RuntimeIdentity: "sha256:" + r.TeamID, VerifiedAt: r.Now, ApproveBefore: r.Now.Add(time.Hour)}
+	r.Via = p.Name
+	return publicationHost{p, approveTestInstallation(t, d, *r, p)}
+}
+
+func (h publicationHost) access(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, apps bool) PublisherAccess {
+	t.Helper()
+	process := h.register(t, d, r, apps)
+	access := publisherAccess(t, d, process.PublisherIdentity, process.private, "", r.Now)
+	if access.Until.After(*process.ExpiresAt) {
+		t.Fatal("access outlived provider proof")
+	}
+	return access
+}
+
+type publicationProcess struct {
+	PublisherIdentity
+	display string
+	private publisherproof.PrivateKey
+}
+
+func (h publicationHost) assigned(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, apps bool) (PublisherAccess, AssignedEnvironment) {
+	t.Helper()
+	access := h.access(t, d, r, apps)
+	env, err := d.AssignedEnvironment(t.Context(), access.Token, r.Now)
+	if err != nil || env.Project != r.ProjectKey || env.Name != r.Deployment {
+		t.Fatal("read assigned environment", env.Project, env.Name, err)
+	}
+	return access, env
+}
+
+func (h publicationHost) register(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, apps bool) publicationProcess {
+	t.Helper()
+	proof, key := testPublisherProof(t, h.installation, h.integration.ID, mustOpaqueID(t, opaqueid.RequestPrefix), r.Now)
+	if apps {
+		team, err := d.GetTeam(t.Context(), r.ActorID, r.TeamID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proof.App = &controlv1.IntegrationAppSelection{Team: team.DisplayName, Project: r.ProjectKey, Environment: r.Deployment}
+	}
+	p, err := d.RegisterIntegrationPublisher(t.Context(), proof, r.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range p.Assignments {
+		if a.Project == r.ProjectKey && a.Name == r.Deployment {
+			return publicationProcess{PublisherIdentity{ID: p.ID, KeyID: p.KeyID, GrantID: a.GrantID, ExpiresAt: &p.ExpiresAt}, p.DisplayID, key}
+		}
+	}
+	t.Fatal("no assignment for", r.ProjectKey, r.Deployment)
+	return publicationProcess{}
+}
 
 type deploymentPublicationFixture struct {
 	d                   *Database
 	now                 time.Time
 	project             ApplyProjectConfigurationRequest
 	production, staging Deployment
+	host                publicationHost
 }
 
 func newDeploymentPublicationFixture(t *testing.T) deploymentPublicationFixture {
+	t.Helper()
+	return publicationEnvironments(t, true)
+}
+
+func publicationEnvironments(t *testing.T, assigned bool) deploymentPublicationFixture {
 	t.Helper()
 	d, now := newControlStateIntegrationDatabase(t, "deployment_publication")
 	r := appliedProjectRequest(t, d, now)
@@ -34,6 +103,10 @@ func newDeploymentPublicationFixture(t *testing.T) deploymentPublicationFixture 
 		"db":  {Protocol: "postgres", Target: "database.internal:5432"},
 	}}
 	r = selectedProjectRequest(r, "production")
+	var host publicationHost
+	if assigned {
+		host = pairPublicationHost(t, d, &r)
+	}
 	first, err := d.ApplyProjectConfiguration(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +128,26 @@ func newDeploymentPublicationFixture(t *testing.T) deploymentPublicationFixture 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return deploymentPublicationFixture{d, now, r, production, staging}
+	return deploymentPublicationFixture{d, now, r, production, staging, host}
+}
+
+func (f deploymentPublicationFixture) namespace(t *testing.T) PublisherAccess {
+	t.Helper()
+	service, err := f.d.GetService(t.Context(), f.production.Services["web"].ID, f.project.ActorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := serviceTestAuthority{TeamID: f.project.TeamID, ActingIdentityID: f.project.ActorID, DomainID: service.DomainID}
+	enrollment := publisherEnrollment(t, f.d, actor, PublisherScope{Kind: "namespace", TeamID: actor.TeamID, DomainID: actor.DomainID}, f.now)
+	public, key, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.d.RedeemPublisherEnrollment(t.Context(), enrollment.Key, public, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return publisherAccess(t, f.d, p, key, "", f.now)
 }
 
 func assertDeploymentServiceHTTPMode(t *testing.T, d *Database, id string, expected VisitorAccessMode) {
@@ -79,9 +171,9 @@ type deploymentServiceRunFixture struct {
 	run      ServiceRunState
 }
 
-func startDeploymentServiceRun(t *testing.T, f deploymentPublicationFixture, access PublisherAccess, deployment, name, attempt string) deploymentServiceRunFixture {
+func startDeploymentServiceRun(t *testing.T, f deploymentPublicationFixture, access PublisherAccess, id, attempt string) deploymentServiceRunFixture {
 	t.Helper()
-	service, err := f.d.GetDeploymentPublication(t.Context(), f.scope(access), deployment, name, f.now)
+	service, err := f.d.GetServiceForPublisher(t.Context(), id, access.PublisherIdentity, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +208,7 @@ func readyDeploymentServiceRun(t *testing.T, d *Database, fixture deploymentServ
 	}
 }
 
-func (f deploymentPublicationFixture) approve(t *testing.T, names map[string][]string, temporary string) (RegisterDeploymentCredentialRequest, DeploymentCredential, PublisherAccess, publisherproof.PrivateKey) {
+func (f deploymentPublicationFixture) approve(t *testing.T, names map[string][]string) (RegisterDeploymentCredentialRequest, DeploymentCredential, PublisherAccess) {
 	t.Helper()
 	r, key := managementRegistration(t, DeploymentScope{TeamID: f.project.TeamID, ProjectKey: f.project.ProjectKey, ActorID: f.project.ActorID}, f.now)
 	var err error
@@ -124,71 +216,69 @@ func (f deploymentPublicationFixture) approve(t *testing.T, names map[string][]s
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Permissions, r.TemporaryPublication = names, temporary
+	r.Permissions = names
 	r.AllDeployments, r.DeploymentIDs = false, []string{f.production.ID}
 	credential, err := f.d.RegisterDeploymentCredential(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, credential, managementAccess(t, f.d, credential, key, f.now), key
+	return r, credential, managementAccess(t, f.d, credential, key, f.now)
 }
 
 func (f deploymentPublicationFixture) scope(access PublisherAccess) DeploymentScope {
 	return DeploymentScope{TeamID: f.project.TeamID, ProjectKey: f.project.ProjectKey, AccessToken: access.Token}
 }
 
-func (f deploymentPublicationFixture) allocation(t *testing.T, access PublisherAccess) AllocateDeploymentPublicationRequest {
+func temporaryRequest(t *testing.T) AllocateServiceRequest {
 	t.Helper()
-	invocation, err := opaqueid.New(opaqueid.InvocationPrefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return AllocateDeploymentPublicationRequest{DeploymentScope: f.scope(access), Deployment: f.production.ID, AllocateServiceRequest: AllocateServiceRequest{Invocation: invocation, Configuration: ProjectServiceConfiguration{Target: "http://127.0.0.1:3000"}}, Now: f.now}
+	return AllocateServiceRequest{Invocation: mustOpaqueID(t, opaqueid.InvocationPrefix), Configuration: ProjectServiceConfiguration{Target: "http://127.0.0.1:3000"}}
 }
 
 func TestIntegrationDeploymentPublicationIndependentApproval(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
-	for _, capability := range []string{"manage", "connect", "publish"} {
+	ctx := t.Context()
+	web := f.production.Services["web"].ID
+	for _, capability := range []string{"manage", "connect"} {
 		t.Run(capability, func(t *testing.T) {
-			r, credential, access, _ := f.approve(t, map[string][]string{capability: {"web"}}, "")
+			r, credential, access := f.approve(t, map[string][]string{capability: {"web"}})
 			recovered, err := f.d.RegisterDeploymentCredential(t.Context(), r)
 			if err != nil || !reflect.DeepEqual(credential, recovered) {
 				t.Fatal("registration recovery changed independent approval", err)
 			}
-			publication, err := f.d.GetDeploymentPublication(t.Context(), f.scope(access), "production", "web", f.now)
-			if capability != "publish" {
-				if err == nil || publication.ID != "" {
-					t.Fatal("another capability implied publishing")
-				}
-				return
+			if service, err := f.d.GetServiceForPublisher(ctx, web, access.PublisherIdentity, f.now); !errors.Is(err, ErrServiceAccess) || service.ID != "" {
+				t.Fatal("registered key could publish", err)
 			}
-			if err != nil || publication.ID != f.production.Services["web"].ID {
-				t.Fatal("named publication lost saved policy", err)
+			if _, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, temporaryRequest(t), f.now); !errors.Is(err, ErrPublisherIdentity) {
+				t.Fatal("registered key could allocate", err)
 			}
-			assertDeploymentServiceHTTPMode(t, f.d, publication.ID, VisitorAccessAnonymous)
-			if _, err := f.d.GetDeployment(t.Context(), f.scope(access), "production"); !errors.Is(err, ErrDeploymentAccess) {
-				t.Fatal("publish implied management", err)
-			}
-			if err := f.d.PrepareVisitorSigningKeys(t.Context(), testVisitorIssuer, f.now); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.d.IssueVisitorToken(t.Context(), testVisitorIssuer, visitorscope.Scope{Kind: visitorscope.Service, ID: f.production.Services["db"].ID}, RegisteredKeyTokenSource{Credential: access.Token}, f.now); err == nil {
-				t.Fatal("publish implied connection")
-			}
-			for _, selection := range [][2]string{{"production", "api"}, {"staging", "web"}, {"production", "db"}} {
-				if result, err := f.d.GetDeploymentPublication(t.Context(), f.scope(access), selection[0], selection[1], f.now); err == nil || result.ID != "" {
-					t.Fatal("publication escaped service/deployment scope")
-				}
-			}
-			if _, err := f.d.AllocateDeploymentPublication(t.Context(), f.allocation(t, access)); !errors.Is(err, ErrDeploymentAccess) {
-				t.Fatal("named publication implied allocation", err)
-			}
-			changed := r
-			changed.TemporaryPublication = "anonymous"
-			if _, err := f.d.RegisterDeploymentCredential(t.Context(), changed); !errors.Is(err, ErrServiceConflict) {
-				t.Fatal("registration retry expanded allocation approval", err)
+			r.Permissions["publish"] = []string{"web"}
+			if _, err := f.d.RegisterDeploymentCredential(ctx, r); !errors.Is(err, ErrProjectConfigurationInvalid) {
+				t.Fatal("registration retry expanded approval", err)
 			}
 		})
+	}
+	access := f.host.access(t, f.d, f.project, true)
+	service, err := f.d.GetServiceForPublisher(ctx, web, access.PublisherIdentity, f.now)
+	if err != nil || service.ID != web {
+		t.Fatal("assigned app lost saved policy", err)
+	}
+	assertDeploymentServiceHTTPMode(t, f.d, web, VisitorAccessAnonymous)
+	if _, err := f.d.GetDeployment(ctx, f.scope(access), "production"); !errors.Is(err, ErrDeploymentAccess) {
+		t.Fatal("publish implied management", err)
+	}
+	if err := f.d.PrepareVisitorSigningKeys(ctx, testVisitorIssuer, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.d.IssueVisitorToken(ctx, testVisitorIssuer, visitorscope.Scope{Kind: visitorscope.Service, ID: f.production.Services["db"].ID}, RegisteredKeyTokenSource{Credential: access.Token}, f.now); err == nil {
+		t.Fatal("publish implied connection")
+	}
+	for _, id := range []string{f.staging.Services["web"].ID, f.production.Services["db"].ID} {
+		if result, err := f.d.GetServiceForPublisher(ctx, id, access.PublisherIdentity, f.now); err == nil || result.ID != "" {
+			t.Fatal("publication escaped assignment")
+		}
+	}
+	if _, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, temporaryRequest(t), f.now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("named publication implied allocation", err)
 	}
 	r, _ := managementRegistration(t, DeploymentScope{TeamID: f.project.TeamID, ProjectKey: f.project.ProjectKey, ActorID: f.project.ActorID}, f.now)
 	r.Permissions = map[string][]string{"publish": {"db"}}
@@ -197,25 +287,49 @@ func TestIntegrationDeploymentPublicationIndependentApproval(t *testing.T) {
 	}
 }
 
+func TestIntegrationDeploymentPublicationRetiredApprovals(t *testing.T) {
+	// unassigned environments exercise the previous credential fallback.
+	f := publicationEnvironments(t, false)
+	ctx := t.Context()
+	for _, kind := range []string{"named", "temporary"} {
+		t.Run(kind, func(t *testing.T) {
+			r, credential, access := f.approve(t, map[string][]string{"connect": {"web"}})
+			var err error
+			if kind == "named" {
+				_, err = f.d.pool.Exec(ctx, `INSERT INTO control.deployment_management_services(grant_id,team_id,project_key,capability,service,protocol)
+					VALUES($1,$2,$3,'publish','web','http')`, credential.GrantID, r.TeamID, r.ProjectKey)
+			} else {
+				_, err = f.d.pool.Exec(ctx, `UPDATE control.deployment_management_grants SET temporary_publication='restricted' WHERE grant_id=$1`, credential.GrantID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.d.AuthenticatePublisherAccess(ctx, access.Token, "", f.now); !errors.Is(err, ErrPublisherIdentity) {
+				t.Fatal("accepted a stale publication approval", err)
+			}
+			web := f.production.Services["web"].ID
+			if _, err := f.d.GetServiceForPublisher(ctx, web, access.PublisherIdentity, f.now); !errors.Is(err, ErrServiceAccess) {
+				t.Fatal("previously authenticated key published a saved service", err)
+			}
+			if _, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, temporaryRequest(t), f.now); !errors.Is(err, ErrPublisherIdentity) {
+				t.Fatal("previously authenticated key allocated a service", err)
+			}
+		})
+	}
+}
+
 func TestIntegrationDeploymentPublicationTemporaryRecoveryAndCleanup(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
 	ctx := t.Context()
-	r, credential, access, _ := f.approve(t, nil, "restricted")
-	if credential.Permissions.Publish == nil || credential.Permissions.Publish.Temporary != "restricted" || len(credential.Permissions.Publish.Services) != 0 {
-		t.Fatal("temporary-only approval invented a service")
-	}
-	request := f.allocation(t, access)
-	first, err := f.d.AllocateDeploymentPublication(ctx, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	deployment, err := controlstatedb.New(f.d.pool).LockDeploymentByID(ctx, f.production.ID)
+	access := f.namespace(t)
+	request := temporaryRequest(t)
+	first, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	label, namespace, found := strings.Cut(first.Endpoint.Hostname, ".")
-	if !found || !regexp.MustCompile(`^s-[a-z2-7]{26}$`).MatchString(label) || namespace != deployment.Namespace {
-		t.Fatalf("temporary service hostname %q is not a generated service name in %q", first.Endpoint.Hostname, deployment.Namespace)
+	if !found || !regexp.MustCompile(`^s-[a-z2-7]{26}$`).MatchString(label) || namespace != access.Scope.Namespace {
+		t.Fatalf("temporary service hostname %q is not a generated service name in %q", first.Endpoint.Hostname, access.Scope.Namespace)
 	}
 	if !first.Ephemeral || !first.Endpoint.Public || first.Endpoint.Port != 443 {
 		t.Fatal("temporary service lost its ephemeral public HTTPS endpoint")
@@ -225,21 +339,21 @@ func TestIntegrationDeploymentPublicationTemporaryRecoveryAndCleanup(t *testing.
 	if err := f.d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM control.service_port_claims WHERE service_id=$1),(SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$2)`, first.ID, access.ID).Scan(&ports, &grants); err != nil || ports != 0 || grants != 1 {
 		t.Fatal("temporary service reserved an HTTP port or created a child grant", ports, grants, err)
 	}
-	recovered, err := f.d.AllocateDeploymentPublication(ctx, request)
+	recovered, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now)
 	if err != nil || !reflect.DeepEqual(first, recovered) {
 		t.Fatal("lost allocation reply changed original URL/deadline", err)
 	}
 	changed := request
 	changed.Configuration.Target = "http://127.0.0.1:4000"
-	if _, err = f.d.AllocateDeploymentPublication(ctx, changed); !errors.Is(err, ErrServiceConflict) {
+	if _, err = f.d.AllocatePublisherService(ctx, access.PublisherIdentity, changed, f.now); !errors.Is(err, ErrServiceConflict) {
 		t.Fatal("retry changed its target", err)
 	}
-	anonymous := f.allocation(t, access)
+	anonymous := request
 	anonymous.Configuration.HTTP = &config.HTTPService{Access: &config.Access{Mode: "anonymous"}}
-	if _, err = f.d.AllocateDeploymentPublication(ctx, anonymous); !errors.Is(err, ErrDeploymentAccess) {
-		t.Fatal("restricted approval allowed anonymous allocation", err)
+	if _, err = f.d.AllocatePublisherService(ctx, access.PublisherIdentity, anonymous, f.now); !errors.Is(err, ErrServiceConflict) {
+		t.Fatal("restricted allocation became anonymous on retry", err)
 	}
-	_, _, other, _ := f.approve(t, nil, "restricted")
+	other := f.namespace(t)
 	if _, err := f.d.GetServiceForPublisher(ctx, first.ID, other.PublisherIdentity, f.now); err == nil {
 		t.Fatal("another credential adopted the allocation", err)
 	}
@@ -252,38 +366,40 @@ func TestIntegrationDeploymentPublicationTemporaryRecoveryAndCleanup(t *testing.
 	if err := f.d.DeletePublisherService(ctx, access.PublisherIdentity, first.ID, f.now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.d.AllocateDeploymentPublication(ctx, request); !errors.Is(err, ErrServiceConflict) {
+	if _, err = f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now); !errors.Is(err, ErrServiceConflict) {
 		t.Fatal("retry resurrected a deleted allocation", err)
 	}
-	fresh, err := f.d.AllocateDeploymentPublication(ctx, f.allocation(t, access))
+	fresh, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, temporaryRequest(t), f.now)
 	if err != nil || fresh.ID == first.ID || fresh.Endpoint.Hostname == first.Endpoint.Hostname {
 		t.Fatal("fresh invocation reused an allocation", err)
 	}
-	if err = f.d.DeleteDeployment(ctx, r.DeploymentScope, f.production.ID, f.production.Revision, f.now); err != nil {
+	scope := DeploymentScope{TeamID: f.project.TeamID, ActorID: f.project.ActorID, ProjectKey: f.project.ProjectKey}
+	if err = f.d.DeleteDeployment(ctx, scope, f.production.ID, f.production.Revision, f.now); err != nil {
 		t.Fatal(err)
 	}
 	u, err := controlstatedb.New(f.d.pool).LockService(ctx, fresh.ID)
-	if err != nil || !u.DeletedAt.Valid {
-		t.Fatal("deployment deletion retained its temporary service", err)
+	if err != nil || u.DeletedAt.Valid {
+		t.Fatal("deployment deletion retired an independent temporary service", err)
 	}
 	if _, err := controlstatedb.New(f.d.pool).GetPublisherAllocation(ctx, fresh.ID); err != nil {
 		t.Fatal("deployment deletion discarded the allocation tombstone", err)
 	}
-	if _, err = f.d.AllocateDeploymentPublication(ctx, f.allocation(t, access)); err == nil {
-		t.Fatal("deleted deployment retained allocation authority")
+	if _, err = f.d.AllocatePublisherService(ctx, access.PublisherIdentity, temporaryRequest(t), f.now); err != nil {
+		t.Fatal("deployment deletion revoked namespace authority", err)
 	}
 }
 
 func TestIntegrationDeploymentPublicationSignedRunAndRevocation(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
 	_, _, _, _ = publishRunPrerequisitesInDatabase(t, f.d, f.now, nil)
-	_, credential, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "anonymous")
+	app, temporary := f.host.access(t, f.d, f.project, true), f.namespace(t)
 	until := f.now.Add(10 * time.Second)
-	if _, err := f.d.pool.Exec(t.Context(), `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, credential.GrantID, until); err != nil {
+	if _, err := f.d.pool.Exec(t.Context(), `UPDATE control.publisher_grants SET expires_at=$3 WHERE id IN ($1,$2)`, app.GrantID, temporary.GrantID, until); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("named-service", func(t *testing.T) {
-		service, err := f.d.GetDeploymentPublication(t.Context(), f.scope(access), "production", "web", f.now)
+		access := app
+		service, err := f.d.GetServiceForPublisher(t.Context(), f.production.Services["web"].ID, access.PublisherIdentity, f.now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +409,7 @@ func TestIntegrationDeploymentPublicationSignedRunAndRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		recovered, err := f.d.PrepareServiceRun(t.Context(), service.ID, access.PublisherIdentity, "signed-deployment-service", f.now, request)
-		if err != nil || !reflect.DeepEqual(prepared, recovered) || prepared.PublisherGrantID != credential.GrantID || prepared.PublisherKeyID != credential.KeyID {
+		if err != nil || !reflect.DeepEqual(prepared, recovered) || prepared.PublisherGrantID != access.GrantID || prepared.PublisherKeyID != access.KeyID {
 			t.Fatal("signed service preparation recovery changed authority", err)
 		}
 		run, err := f.d.StartServiceRun(t.Context(), service.ID, prepared.RunID, prepared.RunNumber, access.PublisherIdentity, f.now)
@@ -305,14 +421,15 @@ func TestIntegrationDeploymentPublicationSignedRunAndRevocation(t *testing.T) {
 			t.Fatal("service renewal extended the fixed grant deadline", err)
 		}
 		var grants int
-		if err := f.d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, credential.ClientID).Scan(&grants); err != nil || grants != 1 {
+		if err := f.d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, access.ID).Scan(&grants); err != nil || grants != 1 {
 			t.Fatal("named publication created a child grant", grants, err)
 		}
 	})
 	t.Run("temporary-allocation", func(t *testing.T) {
-		r := f.allocation(t, access)
+		access := temporary
+		r := temporaryRequest(t)
 		r.Configuration.HTTP = &config.HTTPService{Access: &config.Access{Mode: "anonymous"}}
-		service, err := f.d.AllocateDeploymentPublication(t.Context(), r)
+		service, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, r, f.now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +439,7 @@ func TestIntegrationDeploymentPublicationSignedRunAndRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		recovered, err := f.d.PrepareServiceRun(t.Context(), service.ID, access.PublisherIdentity, "signed-temporary-service", f.now, request)
-		if err != nil || !reflect.DeepEqual(prepared, recovered) || prepared.PublisherGrantID != credential.GrantID || prepared.PublisherKeyID != credential.KeyID {
+		if err != nil || !reflect.DeepEqual(prepared, recovered) || prepared.PublisherGrantID != access.GrantID || prepared.PublisherKeyID != access.KeyID {
 			t.Fatal("signed run recovery changed authority", err)
 		}
 		run, err := f.d.StartServiceRun(t.Context(), service.ID, prepared.RunID, prepared.RunNumber, access.PublisherIdentity, f.now)
@@ -334,30 +451,34 @@ func TestIntegrationDeploymentPublicationSignedRunAndRevocation(t *testing.T) {
 			t.Fatal("renewal extended the fixed grant deadline", err)
 		}
 	})
-	if err := f.d.RevokePublisherIdentity(t.Context(), f.project.TeamID, credential.ClientID, f.project.ActorID, f.now); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{app.ID, temporary.ID} {
+		if err := f.d.RevokePublisherIdentity(t.Context(), f.project.TeamID, id, f.project.ActorID, f.now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var open int
-	if err := f.d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.service_runs WHERE publisher_identity_id=$1 AND closed_at IS NULL`, credential.ClientID).Scan(&open); err != nil || open != 0 {
+	if err := f.d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.service_runs WHERE publisher_identity_id IN ($1,$2) AND closed_at IS NULL`, app.ID, temporary.ID).Scan(&open); err != nil || open != 0 {
 		t.Fatal("revocation retained active publication", err)
 	}
 }
 
 func TestIntegrationDeploymentPublicationRetirementAndCrashExpiry(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
-	r, _, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "restricted")
-	request := f.allocation(t, access)
-	u, err := f.d.AllocateDeploymentPublication(t.Context(), request)
+	r, _, registered := f.approve(t, map[string][]string{"connect": {"web"}})
+	app := f.host.access(t, f.d, f.project, true)
+	access := f.namespace(t)
+	request := temporaryRequest(t)
+	u, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = f.d.pool.Exec(t.Context(), `UPDATE control.domains SET state='releasing' WHERE id=$1`, u.DomainID); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := f.d.GetDeploymentPublication(t.Context(), f.scope(access), "production", "web", f.now); !errors.Is(err, ErrDeploymentAccess) || result.ID != "" {
+	if result, err := f.d.GetServiceForPublisher(t.Context(), f.production.Services["web"].ID, app.PublisherIdentity, f.now); !errors.Is(err, ErrServiceAccess) || result.ID != "" {
 		t.Fatal("publication retained a releasing domain", err)
 	}
-	if _, err = f.d.AllocateDeploymentPublication(t.Context(), request); err == nil {
+	if _, err = f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now); err == nil {
 		t.Fatal("allocation recovery retained a releasing domain")
 	}
 	if _, err = f.d.pool.Exec(t.Context(), `UPDATE control.domains SET state='ready' WHERE id=$1`, u.DomainID); err != nil {
@@ -366,7 +487,7 @@ func TestIntegrationDeploymentPublicationRetirementAndCrashExpiry(t *testing.T) 
 	if _, err = f.d.ExpireServiceRuns(t.Context(), f.now.Add(ephemeralServiceGracePeriod+time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.d.AllocateDeploymentPublication(t.Context(), request); !errors.Is(err, ErrServiceConflict) {
+	if _, err = f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now); !errors.Is(err, ErrServiceConflict) {
 		t.Fatal("crash expiry resurrected an allocation", err)
 	}
 	for _, protocol := range []string{"tcp", "http"} {
@@ -374,8 +495,8 @@ func TestIntegrationDeploymentPublicationRetirementAndCrashExpiry(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if _, err = f.d.GetDeploymentPublication(t.Context(), f.scope(access), "production", "web", f.now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("protocol rollback restored publication approval", err)
+	if _, err = f.d.AuthenticatePublisherAccess(t.Context(), registered.Token, "", f.now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("protocol rollback restored registered approval", err)
 	}
 	if _, err = f.d.RegisterDeploymentCredential(t.Context(), r); !errors.Is(err, ErrDeploymentCredentialUnavailable) {
 		t.Fatal("registration replay restored retired approval", err)
@@ -387,10 +508,15 @@ func TestIntegrationDeploymentPublicationAuthorityAfterLockWait(t *testing.T) {
 		for _, boundary := range []string{"identity", "grant", "key", "deadline"} {
 			t.Run(operation+"/"+boundary, func(t *testing.T) {
 				f := newDeploymentPublicationFixture(t)
-				_, credential, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "restricted")
-				request := f.allocation(t, access)
+				var access PublisherAccess
+				if operation == "named" {
+					access = f.host.access(t, f.d, f.project, true)
+				} else {
+					access = f.namespace(t)
+				}
+				request := temporaryRequest(t)
 				if operation == "recover" {
-					if _, err := f.d.AllocateDeploymentPublication(t.Context(), request); err != nil {
+					if _, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, request, f.now); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -406,7 +532,7 @@ func TestIntegrationDeploymentPublicationAuthorityAfterLockWait(t *testing.T) {
 					t.Fatal(err)
 				}
 				if boundary == "deadline" {
-					if _, err = gate.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, credential.GrantID, f.now.Add(150*time.Millisecond)); err != nil {
+					if _, err = gate.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, access.GrantID, f.now.Add(150*time.Millisecond)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -414,14 +540,14 @@ func TestIntegrationDeploymentPublicationAuthorityAfterLockWait(t *testing.T) {
 				started := time.Now()
 				workers.Go(func() {
 					if operation == "named" {
-						result, err := f.d.GetDeploymentPublication(ctx, f.scope(access), "production", "web", f.now)
+						result, err := f.d.GetServiceForPublisher(ctx, f.production.Services["web"].ID, access.PublisherIdentity, f.now)
 						if err != nil && result.ID != "" {
 							err = errors.Join(err, errors.New("denied read returned service"))
 						}
 						done <- err
 						return
 					}
-					result, err := f.d.AllocateDeploymentPublication(ctx, request)
+					result, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now)
 					if err != nil && result.ID != "" {
 						err = errors.Join(err, errors.New("denied allocation returned URL"))
 					}
@@ -430,11 +556,11 @@ func TestIntegrationDeploymentPublicationAuthorityAfterLockWait(t *testing.T) {
 				waitForPostgresBlock(t, ctx, f.d, int32(gate.Conn().PgConn().PID()), done)
 				switch boundary {
 				case "identity":
-					_, err = gate.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, credential.ClientID, f.now)
+					_, err = gate.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, access.ID, f.now)
 				case "grant":
-					_, err = gate.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, credential.GrantID, f.now)
+					_, err = gate.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, access.GrantID, f.now)
 				case "key":
-					_, err = gate.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, credential.KeyID, f.now)
+					_, err = gate.Exec(ctx, `UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, access.KeyID, f.now)
 				case "deadline":
 					timer := time.NewTimer(max(0, time.Until(started.Add(250*time.Millisecond))))
 					defer timer.Stop()
@@ -450,7 +576,11 @@ func TestIntegrationDeploymentPublicationAuthorityAfterLockWait(t *testing.T) {
 				if err = gate.Commit(ctx); err != nil {
 					t.Fatal(err)
 				}
-				if err = awaitIntegrationResult(t, ctx, done); !errors.Is(err, ErrPublisherIdentity) {
+				want := ErrPublisherIdentity
+				if operation == "named" {
+					want = ErrServiceAccess
+				}
+				if err = awaitIntegrationResult(t, ctx, done); !errors.Is(err, want) {
 					t.Fatal("waiting publication escaped current authority", err)
 				}
 			})

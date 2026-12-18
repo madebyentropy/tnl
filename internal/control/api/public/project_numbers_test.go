@@ -19,7 +19,7 @@ type projectNumberStore struct {
 	configuration controlstate.ProjectConfiguration
 }
 
-func (s *projectNumberStore) ApplyProjectConfiguration(_ context.Context, r controlstate.ApplyProjectConfigurationRequest) (controlstate.AppliedProjectConfiguration, error) {
+func (s *projectNumberStore) PushEnvironment(_ context.Context, r controlstate.ApplyProjectConfigurationRequest) (controlstate.AppliedProjectConfiguration, error) {
 	s.calls++
 	s.revision = r.ExpectedRevision
 	s.configuration = r.Configuration

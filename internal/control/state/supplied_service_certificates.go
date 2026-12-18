@@ -13,7 +13,7 @@ import (
 )
 
 func (d *Database) MarkSuppliedServiceCertificateInstalled(ctx context.Context, service, runID, token string, number int64, chain, previous string, now time.Time) (controlv1.SuppliedServiceCertificateInstallation, error) {
-	return d.markSuppliedServiceCertificateInstalled(ctx, service, runID, token, number, chain, previous, now, nil)
+	return d.markSuppliedServiceCertificateInstalled(ctx, service, runID, token, number, chain, previous, now, d.suppliedCertificateRoots)
 }
 
 func (d *Database) markSuppliedServiceCertificateInstalled(ctx context.Context, service, runID, token string, number int64, chain, previous string, now time.Time, roots *x509.CertPool) (result controlv1.SuppliedServiceCertificateInstallation, retErr error) {

@@ -50,6 +50,29 @@ func (c *Client) ListIntegrations(ctx context.Context, params controlv1.ListInte
 	})
 }
 
+func (c *Client) IntegrationPublishers(ctx context.Context, team, id string) ([]controlv1.IntegrationPublisherObservation, error) {
+	params := controlv1.ListIntegrationPublishersParams{TeamId: team}
+	all := []controlv1.IntegrationPublisherObservation{}
+	seen := map[string]bool{}
+	for {
+		page, err := requestWithAccess[controlv1.IntegrationPublisherPage](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
+			return c.api.ListIntegrationPublishers(ctx, id, &params, e...)
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Publishers...)
+		if page.NextCursor == nil {
+			return all, nil
+		}
+		if *page.NextCursor == "" || seen[*page.NextCursor] {
+			return nil, errors.New("invalid publisher page cursor")
+		}
+		seen[*page.NextCursor] = true
+		params.Cursor = page.NextCursor
+	}
+}
+
 func (c *Client) CreateIntegration(ctx context.Context, team string, spec controlv1.IntegrationSpec) (controlv1.Integration, error) {
 	return requestWithAccess[controlv1.Integration](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.CreateIntegration(ctx, &controlv1.CreateIntegrationParams{TeamId: team}, spec, e...)
@@ -59,12 +82,6 @@ func (c *Client) CreateIntegration(ctx context.Context, team string, spec contro
 func (c *Client) GetIntegrationSetup(ctx context.Context, team, reference string) (controlv1.IntegrationSetup, error) {
 	return requestWithAccess[controlv1.IntegrationSetup](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.GetIntegrationSetup(ctx, reference, &controlv1.GetIntegrationSetupParams{TeamId: team}, e...)
-	})
-}
-
-func (c *Client) ApproveIntegration(ctx context.Context, team, reference string) (controlv1.Integration, error) {
-	return requestWithAccess[controlv1.Integration](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.ApproveIntegration(ctx, reference, &controlv1.ApproveIntegrationParams{TeamId: team}, e...)
 	})
 }
 
@@ -102,10 +119,7 @@ func (c *Client) RegisterIntegrationPublisher(ctx context.Context, body controlv
 }
 
 func (c *Client) GetAssignedEnvironment(ctx context.Context, token string) (controlv1.AssignedEnvironment, error) {
-	return requestWithTimeoutAndLimit[controlv1.AssignedEnvironment](ctx, c, c.timeout, token, 32<<20, c.api.GetAssignedEnvironment)
-}
-
-func (c *Client) FinishPublisherActivation(ctx context.Context, token string) error {
-	_, err := request[struct{}](ctx, c, token, c.api.FinishPublisherActivation)
-	return err
+	return requestWithTimeoutAndLimit[controlv1.AssignedEnvironment](ctx, c, c.timeout, token, 32<<20, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
+		return c.api.GetAssignedEnvironment(ctx, editors...)
+	})
 }

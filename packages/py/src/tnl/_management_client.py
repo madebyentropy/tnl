@@ -151,13 +151,17 @@ class Integrations:
         result = await self._management.request("integrations.list", cursor=cursor)
         return _validated(models.IntegrationPage, result.get("data"))
 
+    async def publishers(
+        self, integration_id: str, *, cursor: str = ""
+    ) -> models.IntegrationPublisherPage:
+        result = await self._management.request(
+            "integrations.publishers", integration_id=integration_id, cursor=cursor
+        )
+        return _validated(models.IntegrationPublisherPage, result.get("data"))
+
     async def get_setup(self, reference: str) -> models.IntegrationSetup:
         result = await self._management.request("integrations.get_setup", reference=reference)
         return _validated(models.IntegrationSetup, result.get("data"))
-
-    async def approve(self, reference: str) -> models.Integration:
-        result = await self._management.request("integrations.approve", reference=reference)
-        return _validated(models.Integration, result.get("data"))
 
     async def rename(self, integration_id: str, name: str) -> None:
         await self._management.request(
@@ -220,43 +224,4 @@ class Deployments:
     async def delete(self, deployment: str, *, if_match: str) -> None:
         await self._management.request(
             "deployments.delete", deployment=deployment, if_match=if_match
-        )
-
-
-class Publishers:
-    def __init__(self, management: Management) -> None:
-        self._management = management
-
-    async def create_enrollment(
-        self,
-        deployment: str,
-        body: models.CreateDeploymentPublisherEnrollmentRequest | Mapping[str, object],
-        *,
-        idempotency_key: str,
-    ) -> models.DeploymentPublisherEnrollment:
-        result = await self._management.request(
-            "publishers.create_enrollment",
-            deployment=deployment,
-            body=_body(models.CreateDeploymentPublisherEnrollmentRequest, body),
-            idempotency_key=idempotency_key,
-        )
-        return _validated(models.DeploymentPublisherEnrollment, result.get("data"))
-
-    async def list(
-        self, deployment: str, *, after: str = "", limit: int = 50
-    ) -> models.DeploymentPublisherPage:
-        result = await self._management.request(
-            "publishers.list", deployment=deployment, after=after, limit=limit
-        )
-        return _validated(models.DeploymentPublisherPage, result.get("data"))
-
-    async def get(self, deployment: str, publisher: str) -> models.DeploymentPublisher:
-        result = await self._management.request(
-            "publishers.get", deployment=deployment, publisher=publisher
-        )
-        return _validated(models.DeploymentPublisher, result.get("data"))
-
-    async def revoke(self, deployment: str, publisher: str) -> None:
-        await self._management.request(
-            "publishers.revoke", deployment=deployment, publisher=publisher
         )

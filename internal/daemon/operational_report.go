@@ -11,6 +11,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/ingress"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/relay"
+	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	quic "github.com/quic-go/quic-go"
 )
 
@@ -94,6 +95,9 @@ func snapshotOperationalReport(operation failure.Operation, reason failure.Reaso
 		result.copyResult = snapshotCauses(visitor.ForwardingCopyResult())
 		result.cleanup = snapshotCauses(visitor.ForwardingCleanup())
 	default:
+		if header, ok := cause.(*tunnel.StreamHeaderError); ok && header.BeforeHeader && header.Err == io.EOF {
+			result.phase = "before_header"
+		}
 		result.operationResult = result.result
 	}
 	return result

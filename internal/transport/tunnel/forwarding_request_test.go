@@ -144,6 +144,54 @@ func TestForwardingRequestCopiesShareOneResponder(t *testing.T) {
 	}
 }
 
+func TestServiceForwardingEOFAfterProbe(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		header []byte
+		empty  bool
+	}{
+		{"no opening", nil, true},
+		{"partial length", []byte{0, 0}, false},
+		{"missing payload", []byte{0, 0, 0, 1}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, server := newMemoryPair(t)
+			ctx := tunnelContext(t)
+			peer, err := client.OpenStream(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			done := tunnelWorker(t, func() { _ = client.Close() }, func() error {
+				if err := probeServicePeer(peer); err != nil {
+					return err
+				}
+				if len(test.header) != 0 {
+					if _, err := peer.Write(test.header); err != nil {
+						return err
+					}
+				}
+				if err := peer.CloseWrite(); err != nil {
+					return err
+				}
+				reply, err := tunnelv1.ReadReturnFrame(peer)
+				if err == nil && (reply.Kind != tunnelv1.ReturnRejected || reply.Code != tunnelv1.InvalidMessage) {
+					return errors.New("accepted an incomplete opening")
+				}
+				return err
+			})
+			_, err = (&Session{transport: server, role: tunnelv1.Ingress}).AcceptServiceForwardingStream(ctx)
+			var invalid *StreamHeaderError
+			if !errors.As(err, &invalid) || invalid.BeforeHeader != test.empty {
+				t.Fatalf("incorrect header scope: %+v", err)
+			}
+			if err := await(t, done); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestServiceForwardingMissingIdentityFieldsFailBeforeDispatch(t *testing.T) {
 	for _, field := range []string{"service_id", "service_run_id", "run_number", "publisher_connection_id", "connection_assignment_revision", "relay_service_id", "relay_id", "relay_run_id", "relay_lease_revision", "serving_until", "expires_at"} {
 		t.Run(field, func(t *testing.T) {

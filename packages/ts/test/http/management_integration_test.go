@@ -45,8 +45,20 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := session.Identity.Memberships[0].TeamID
-	_, err = d.ApplyProjectConfiguration(ctx, controlstate.ApplyProjectConfigurationRequest{
-		Deployment: "production", ServiceDeclarations: map[string]string{"db": "postgres", "web": "http"},
+	proof := controlstate.VerifiedInstallation{
+		IntegrationSpec: controlstate.IntegrationSpec{Name: "office", Provider: "host", Compute: "host"},
+		TeamID:          team, ResourceID: "host:office", RuntimeIdentity: "sha256:office", VerifiedAt: now, ApproveBefore: now.Add(time.Hour),
+	}
+	ref, err := d.RecordVerifiedInstallation(ctx, proof, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	office, err := d.ApproveIntegration(ctx, team, session.Identity.Identity.ID, ref, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.PushEnvironment(ctx, controlstate.ApplyProjectConfigurationRequest{
+		Deployment: "production", Via: office.Name, ServiceDeclarations: map[string]string{"db": "postgres", "web": "http"},
 		TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "example", SourceFingerprint: strings.Repeat("a", 64), Now: now,
 		Configuration: controlstate.ProjectConfiguration{Settings: &controlstate.DeploymentSettings{}, Services: map[string]controlstate.ProjectServiceConfiguration{
 			"db":  {Protocol: "postgres", Target: "db.internal:5432"},
@@ -104,11 +116,23 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	input := map[string]string{"server": server.URL, "team_id": team, "project_key": "example", "token": access}
-	run := func(phase string) map[string]string {
+	publisherKey, _, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := d.RegisterIntegrationPublisher(ctx, controlstate.VerifiedPublisher{
+		IntegrationID: office.ID, ResourceID: proof.ResourceID, RuntimeIdentity: proof.RuntimeIdentity,
+		Compute: proof.Compute, ComputeID: "office-sdk", PublicKey: publisherKey, VerifiedAt: now, ExpiresAt: now.Add(2 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(phase, token string) {
 		t.Helper()
-		input["phase"] = phase
-		encoded, err := json.Marshal(input)
+		encoded, err := json.Marshal(map[string]string{
+			"server": server.URL, "team_id": team, "project_key": "example", "token": token,
+			"phase": phase, "integration_id": office.ID, "publisher": process.DisplayID,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,28 +145,14 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 		if err != nil {
 			t.Fatalf("generated SDK %s phase failed: %v\n%s", phase, err, &diagnostics)
 		}
-		var result map[string]string
-		if err := json.Unmarshal(output, &result); err != nil {
+		if string(output) != "ok" {
 			t.Fatal("invalid SDK fixture result")
 		}
-		return result
 	}
-	created := run("create")
-	publisherKey, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	enrolled, err := api.RedeemDeploymentPublisherEnrollmentWithResponse(ctx, controlv1.RedeemDeploymentPublisherEnrollmentRequest{EnrollmentKey: created["enrollment_key"], PublicKey: base64.RawURLEncoding.EncodeToString(publisherKey)})
-	if err != nil {
-		t.Fatal("redeem scoped SDK setup", err)
-	}
-	if enrolled.JSON200 == nil {
-		t.Fatalf("redeem scoped SDK setup: HTTP %d, %v", enrolled.StatusCode(), err)
-	}
-	input["deployment_id"], input["publisher_id"] = created["deployment_id"], enrolled.JSON200.PublisherIdentityId
-	run("publishers")
+	run("manage", access)
+	run("publishers", session.AccessToken.String())
 	if err := d.RevokePublisherGrant(ctx, team, credential.ClientId, credential.GrantId, session.Identity.Identity.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	run("revoked")
+	run("revoked", access)
 }

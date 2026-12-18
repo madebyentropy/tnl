@@ -25,7 +25,7 @@ func TestIntegrationServiceRunTrafficStoredRetryAndProjection(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			protocol := test.protocol
-			d, now, project, applied, service := serviceReleaseProject(t, protocol, false)
+			d, now, project, applied, service, host := serviceReleaseProject(t, protocol, false)
 			ctx := t.Context()
 			if test.anonymous {
 				binding := project.Configuration.Services["app"]
@@ -33,7 +33,7 @@ func TestIntegrationServiceRunTrafficStoredRetryAndProjection(t *testing.T) {
 				project.Configuration.Services["app"] = binding
 				setReleaseProjectExposure(t, d, &project, &applied, true)
 			}
-			publisher := serviceReleasePublisher(t, d, project, now)
+			publisher := host.access(t, d, project, false).PublisherIdentity
 			rate, period, connections, total := 40, "2s", 48, int64(1000)
 			request := ServiceRunRequest{
 				Metadata: service.ServiceMetadata,

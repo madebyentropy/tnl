@@ -9,7 +9,13 @@ import {
   durablePublisher,
   type DurableObjectPublisherState,
 } from "../../dist/durable-object.worker.js";
-import { check, durablePublisherFailure, fixtureSchema, publisherFailures } from "./fixture.ts";
+import {
+  appAuthorization,
+  check,
+  durablePublisherFailure,
+  fixtureSchema,
+  publisherFailures,
+} from "./fixture.ts";
 import { publisherHandler } from "./handler.ts";
 import { installPublisherFixtureHost, runtimeStarts } from "./host.ts";
 import { probeHostTLS } from "../fixtures/post-quantum.ts";
@@ -18,12 +24,13 @@ interface Fetcher {
   fetch(request: Request): Promise<Response>;
 }
 interface ControlObservation {
-  operation: "run.close" | "audit.report";
+  operation: "run.close" | "audit.report" | "app.authorize" | "app.register" | "app.assignment";
   status: number | "pending" | "rejected";
 }
 interface Environment {
   FIXTURE: string;
   CONTROL: Fetcher;
+  AUTHORIZER: Fetcher;
   [name: `RELAY${number}`]: Fetcher;
   POST_QUANTUM: Fetcher;
   PUBLISHERS: {
@@ -34,12 +41,16 @@ interface Environment {
 }
 const nativeFetch = globalThis.fetch.bind(globalThis);
 
-// the fixture uses private roots and local relay bindings; production directly
-// re-exports the SDK class and uses the platform's normal fetch.
+// deployed code supplies the authorizer. requests only select a handler.
 export class TnlPublisher extends PublisherObject {
   constructor(state: DurableObjectPublisherState & { exports: unknown }, env: Environment) {
-    prepareFixtureHost(fixtureSchema.parse(JSON.parse(env.FIXTURE)), env);
-    super(state, env);
+    const fixture = fixtureSchema.parse(JSON.parse(env.FIXTURE));
+    prepareFixtureHost(fixture, env);
+    super(
+      state,
+      env,
+      appAuthorization(fixture, (request) => env.AUTHORIZER.fetch(request)),
+    );
   }
 }
 
@@ -52,7 +63,7 @@ export class Publisher {
   readonly #exitKey: string;
   readonly #control: ControlObservation[] = [];
   readonly #handler = publisherHandler(this.#runtime);
-  #identityImports = 0;
+  #authorizations = 0;
 
   constructor(state: DurableObjectPublisherState, environment: Environment, service = "web") {
     const fixture = fixtureSchema.parse(JSON.parse(environment.FIXTURE));
@@ -61,11 +72,23 @@ export class Publisher {
       this.#url === undefined ? "__tnlWasmPrivatePublisherExit" : "__tnlWasmPublicPublisherExit";
     Reflect.deleteProperty(globalThis, this.#exitKey);
     prepareFixtureHost(fixture, environment, this.#control);
+    const { authorize, ...selection } = appAuthorization(fixture, async (request) => {
+      const entry: ControlObservation = { operation: "app.authorize", status: "pending" };
+      this.#control.push(entry);
+      try {
+        const response = await environment.AUTHORIZER.fetch(request);
+        entry.status = response.status;
+        return response;
+      } catch (error) {
+        entry.status = "rejected";
+        throw error;
+      }
+    });
     this.#owner = durablePublisher(state, {
-      configuration: { project: fixture.project, deployment: fixture.deployment, service },
-      identity: () => {
-        this.#identityImports++;
-        return new TextEncoder().encode(fixture.token);
+      configuration: { ...selection, service },
+      authorize: (registration, signal) => {
+        this.#authorizations++;
+        return authorize(registration, signal);
       },
       handler: () => this.#handler.handle,
     });
@@ -101,12 +124,17 @@ export class Publisher {
         url: this.#url,
         runtime: this.#runtime,
         go_runtimes: runtimeStarts(),
-        identity_imports: this.#identityImports,
+        authorizations: this.#authorizations,
       });
     } catch (error) {
       const exit: unknown = Reflect.get(globalThis, this.#exitKey);
       return Response.json(
-        { control: this.#control, ...durablePublisherFailure(error, phase, exit) },
+        {
+          control: this.#control,
+          authorizations: this.#authorizations,
+          runtimes: runtimeStarts(),
+          ...durablePublisherFailure(error, phase, exit),
+        },
         { status: 500 },
       );
     }
@@ -138,11 +166,15 @@ function prepareFixtureHost(
           ? "run.close"
           : url.pathname.endsWith("/service-observations")
             ? "audit.report"
-            : undefined;
+            : url.pathname === "/v1/publisher/integrations"
+              ? "app.register"
+              : url.pathname === "/v1/publisher/environment"
+                ? "app.assignment"
+                : undefined;
       const entry: ControlObservation | undefined =
         op === undefined ? undefined : { operation: op, status: "pending" };
       if (entry !== undefined && control !== undefined) {
-        if (control.length === 8) control.shift();
+        if (control.length >= 8) control.shift();
         control.push(entry);
       }
       let response: Response;
@@ -153,11 +185,6 @@ function prepareFixtureHost(
         throw error;
       }
       if (entry !== undefined) entry.status = response.status;
-      if (
-        url.pathname === "/v1/publisher/deployments/enroll" ||
-        url.pathname === "/v1/publisher/deployments/verify"
-      )
-        console.error("publisher fixture enrollment response", url.pathname, response.status);
       return response;
     }
     const index = fixture.relays.findIndex((relay) => relay.address === url.host);
@@ -198,16 +225,7 @@ export default {
           return Response.json({ stopped: true });
         }
         if (route.pathname === "/managed-start" || route.pathname === "/managed-reopen") {
-          let calls = 0;
-          const enrollment = () => {
-            calls++;
-            if (route.pathname === "/managed-reopen") throw new Error("saved identity was ignored");
-            return fixture.enrollment;
-          };
-          const owner = await publisher(ctx, {
-            ...(route.pathname === "/managed-start" ? { controlUrl: fixture.control_url } : {}),
-            enrollment,
-          });
+          const owner = await publisher(ctx);
           phase = "publish";
           const managed = await publish(owner, "private");
           check(!("url" in managed), "managed private publication returned a public URL");
@@ -218,7 +236,10 @@ export default {
               exported.certificate.privateKeyPEM.startsWith("-----BEGIN PRIVATE KEY-----"),
             "managed private publication did not export its installed certificate and key",
           );
-          return Response.json({ publisher: owner.publisherIdentityID, calls });
+          return Response.json({
+            publisher: owner.publisherIdentityID,
+            run: managed.run?.serviceRunID,
+          });
         }
       } catch (error) {
         return Response.json(publisherFailures(error, phase), { status: 500 });

@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +20,6 @@ import (
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -43,16 +44,7 @@ func TestIntegrationCLIDeploymentCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := session.Identity.Memberships[0].TeamID
-	applied, err := database.ApplyProjectConfiguration(t.Context(), controlstate.ApplyProjectConfigurationRequest{
-		Deployment: "local", ServiceDeclarations: map[string]string{"db": "postgres", "cache": "tcp"},
-		TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "shop", SourceFingerprint: strings.Repeat("a", 64), Now: now,
-		Configuration: controlstate.ProjectConfiguration{Services: map[string]controlstate.ProjectServiceConfiguration{
-			"db": {Protocol: "postgres", Target: "localhost:5432"}, "cache": {Protocol: "tcp", Target: "localhost:6379"},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	approveWorkflowIntegration(t, database, team, session.Identity.Identity.ID, "aws-production")
 	mux := http.NewServeMux()
 	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
@@ -82,9 +74,38 @@ func TestIntegrationCLIDeploymentCRUD(t *testing.T) {
 	if err = local.Close(); err != nil {
 		t.Fatal(err)
 	}
+	project := t.TempDir()
+	for _, args := range [][]string{{"init", "--quiet", project}, {"-C", project, "remote", "add", "origin", "https://example.test/team/shop.git"}} {
+		if output, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("initialize project: %v %s", err, output)
+		}
+	}
+	file := filepath.Join(project, "tnl.json")
+	remote := []string{"--server", server.URL, "--state-dir", root, "--access-token", session.AccessToken.String(), "--team", team}
+	push := func(env, db string) controlv1.AppliedProjectConfiguration {
+		t.Helper()
+		source := fmt.Sprintf(`{"version":1,"tnl":{"environments":{
+			"customer":{"via":"aws-production","services":{"db":{"postgres":%[1]s},"cache":{"tcp":"cache.internal:6379"}}},
+			"sibling":{"via":"aws-production","services":{"db":{"postgres":"sibling.internal:5432"},"cluster":{"kubernetes":"https://cluster.internal"}}},
+			"mixed":{"via":"aws-production","services":{"db":{"postgres":%[1]s},"web":{"http":"http://app.internal:3000","public":true}}}
+		}}}`, db)
+		if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		raw := cliCall(t, t.Context(), append([]string{"--config", file, "push", env, "--output=json"}, remote...))
+		var saved controlv1.AppliedProjectConfiguration
+		if err := json.Unmarshal(raw, &saved); err != nil || saved.AssignmentId == nil || saved.Via == nil || *saved.Via != "aws-production" {
+			t.Fatal("save assigned environment", err)
+		}
+		return saved
+	}
+	const original = `{"rds_instance":"orders"}`
+	const replacement = `"replacement.internal:5432"`
+	applied := push("customer", original)
 	call := func(operation ...string) ([]byte, error) {
-		args := append([]string{"--no-config", "--no-telemetry", "deployment"}, operation...)
-		args = append(args, "--server", server.URL, "--state-dir", root, "--access-token", session.AccessToken.String(), "--team", team, "--project-key", "shop", "--output", "json")
+		args := append([]string{"--no-config", "--no-telemetry", "environment"}, operation...)
+		args = append(args, remote...)
+		args = append(args, "--project-key", applied.ProjectKey, "--output", "json")
 		var output, diagnostics bytes.Buffer
 		err := run(t.Context(), args, &output, &diagnostics)
 		return output.Bytes(), err
@@ -101,13 +122,16 @@ func TestIntegrationCLIDeploymentCRUD(t *testing.T) {
 		}
 		return deployment
 	}
-	create := []string{"create", "customer", "--target", "db=orders.abc.us-east-1.rds.amazonaws.com:5432", "--target-tls", "db=aws-rds", "--target", "cache=cache.internal:6379", "--idempotency-key", "customer-setup"}
-	created := read(create...)
-	recovered := read(create...)
-	if recovered.Id != created.Id || created.Targets["db"].Tls == nil {
-		t.Fatal("CLI recovery changed deployment identity or lost verified target TLS")
+	created := read("show", "customer")
+	repeated := push("customer", original)
+	recovered := read("show", created.Id)
+	selector := created.Targets["db"].Discovery
+	if recovered.Id != created.Id || recovered.Revision != created.Revision || *repeated.AssignmentId != *applied.AssignmentId ||
+		selector == nil || selector.Instance == nil || *selector.Instance != "orders" || selector.Region != "eu-west-1" || recovered.Via == nil || *recovered.Via != "aws-production" {
+		t.Fatal("repeat push changed environment identity or lost RDS discovery")
 	}
-	updated := read("update", created.Id, "--target", "db=replacement.internal:5432")
+	push("customer", replacement)
+	updated := read("show", created.Id)
 	if updated.Revision != created.Revision+1 || updated.Services["db"].Id != created.Services["db"].Id || *updated.Targets["cache"].Address != "cache.internal:6379" {
 		t.Fatal("CLI update changed service identity or an omitted target")
 	}
@@ -115,7 +139,12 @@ func TestIntegrationCLIDeploymentCRUD(t *testing.T) {
 	if shown.Id != created.Id || *shown.Targets["db"].Address != "replacement.internal:5432" {
 		t.Fatal("CLI name lookup lost the saved update")
 	}
-	other := read("create", "sibling", "--target", "db=sibling.internal:5432")
+	sibling := push("sibling", replacement)
+	cluster := sibling.Configuration.Services["cluster"]
+	if cluster.Target != "cluster.internal:443" || cluster.TargetTls == nil || cluster.TargetTls.Hostname != "cluster.internal" || !cluster.TargetTls.HostnameFromTarget {
+		t.Fatal("push lost the Kubernetes dial address or inferred HTTPS trust")
+	}
+	other := read("show", "sibling")
 	listing, err := call("list", "--limit", "1")
 	var page controlv1.DeploymentPage
 	if err != nil || json.Unmarshal(listing, &page) != nil || len(page.Deployments) != 1 || page.NextCursor == nil {
@@ -126,69 +155,54 @@ func TestIntegrationCLIDeploymentCRUD(t *testing.T) {
 	if err != nil || json.Unmarshal(listing, &page) != nil || len(page.Deployments) != 1 || page.Deployments[0].Id == first {
 		t.Fatal("CLI pagination repeated a deployment", err)
 	}
-	deleted, err := call("delete", "customer")
+	cliCall(t, t.Context(), append([]string{"--no-config", "environment", "rename", "customer", "renamed", "--project-key", applied.ProjectKey}, remote...))
+	if renamed := read("show", "renamed"); renamed.Id != created.Id || renamed.Services["db"].Id != created.Services["db"].Id || renamed.Via == nil || *renamed.Via != "aws-production" {
+		t.Fatal("rename lost the assignment or service")
+	}
+	deleted, err := call("remove", "renamed")
 	if err != nil || !bytes.Contains(deleted, []byte(`"deleted":true`)) {
 		t.Fatal("CLI deletion did not report its finite result", err)
 	}
 	if _, err = call("show", created.Id); !errors.Is(err, clientcontrol.ErrNotFound) {
 		t.Fatal("CLI deletion left the deployment readable", err)
 	}
-	if _, err = call(create...); !errors.Is(err, clientcontrol.ErrStatusConflict) {
-		t.Fatal("CLI original-key replay recreated a deleted deployment", err)
+	if _, err = call("remove", created.Id); !errors.Is(err, clientcontrol.ErrNotFound) {
+		t.Fatal("repeating removal recreated a deleted environment", err)
 	}
 	if read("show", other.Id).Id != other.Id {
 		t.Fatal("CLI deletion affected its sibling")
 	}
-	mixed, err := database.ApplyProjectConfiguration(t.Context(), controlstate.ApplyProjectConfigurationRequest{
-		Deployment: "mixed", ServiceDeclarations: map[string]string{"db": "postgres", "cache": "tcp", "web": "http"},
-		TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "shop", SourceFingerprint: strings.Repeat("a", 64), ExpectedRevision: applied.Revision, Now: now,
-		Configuration: controlstate.ProjectConfiguration{Settings: &controlstate.DeploymentSettings{}, Services: map[string]controlstate.ProjectServiceConfiguration{
-			"db": {Protocol: "postgres", Target: "database.internal:5432"}, "web": {Protocol: "http", Target: "http://app.internal:3000", Public: new(true)},
-		}},
-	})
-	if err != nil || len(mixed.Services) != 2 {
-		t.Fatal("mixed deployment fixture failed", err)
+	mixed := push("mixed", `"database.internal:5432"`)
+	if len(mixed.Services) != 2 || *mixed.AssignmentId == *applied.AssignmentId {
+		t.Fatal("mixed environment reused a deleted assignment")
 	}
 	mixedDeployment := read("show", "mixed")
 	if !strings.HasPrefix(mixedDeployment.Services["web"].Id, "svc_") || mixedDeployment.Services["web"].Endpoint == nil || !mixedDeployment.Services["web"].Endpoint.Public {
 		t.Fatal("mixed deployment did not retain its public HTTP service binding")
 	}
-	updated = read("update", "mixed", "--target", "db=replacement.internal:5432")
+	push("mixed", replacement)
+	updated = read("show", "mixed")
 	if updated.Services["web"].Id != mixedDeployment.Services["web"].Id {
 		t.Fatal("private target update changed a public URL binding")
 	}
 	if _, err := call("list"); err != nil {
 		t.Fatal("mixed deployment blocked listing", err)
 	}
-	callPublisher := func(operation ...string) []byte {
-		t.Helper()
-		args := append([]string{"--no-config", "--no-telemetry", "publisher"}, operation...)
-		args = append(args, "--deployment", "mixed", "--server", server.URL, "--state-dir", root, "--access-token", session.AccessToken.String(), "--team", team, "--project-key", "shop", "--output", "json")
-		var output, diagnostics bytes.Buffer
-		if err := run(t.Context(), args, &output, &diagnostics); err != nil {
-			t.Fatal("mixed deployment blocked publisher command", operation[0], err)
-		}
-		return output.Bytes()
-	}
-	var enrollment controlv1.DeploymentPublisherEnrollment
-	if err := json.Unmarshal(callPublisher("setup", "--service", "db", "--members", "1", "--expires-in", "5m"), &enrollment); err != nil {
-		t.Fatal(err)
-	}
-	publicKey, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := database.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.EnrollmentKey, publicKey, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(callPublisher("list"), []byte(member.PublisherIdentityID)) {
-		t.Fatal("mixed deployment hid its private service publisher")
-	}
-	if !bytes.Contains(callPublisher("revoke", member.PublisherIdentityID), []byte(`"revoked":true`)) {
-		t.Fatal("mixed deployment blocked publisher revocation")
-	}
-	if _, err := call("delete", "mixed"); err != nil {
+	if _, err := call("remove", "mixed"); err != nil {
 		t.Fatal("mixed deployment blocked deletion", err)
+	}
+	integrations, err := database.ListIntegrations(t.Context(), team, session.Identity.Identity.ID, "", time.Now())
+	if err != nil || len(integrations.Integrations) != 1 {
+		t.Fatal("list integration", err)
+	}
+	id := integrations.Integrations[0].ID
+	if err := database.RemoveIntegration(t.Context(), team, session.Identity.Identity.ID, id, time.Now()); err == nil {
+		t.Fatal("removed integration while the sibling still depended on it")
+	}
+	if _, err := call("remove", other.Id); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.RemoveIntegration(t.Context(), team, session.Identity.Identity.ID, id, time.Now()); err != nil {
+		t.Fatal("environment removal did not revoke all three assignments", err)
 	}
 }

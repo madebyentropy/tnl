@@ -14,10 +14,14 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 	session := newOIDCSession(t, d, now)
 	team, actor := session.Identity.Memberships[0].TeamID, session.Identity.Identity.ID
 	domain := appliedEndpointDomain(t, d, team, actor, "certificate.example.test", now)
-	parent := "publishers." + domain.CanonicalDomain
+	if err := d.EnsurePrimaryIngressPool(ctx, []string{"192.0.2.10"}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	canonical := "production." + domain.CanonicalDomain
+	parent := "publishers." + canonical
 	serviceConfig := ProjectServiceConfiguration{
 		Protocol: "http", Target: "app", Public: new(true),
-		Hostname: "production." + parent, RunAliasParent: parent, CertificateScope: parent,
+		Hostname: canonical, RunAliasParent: parent, CertificateScope: parent,
 	}
 	request := selectedProjectRequest(ApplyProjectConfigurationRequest{
 		TeamID: team, ActorID: actor, ProjectKey: "wildcard", ProjectLabel: "wildcard",
@@ -27,6 +31,7 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 			Services: map[string]ProjectServiceConfiguration{"api": serviceConfig},
 		},
 	}, "production")
+	host := pairPublicationHost(t, d, &request)
 	apex := request
 	apexService := serviceConfig
 	apexService.Hostname, apexService.RunAliasParent, apexService.CertificateScope =
@@ -35,6 +40,10 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 	if _, err := d.ApplyProjectConfiguration(ctx, apex); !errors.Is(err, ErrProjectConfigurationInvalid) {
 		t.Fatal("the entire custom domain was accepted as a wildcard scope", err)
 	}
+	if _, err := d.ApplyProjectConfiguration(ctx, request); !errors.Is(err, ErrPublisherAliasWildcardBinding) {
+		t.Fatal("a dedicated publisher subtree needs wildcard DNS", err)
+	}
+	request.DNSAutomation = true
 	if _, err := d.ApplyProjectConfiguration(ctx, request); err != nil {
 		t.Fatal("reserve dedicated scope", err)
 	}
@@ -47,23 +56,14 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, team, request.ProjectKey, "production", actor, 2, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var watched []ConnectorPeerWatchVersion
 	for i, key := range []string{"first-wildcard", "second-wildcard"} {
-		replica := enrollAppliedDeployment(t, d, request, enrollment, now)
-		assignments, err := d.GetDeploymentPublisherAppAssignments(ctx, replica.lease.AccessToken, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		access := deploymentAssignmentAccess(t, d, replica, appliedEndpointAssignment(t, assignments, "api"), now)
+		access := host.access(t, d, request, true)
 		prepared, err := d.PrepareServiceRun(ctx, service.ID, access.PublisherIdentity, key, now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if prepared.CertificatePlan.Scope != parent || !slices.Equal(prepared.CertificatePlan.Identifiers, []string{"*." + parent}) ||
+		if prepared.CertificatePlan.Scope != parent || !slices.Equal(prepared.CertificatePlan.Identifiers, []string{"*." + parent, canonical}) ||
 			!strings.HasSuffix(prepared.RunHostname, "."+parent) {
 			t.Fatal("run did not receive the approved wildcard and an alias beneath it", prepared.CertificatePlan)
 		}
@@ -80,35 +80,32 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 		}
 	}
 	if changed, err := d.CompareConnectorPeerWatchVersions(ctx, watched); err != nil || len(changed) != 0 {
-		t.Fatal("enrolling a sibling changed the first publisher's policy bookmark", err)
+		t.Fatal("registering a sibling changed the first publisher's policy bookmark", err)
 	}
 	registration, key := managementRegistration(t, scope, now)
-	registration.Permissions = map[string][]string{"publish": {"api"}}
+	registration.Permissions = map[string][]string{"connect": {"api"}}
 	registration.AllDeployments, registration.DeploymentIDs = false, []string{deployment.ID}
 	credential, err := d.RegisterDeploymentCredential(ctx, registration)
 	if err != nil {
 		t.Fatal(err)
 	}
 	access := managementAccess(t, d, credential, key, now)
-	prepared, err := d.PrepareServiceRun(ctx, service.ID, access.PublisherIdentity, "narrow-credential", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prepared.CertificatePlan.Scope != serviceConfig.Hostname ||
-		!slices.Contains(prepared.CertificatePlan.Identifiers, prepared.RunHostname) ||
-		slices.Contains(prepared.CertificatePlan.Identifiers, "*."+parent) {
-		t.Fatal("a registered deployment credential gained wildcard issuance", prepared.CertificatePlan)
+	if _, err := d.PrepareServiceRun(ctx, service.ID, access.PublisherIdentity, "narrow-credential", now, ServiceRunRequest{Metadata: service.ServiceMetadata}); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("a narrow credential must not receive a wildcard or fall back to exact issuance", err)
 	}
 	other := request
 	other.ProjectKey, other.ProjectLabel = "different", "different"
 	otherService := serviceConfig
 	otherService.Hostname = "other." + parent
+	otherService.RunAliasParent = "publishers." + otherService.Hostname
+	otherService.CertificateScope = otherService.RunAliasParent
 	other.Configuration.Services = map[string]ProjectServiceConfiguration{"api": otherService}
 	if _, err := d.ApplyProjectConfiguration(ctx, other); !errors.Is(err, ErrServiceConflict) {
 		t.Fatal("another deployment claimed addresses under the wildcard", err)
 	}
 	otherCertificate := otherService
 	otherCertificate.CertificateScope = ""
+	otherCertificate.RunAliasParent = ""
 	other.Configuration.Services["api"] = otherCertificate
 	if _, err := d.ApplyProjectConfiguration(ctx, other); !errors.Is(err, ErrServiceConflict) {
 		t.Fatal("an exact address bypassed the wildcard reservation", err)

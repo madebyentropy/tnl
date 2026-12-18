@@ -16,7 +16,9 @@ from ._control import Control, ControlProject, control
 from ._deployments import (
     Client,
     Deployment,
+    Environment,
     LocalConnection,
+    LocalEnvironment,
     LocalHTTPConnection,
     LocalKubernetesConnection,
     LocalMySQLConnection,
@@ -26,6 +28,7 @@ from ._deployments import (
     connect,
     create_client,
     deployment,
+    environment,
 )
 from ._handler import handler
 from ._ingress import IngressMeasurement, ingress
@@ -38,7 +41,7 @@ from ._protocol import (
     TnlError,
 )
 from ._publish import publish
-from ._publisher import Publisher, PublisherEnrollment, publisher
+from ._publisher import Publisher, publisher
 from ._workload import configure_workload
 
 __all__ = [
@@ -51,8 +54,10 @@ __all__ = [
     "Client",
     "ExportedCertificate",
     "Deployment",
+    "Environment",
     "LocalPostgresConnection",
     "LocalConnection",
+    "LocalEnvironment",
     "LocalMySQLConnection",
     "LocalTCPConnection",
     "LocalHTTPConnection",
@@ -76,7 +81,6 @@ __all__ = [
     "Publication",
     "PathSelection",
     "Publisher",
-    "PublisherEnrollment",
     "Server",
     "ServiceCertificate",
     "ServiceCertificateSource",
@@ -87,6 +91,7 @@ __all__ = [
     "connect",
     "control",
     "deployment",
+    "environment",
     "prepare",
     "publisher",
     "publish",

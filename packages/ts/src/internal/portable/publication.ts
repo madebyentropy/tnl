@@ -1,16 +1,12 @@
 import * as z from "zod";
 import { TnlError, type TnlErrorCode } from "../../errors.js";
-import type { PathSelection } from "../path_selection.js";
-import type { TnlRatePeriod } from "../../config.gen.js";
-import type { WasmBridge, WasmPublication } from "../connector/wasm_abi.js";
+import type { WasmPublisher, WasmPublication } from "../connector/wasm_abi.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type {
   Publication,
   PublicationRun,
   NamedPublicationOptions,
-  TemporaryPublicationOptions,
 } from "../publisher/publication.js";
-import type { PublisherStorageHost } from "./storage-host.js";
 import { preserveRequestHeaders } from "./request.js";
 import { httpsOriginSchema } from "../values.js";
 import { publicationRunSchema, publisherURLSchema } from "../publication_run.js";
@@ -36,79 +32,15 @@ const optionsSchema = z.strictObject({
   onDiagnostic: z
     .custom<PublicationDiagnosticObserver>((value) => typeof value === "function")
     .exactOptional(),
-  requirePostQuantum: z.boolean().exactOptional(),
-  public: z.boolean().exactOptional(),
-  access: z
-    .union([
-      z.enum(["restricted", "anonymous"]),
-      z.strictObject({
-        mode: z.enum(["restricted", "anonymous"]).exactOptional(),
-        ip: z.array(z.string().min(1).max(64)).max(32).exactOptional(),
-      }),
-    ])
-    .exactOptional(),
-  limits: z
-    .strictObject({
-      requests: z.number().int().positive().exactOptional(),
-      concurrency: z.number().int().positive().exactOptional(),
-      rate: z
-        .strictObject({
-          requests: z.number().int().positive(),
-          per: z.custom<TnlRatePeriod>(
-            (value) =>
-              typeof value === "string" &&
-              /^(?:[0-9]+(?:\.[0-9]+)?(?:ns|us|µs|ms|s|m|h)){1,4}$/.test(value),
-          ),
-        })
-        .exactOptional(),
-    })
-    .exactOptional(),
 });
 
-export function portablePublicationOptions(
-  options: NamedPublicationOptions | TemporaryPublicationOptions,
-  named: boolean,
-) {
+export function portablePublicationOptions(options: NamedPublicationOptions) {
   const parsed = optionsSchema.safeParse(options);
-  if (
-    !parsed.success ||
-    (named &&
-      Object.keys(options).some(
-        (key) =>
-          !["targetHostname", "telemetry", "signal", "certificate", "onDiagnostic"].includes(key),
-      ))
-  )
-    throw new TnlError("sdk.configuration_invalid");
+  if (!parsed.success) throw new TnlError("sdk.configuration_invalid");
   // there is no listener hostname or native telemetry process in this host.
   if (parsed.data.targetHostname !== undefined || parsed.data.telemetry === true)
     throw new TnlError("sdk.capability_unsupported");
-  const { access, limits, requirePostQuantum, signal } = parsed.data;
-  return {
-    signal,
-    certificate: parsed.data.certificate,
-    onDiagnostic: parsed.data.onDiagnostic,
-    temporary: {
-      ...(parsed.data.public === undefined ? {} : { public: parsed.data.public }),
-      ...(requirePostQuantum === undefined ? {} : { require_post_quantum: requirePostQuantum }),
-      ...(access === undefined
-        ? {}
-        : {
-            access_mode: typeof access === "string" ? access : (access.mode ?? "restricted"),
-            ...(typeof access === "string" || access.ip === undefined ? {} : { ip: access.ip }),
-          }),
-      ...(limits === undefined
-        ? {}
-        : {
-            limits: {
-              ...(limits.requests === undefined ? {} : { total: limits.requests }),
-              ...(limits.concurrency === undefined ? {} : { concurrency: limits.concurrency }),
-              ...(limits.rate === undefined
-                ? {}
-                : { rate: { count: limits.rate.requests, per: limits.rate.per } }),
-            },
-          }),
-    },
-  };
+  return parsed.data;
 }
 
 function isPromise(value: unknown): value is PromiseLike<unknown> {
@@ -207,22 +139,12 @@ export interface PortablePublication extends Publication {
 }
 
 export async function publishPortable(options: {
-  readonly bridge: Pick<WasmBridge, "publish">;
+  readonly bridge: WasmPublisher;
   readonly selection: {
     readonly resources?: ReturnType<typeof publisherResourceSelection>;
-    readonly path_selection?: PathSelection;
-  } & (
-    | {
-        readonly project: string;
-        readonly deployment: string;
-        readonly credential: string;
-        readonly service?: string;
-        readonly temporary?: ReturnType<typeof portablePublicationOptions>["temporary"];
-      }
-    | { readonly service: string }
-  );
+    readonly service: string;
+  };
   readonly handler: FetchHandler;
-  readonly storage: PublisherStorageHost;
   readonly signal: AbortSignal;
   readonly certificate?: ServiceCertificateSource | undefined;
   readonly onDiagnostic?: PublicationDiagnosticObserver | undefined;
@@ -238,8 +160,6 @@ export async function publishPortable(options: {
   let raw: unknown;
   try {
     raw = await options.bridge.publish(JSON.stringify(options.selection), {
-      storage: options.storage,
-      controlFetch: globalThis.fetch.bind(globalThis),
       signal,
       diagnostic: publicationDiagnosticReceiver(options.onDiagnostic),
       ...(certificateSource === undefined
@@ -341,15 +261,8 @@ export async function publishPortable(options: {
     void close().catch(() => {});
   }
   const publicEndpoint = httpsOriginSchema.safeParse(raw.url);
-  const expectedPublic =
-    options.selection.service === undefined
-      ? "temporary" in options.selection
-        ? (options.selection.temporary?.public ?? true)
-        : true
-      : undefined;
   const validEndpoint =
-    (expectedPublic === undefined || raw.public === expectedPublic) &&
-    ((raw.public === true && publicEndpoint.success) || (raw.public === false && !("url" in raw)));
+    (raw.public === true && publicEndpoint.success) || (raw.public === false && !("url" in raw));
   const publication: PortablePublication = {
     ...(raw.public === true && publicEndpoint.success ? { url: publicEndpoint.data } : {}),
     get joined() {

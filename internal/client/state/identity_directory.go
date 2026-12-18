@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -220,23 +221,71 @@ func (d *PrivateDirectory) Sync(name string) error {
 }
 
 func (d *PrivateDirectory) Lock(ctx context.Context, name string) (*Lock, error) {
+	return d.lock(name, func(path string) (*Lock, error) {
+		return openLockContext(ctx, path, "publisher identity files")
+	})
+}
+
+func (d *PrivateDirectory) TryLock(name string) (*Lock, error) {
+	return d.lock(name, func(path string) (*Lock, error) {
+		return openLock(path, "publisher identity files")
+	})
+}
+
+func (d *PrivateDirectory) lock(name string, acquire func(string) (*Lock, error)) (*Lock, error) {
 	if !privateFilename(name) {
 		return nil, identityFileError(ErrPublisherStateConflict)
 	}
 	if err := d.validate(); err != nil {
 		return nil, err
 	}
-	lock, err := openLockContext(ctx, filepath.Join(d.path, name), "publisher identity files")
+	lock, err := acquire(filepath.Join(d.path, name))
 	if err == nil {
 		err = d.validate()
 	}
 	if err != nil {
 		if lock != nil {
-			_ = lock.Close()
+			err = errors.Join(err, lock.Close())
 		}
 		return nil, identityFileError(err)
 	}
 	return lock, nil
+}
+
+func (d *PrivateDirectory) Entries() ([]os.DirEntry, error) {
+	root, err := d.open()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	return entries, identityFileError(err)
+}
+
+// remove a single protected file while the caller holds its lifecycle lock.
+func (d *PrivateDirectory) Remove(name string) error {
+	if !privateFilename(name) {
+		return identityFileError(ErrPublisherStateConflict)
+	}
+	root, err := d.open()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		err = validatePrivateFile(info, false)
+	}
+	if err == nil {
+		err = root.Remove(name)
+	}
+	if err == nil {
+		err = d.syncDirectory(root)
+	}
+	return identityFileError(err)
 }
 
 func identityFileError(err error) error {

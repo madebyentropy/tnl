@@ -67,20 +67,20 @@ func TestIntegrationServicePolicyInvalidation(t *testing.T) {
 	t.Run("project", func(t *testing.T) {
 		request := controlstate.ApplyProjectConfigurationRequest{
 			TeamID: team, ActorID: actor, ProjectKey: "policy-project", ProjectLabel: "policy-project",
-			Deployment: "production", ServiceDeclarations: map[string]string{"web": "http"},
+			Deployment: "production", Via: controltest.PairHost(t, d, team, actor).Name, ServiceDeclarations: map[string]string{"web": "http"},
 			SourceFingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Now: now,
 			Configuration: controlstate.ProjectConfiguration{Settings: &controlstate.DeploymentSettings{}, Services: map[string]controlstate.ProjectServiceConfiguration{
 				"web": {Target: "localhost:3000", Public: new(true), HTTP: &config.HTTPService{Access: &config.Access{Mode: "restricted"}}},
 			}},
 		}
-		applied, err := d.ApplyProjectConfiguration(ctx, request)
+		applied, err := d.PushEnvironment(ctx, request)
 		if err != nil {
 			t.Fatal(err)
 		}
 		before := revision(applied.Services[0].ServiceID)
 		request.ExpectedRevision = applied.Revision
 		request.Configuration.Services["web"] = controlstate.ProjectServiceConfiguration{Target: "localhost:3000", Public: new(true), HTTP: &config.HTTPService{Access: &config.Access{Mode: "anonymous"}}}
-		if _, err := d.ApplyProjectConfiguration(ctx, request); err != nil {
+		if _, err := d.PushEnvironment(ctx, request); err != nil {
 			t.Fatal("project change used a retired policy function", err)
 		}
 		if revision(applied.Services[0].ServiceID) <= before {

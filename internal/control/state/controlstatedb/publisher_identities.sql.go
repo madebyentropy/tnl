@@ -165,7 +165,10 @@ func (q *Queries) GetPublisherGrant(ctx context.Context, arg GetPublisherGrantPa
 }
 
 const getPublisherKey = `-- name: GetPublisherKey :one
-SELECT id, publisher_identity_id, public_key, revision, created_at, retired_at, signing_algorithm FROM control.publisher_identity_keys WHERE id = $1 AND publisher_identity_id = $2
+SELECT k.id, k.publisher_identity_id, k.public_key, k.revision, k.created_at, k.retired_at, k.signing_algorithm FROM control.publisher_identity_keys k
+WHERE k.id = $1 AND k.publisher_identity_id = $2
+  AND NOT EXISTS (SELECT 1 FROM control.integration_publishers p
+                  WHERE p.publisher_identity_id=k.publisher_identity_id AND p.key_id<>k.id)
 `
 
 type GetPublisherKeyParams struct {
@@ -173,6 +176,7 @@ type GetPublisherKeyParams struct {
 	PublisherIdentityID string
 }
 
+// a disposable identity can use only the key in its verified registration.
 func (q *Queries) GetPublisherKey(ctx context.Context, arg GetPublisherKeyParams) (ControlPublisherIdentityKey, error) {
 	row := q.db.QueryRow(ctx, getPublisherKey, arg.ID, arg.PublisherIdentityID)
 	var i ControlPublisherIdentityKey
@@ -215,8 +219,8 @@ func (q *Queries) InsertPublisherAccess(ctx context.Context, arg InsertPublisher
 }
 
 const insertPublisherAllocation = `-- name: InsertPublisherAllocation :exec
-INSERT INTO control.publisher_namespace_allocations(service_id, publisher_identity_id, publisher_grant_id, invocation_id, deployment_id, required_temporary_approval, requested_expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO control.publisher_namespace_allocations(service_id, publisher_identity_id, publisher_grant_id, invocation_id, required_temporary_approval, requested_expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertPublisherAllocationParams struct {
@@ -224,7 +228,6 @@ type InsertPublisherAllocationParams struct {
 	PublisherIdentityID       string
 	PublisherGrantID          string
 	InvocationID              string
-	DeploymentID              pgtype.Text
 	RequiredTemporaryApproval string
 	RequestedExpiresAt        pgtype.Timestamptz
 }
@@ -235,7 +238,6 @@ func (q *Queries) InsertPublisherAllocation(ctx context.Context, arg InsertPubli
 		arg.PublisherIdentityID,
 		arg.PublisherGrantID,
 		arg.InvocationID,
-		arg.DeploymentID,
 		arg.RequiredTemporaryApproval,
 		arg.RequestedExpiresAt,
 	)
@@ -610,6 +612,8 @@ SELECT EXISTS (
            (g.kind = 'service' AND EXISTS(
                SELECT 1 FROM control.publisher_service_permission(p.id,g.id,s.id,$3))) OR
            (g.kind = 'namespace' AND p.kind <> 'guest' AND d.state = 'ready' AND d.released_at IS NULL
+            AND NOT EXISTS(SELECT 1 FROM control.publisher_grants registered
+                WHERE registered.publisher_identity_id=p.id AND registered.kind='deployment_credential')
             AND (d.kind = 'managed' OR d.team_id = p.team_id)))
 )::boolean
 `
@@ -627,6 +631,26 @@ func (q *Queries) PublisherScopeAvailable(ctx context.Context, arg PublisherScop
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const publisherServiceOwner = `-- name: PublisherServiceOwner :one
+SELECT EXISTS(SELECT 1 FROM control.applied_project_services
+              WHERE service_id=$1::text AND deployment_id IS NOT NULL) AS environment,
+       EXISTS(SELECT 1 FROM control.publisher_namespace_allocations
+              WHERE service_id=$1::text) AS allocation
+`
+
+type PublisherServiceOwnerRow struct {
+	Environment bool
+	Allocation  bool
+}
+
+// staging a remote target does not open it to independent enrollment.
+func (q *Queries) PublisherServiceOwner(ctx context.Context, serviceID string) (PublisherServiceOwnerRow, error) {
+	row := q.db.QueryRow(ctx, publisherServiceOwner, serviceID)
+	var i PublisherServiceOwnerRow
+	err := row.Scan(&i.Environment, &i.Allocation)
+	return i, err
 }
 
 const readPublisherGrant = `-- name: ReadPublisherGrant :one

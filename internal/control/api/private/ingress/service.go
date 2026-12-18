@@ -19,10 +19,12 @@ import (
 )
 
 type service struct {
-	store         Store
-	leaseDuration time.Duration
-	now           func() time.Time
-	report        func(error)
+	dispatchPublisher func(context.Context, controlstate.PublisherDemand) error
+	acceptingNewWork  func() bool
+	store             Store
+	leaseDuration     time.Duration
+	now               func() time.Time
+	report            func(error)
 }
 
 func newService(config DirectConfig) (*service, error) {
@@ -36,6 +38,7 @@ func newService(config DirectConfig) (*service, error) {
 		config.Report = func(err error) { operatorlog.Report("serve ingress API", failure.ServerAPIInternal, "", err) }
 	}
 	return &service{
+		dispatchPublisher: config.DispatchPublisher, acceptingNewWork: config.AcceptingNewWork,
 		store: config.Store, leaseDuration: config.LeaseDuration,
 		now: config.Now, report: config.Report,
 	}, nil

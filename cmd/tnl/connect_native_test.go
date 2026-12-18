@@ -50,27 +50,43 @@ func TestNativeHTTPOutputQualifiesURLAndLocalListener(t *testing.T) {
 }
 
 func TestNativeMySQLGivesSeparateDialAndTrustSettings(t *testing.T) {
-	profile := connector.Profile{Protocol: config.ProtocolMySQL, Hostname: "orders.example", ServerCAFile: "/path with spaces/roots.pem"}
+	profile := connector.Profile{Protocol: config.ProtocolMySQL, Hostname: "orders.example", Host: "127.0.0.1", Port: 13306, ServerCAFile: "/path with spaces/roots.pem"}
 	var output bytes.Buffer
 	if err := writeNativeConnection(&output, profile, statusOutputHuman, "127.0.0.1:13306", ""); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Join(strings.Fields(output.String()), " ")
-	for _, want := range []string{"Listening on 127.0.0.1:13306. Ctrl+C to stop.", "Dial the listener with the SDK mysql2 connection factory", "Verify TLS hostname orders.example", "Server CA /path with spaces/roots.pem"} {
+	for _, want := range []string{"Listening on 127.0.0.1:13306. Ctrl+C to stop.", "Dial the listener with the SDK mysql2 connection factory", "Host 127.0.0.1", "Port 13306", "SSL mode VERIFY_IDENTITY", "Verify TLS hostname orders.example", "Server CA /path with spaces/roots.pem"} {
 		if !strings.Contains(lines, want) {
 			t.Fatalf("missing %q in:\n%s", want, &output)
 		}
 	}
 }
 
+func TestDatabaseSingleHostOutput(t *testing.T) {
+	for _, protocol := range []config.ProtocolName{config.ProtocolPostgres, config.ProtocolMySQL} {
+		p := connector.Profile{Protocol: protocol, Host: "127.0.0.1", Port: 14567, Hostname: "orders.production.example.test",
+			ConnectorHostname: "127-orders.production.example.test", ServerCAFile: "/system/ca.pem"}
+		var out bytes.Buffer
+		if err := writeNativeConnection(&out, p, statusOutputHuman, "127.0.0.1:14567", ""); err != nil {
+			t.Fatal(err)
+		}
+		line := strings.Join(strings.Fields(out.String()), " ")
+		if !strings.Contains(line, "Host "+p.ConnectorHostname+" Port 14567 SSL mode") || strings.Contains(line, "Host address") || strings.Contains(line, "Verify TLS hostname") {
+			t.Fatal("a single-host client still needs an override", line)
+		}
+	}
+}
+
 func TestInstalledConnectorKeepsLongCommandAndRunsInBackground(t *testing.T) {
 	uri := "postgresql://orders.production.example.test:15432/?channel_binding=disable&gssencmode=disable&hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=system"
-	profile := connector.Profile{Protocol: config.ProtocolPostgres, Command: []string{"psql", uri}, TLS: "PostgreSQL SSLRequest; verify-full; system roots"}
+	profile := connector.Profile{Protocol: config.ProtocolPostgres, Hostname: "orders.production.example.test", Host: "127.0.0.1", Port: 15432, Command: []string{"psql", uri}, TLS: "PostgreSQL SSLRequest; verify-full; system roots"}
 	var out bytes.Buffer
 	if err := writeConnectorReady(&out, profile, statusOutputHuman, "127.0.0.1:15432", "", true); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != "psql '"+uri+"'\nListening on 127.0.0.1:15432. Installed; running in the background.\n" {
+	if !strings.HasPrefix(out.String(), "psql '"+uri+"'\nListening on 127.0.0.1:15432. Installed; running in the background.\n") ||
+		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "Host orders.production.example.test Host address 127.0.0.1 Port 15432 SSL mode verify-full Root CA system GSS encryption disable Channel binding disable") {
 		t.Fatal("installed profile lost its client command, TLS settings, or lifetime", out.String())
 	}
 }

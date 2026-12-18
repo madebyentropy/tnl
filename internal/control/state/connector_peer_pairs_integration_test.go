@@ -649,7 +649,8 @@ func TestIntegrationConnectorPeerPairWorkloadCredentialAndSelectedService(t *tes
 	api.Target = "http://api.internal:3000"
 	api.HTTP = &config.HTTPService{Access: &config.Access{Mode: "restricted", IP: []string{"192.0.2.0/24"}}}
 	r.Configuration.Services["api"] = api
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,18 +663,27 @@ func TestIntegrationConnectorPeerPairWorkloadCredentialAndSelectedService(t *tes
 	if serviceID == "" {
 		t.Fatal("no applied api service")
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
+	registration, signingKey := testPublisherProof(t, host.installation, host.integration.ID, "workload", now)
+	register := func(at time.Time) IntegrationPublisher {
+		t.Helper()
+		registration.VerifiedAt, registration.ExpiresAt = at, at.Add(2*time.Minute)
+		p, err := d.RegisterIntegrationPublisher(ctx, registration, at)
+		if err != nil || len(p.Assignments) != 1 {
+			t.Fatal("renew workload publisher", err)
+		}
+		return p
+	}
+	access := integrationPublisherAccess(t, d, register(now), 0, signingKey, now)
+	env, err := d.AssignedEnvironment(ctx, access.Token, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
 	var assignment DeploymentPublisherServiceAssignment
-	for _, candidate := range replica.assignments.Services {
+	for _, candidate := range env.Services {
 		if candidate.ServiceID == serviceID {
 			assignment = candidate
 		}
 	}
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
 	prep, err := d.PrepareServiceRun(ctx, serviceID, access.PublisherIdentity, "peer-pair", now,
 		ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, PublisherPool: true, TrustRevision: assignment.TrustRevision}})
 	if err != nil {
@@ -784,9 +794,6 @@ func TestIntegrationConnectorPeerPairWorkloadCredentialAndSelectedService(t *tes
 	}
 	pair = limited
 	report.BindingExpiresAt = limitedUntil
-	if _, err := d.pool.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=NULL WHERE id=$1`, access.PublisherIdentity.GrantID); err != nil {
-		t.Fatal(err)
-	}
 	for _, lease := range leases {
 		if _, err := d.RenewRelay(ctx, RelayRenewal{RelayLeaseIdentity: lease.RelayLeaseIdentity}, now.Add(9*time.Second), time.Hour); err != nil {
 			t.Fatal("relay lease did not renew independently of the pair", err)
@@ -797,6 +804,7 @@ func TestIntegrationConnectorPeerPairWorkloadCredentialAndSelectedService(t *tes
 	if _, err := d.PrepareConnectorPeerPair(ctx, bad, now); !errors.Is(err, ErrWorkloadDenied) {
 		t.Fatal("wrong workload credential recovered pair", err)
 	}
+	register(now.Add(30 * time.Second))
 	if _, err := d.HeartbeatServiceRun(ctx, serviceID, run.RunID, run.Token, now.Add(30*time.Second), ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 0}); err != nil {
 		t.Fatal(err)
 	}
@@ -824,6 +832,7 @@ func TestIntegrationConnectorPeerPairWorkloadCredentialAndSelectedService(t *tes
 	if !firstRenewal.PublisherPreparedUntil.Equal(report.BindingExpiresAt) {
 		t.Fatal("pair renewal advanced the publisher's old installation report")
 	}
+	register(now.Add(60 * time.Second))
 	if _, err := d.HeartbeatServiceRun(ctx, serviceID, run.RunID, run.Token, now.Add(60*time.Second), ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 0}); err != nil {
 		t.Fatal(err)
 	}
@@ -864,11 +873,12 @@ func TestIntegrationConnectorPeerPairWorkloadCredentialAndSelectedService(t *tes
 	if afterRetry := connectorPairSavedAuthority(t, d, pair.ID); !bytes.Equal(beforeRetry, afterRetry) {
 		t.Fatal("rejected workload or pair rollback changed stored authority")
 	}
+	renewedPublisher := register(now.Add(90 * time.Second))
 	heartbeat, err := d.HeartbeatServiceRun(ctx, serviceID, run.RunID, run.Token, now.Add(90*time.Second), ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !heartbeat.ExpiresAt.Equal(now.Add(135*time.Second)) || !heartbeat.ServingUntil.Equal(now.Add(90*time.Second+servingAllowance)) {
+	if !heartbeat.ExpiresAt.Equal(now.Add(135*time.Second)) || !heartbeat.ServingUntil.Equal(renewedPublisher.ExpiresAt) {
 		t.Fatal("publisher heartbeat coupled liveness to workload pair serving authority")
 	}
 	if workload, err = d.RenewWorkloadSession(ctx, workload.ID, workload.Credential, signWorkloadRenewal(workload, private), now.Add(93*time.Second)); err != nil {

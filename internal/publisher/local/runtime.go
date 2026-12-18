@@ -39,7 +39,6 @@ type Options struct {
 	Telemetry         *clienttelemetry.Collector
 	Directory         string
 	StateDir          string
-	Publications      bool
 	Snapshot          io.Reader
 	TargetResolver    target.TargetResolver
 	AttachPublication func(context.Context, publisherapp.Service, *publisherservice.RunConfig) error
@@ -75,21 +74,18 @@ func ResolveProject(ctx context.Context, options Options) (selected clientprojec
 	if err != nil {
 		return clientproject.Project{}, "", err
 	}
-	if options.Publications {
+	if options.sdkPublisher != nil {
 		if options.Snapshot != nil {
 			return clientproject.Project{}, "", errors.New("configuration-free publication cannot select a project snapshot")
 		}
-		// captured deployment authority arrives only through private invocation
-		// IPC. a separate journal coexists with configured local apps.
+		// the paired app publisher already owns its assignment. keep its private
+		// journal separate from the checkout's configured local apps.
 		runtime, err := publisherprotocol.RuntimeDir(root)
 		if err != nil {
 			return clientproject.Project{}, "", err
 		}
 		digest := sha256.Sum256([]byte(directory))
 		name := "publications-" + hex.EncodeToString(digest[:12])
-		if options.sdkPublisher != nil {
-			name = "sdk-publisher-" + options.sdkPublisher.instance
-		}
 		owner := filepath.Join(runtime, name)
 		if err := os.Mkdir(owner, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return clientproject.Project{}, "", err
@@ -101,7 +97,7 @@ func ResolveProject(ctx context.Context, options Options) (selected clientprojec
 		if err := clientstate.ValidatePrivateFile(info, true); err != nil {
 			return clientproject.Project{}, "", err
 		}
-		state, err := clientstate.Open(ctx, root)
+		state, err := options.openState(ctx, root)
 		if err != nil {
 			return clientproject.Project{}, "", err
 		}
@@ -258,7 +254,7 @@ func OwnerEndpoint(ctx context.Context, options Options) (publisherprotocol.Endp
 }
 
 func Endpoint(ctx context.Context, options Options, service, invocationID string) (publisherprotocol.Endpoint, error) {
-	if options.Publications && (service != "" || invocationID == "") {
+	if options.sdkPublisher != nil && (service != "" || invocationID == "") {
 		return publisherprotocol.Endpoint{}, errors.New("configuration-free publication requires an invocation")
 	}
 	project, root, err := ResolveProject(ctx, options)
@@ -353,6 +349,13 @@ func (a *appRuntime) beginPreparation(ctx context.Context, name string) (func(),
 	}
 }
 
+func (o Options) openState(ctx context.Context, root string) (*clientstate.Database, error) {
+	if o.sdkPublisher != nil {
+		return clientstate.OpenWithOptions(ctx, root, clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
+	}
+	return clientstate.Open(ctx, root)
+}
+
 func Serve(ctx context.Context, options Options) (result error) {
 	ctx, finishStartup := observability.ClientOperation(ctx, "native.app.startup")
 	defer func() { finishStartup(result) }()
@@ -385,7 +388,7 @@ func Serve(ctx context.Context, options Options) (result error) {
 	if err != nil {
 		return err
 	}
-	state, err := clientstate.Open(ctx, root)
+	state, err := options.openState(ctx, root)
 	if err != nil {
 		return err
 	}

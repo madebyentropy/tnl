@@ -13,7 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 )
 
-// publisher assignments and acknowledgements use this deployment's saved facts,
+// publisher assignments use this deployment's saved facts,
 // not another deployment's targets or the project's apply revision.
 type deploymentConfiguration struct {
 	Namespace string                                 `json:"namespace"`
@@ -64,14 +64,30 @@ func (d *Database) writeDeploymentConfiguration(ctx context.Context, tx pgx.Tx, 
 		}
 		row.Revision++
 	}
-	_, err = tx.Exec(ctx, `UPDATE control.applied_project_services SET desired_revision=$2 WHERE deployment_id=$1`, row.ID, row.Revision)
+	return saveBindingRevisions(ctx, tx, row.ID, row.Revision, snapshot.Services)
+}
+
+// publish the listener owner with the same revision as the encrypted target.
+// a repeated push can supply missing ownership after an older control wrote
+// the environment, without advancing either configuration revision.
+func saveBindingRevisions(ctx context.Context, tx pgx.Tx, id string, revision int64, services map[string]ProjectServiceConfiguration) error {
+	var apps []string
+	for name, binding := range services {
+		if binding.Protocol == "http" && binding.Target == "app" && binding.TargetDiscovery == nil {
+			apps = append(apps, name)
+		}
+	}
+	_, err := tx.Exec(ctx, `UPDATE control.applied_project_services SET desired_revision=$2,
+		app_revision=CASE WHEN service=ANY($3::text[]) THEN $2::bigint END
+		WHERE deployment_id=$1 AND (desired_revision<>$2 OR
+			app_revision IS DISTINCT FROM CASE WHEN service=ANY($3::text[]) THEN $2::bigint END)`, id, revision, apps)
 	return err
 }
 
 func (d *Database) openDeploymentConfiguration(row controlstatedb.ControlDeployment) (deploymentConfiguration, error) {
 	var c deploymentConfiguration
 	if row.Revision < 1 || !row.StorageKeyID.Valid {
-		return c, ErrDeploymentPublisher
+		return c, fmt.Errorf("missing saved deployment configuration")
 	}
 	data, _, err := d.storageKey.Open(row.StorageKeyID.String, deploymentConfigurationContext(row.ID), row.ConfigurationCiphertext)
 	if err != nil {

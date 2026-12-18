@@ -30,7 +30,7 @@ func localProject(t *testing.T, protocol, binding string) string {
 	t.Setenv("TNL_CONFIG", "")
 	root := t.TempDir()
 	for name, content := range map[string]string{
-		"tnl.json":     `{"version":1,"tnl":{"services":{"db":{"protocol":"` + protocol + `"}},"deployments":{"local":{"targets":{"db":` + binding + `}}}}}`,
+		"tnl.json":     `{"version":1,"tnl":{"environments":{"local":{"services":{"db":{"` + protocol + `":` + binding + `}}}}}}`,
 		"compose.yaml": "services: {}\n",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
@@ -41,7 +41,7 @@ func localProject(t *testing.T, protocol, binding string) string {
 }
 
 func TestConnectLocalComposeWithoutControlState(t *testing.T) {
-	root := localProject(t, "postgres", `{"type":"compose","service":"postgres","port":5432}`)
+	root := localProject(t, "postgres", `{"compose":"postgres","port":5432}`)
 	state := filepath.Join(t.TempDir(), "absent-client-state")
 	t.Setenv("TNL_STATE_DIR", state)
 	t.Setenv("TNL_SERVER", "https://unreachable.invalid")
@@ -87,14 +87,14 @@ func TestConnectLocalProtocolTargets(t *testing.T) {
 		tls                          bool
 	}{
 		{"http address", `{"address":"127.0.0.1:3000"}`, "http", "http://127.0.0.1:3000", false},
-		{"public http address", `{"address":"127.0.0.1:3000","public":true,"http":{"access":"anonymous"}}`, "http", "http://127.0.0.1:3000", false},
-		{"http compose tls", `{"type":"compose","service":"web","port":443,"tls":{"hostname":"web.local"}}`, "http", "https://web.local:15443", true},
+		{"public http address", `{"address":"127.0.0.1:3000","access":"anonymous"},"public":true`, "http", "http://127.0.0.1:3000", false},
+		{"http compose tls", `{"compose":"web","port":443,"tls":{"hostname":"web.local"}}`, "http", "https://web.local:15443", true},
 		{"tcp address", `{"address":6379}`, "tcp", "", false},
 		{"tcp tls", `{"address":"127.0.0.1:6379","tls":{"hostname":"redis.local"}}`, "tcp", "", true},
-		{"mysql docker", `{"type":"docker","container":"db","port":3306}`, "mysql", "", false},
+		{"mysql docker", `{"docker":"db","port":3306}`, "mysql", "", false},
 		{"mysql tls", `{"address":"localhost:3306","tls":{}}`, "mysql", "", true},
-		{"postgres compose", `{"type":"compose","service":"db","port":5432}`, "postgres", "", false},
-		{"public postgres compose", `{"type":"compose","service":"db","port":5432,"public":true}`, "postgres", "", false},
+		{"postgres compose", `{"compose":"db","port":5432}`, "postgres", "", false},
+		{"public postgres compose", `{"compose":"db","port":5432},"public":true`, "postgres", "", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := localProject(t, test.protocol, test.service)
@@ -213,7 +213,7 @@ func TestConnectLocalResolvesLocalhostWithoutDNS(t *testing.T) {
 }
 
 func TestConnectLocalNeverFallsBackFromInvalidDiscovery(t *testing.T) {
-	root := localProject(t, "postgres", `{"type":"compose","service":"postgres","port":5432}`)
+	root := localProject(t, "postgres", `{"compose":"postgres","port":5432}`)
 	for _, address := range []string{"db.internal:5432", "192.0.2.1:5432", "0.0.0.0:5432", "127.0.0.1:0", "[::1%lo0]:5432", "not-an-address"} {
 		t.Run(address, func(t *testing.T) {
 			resolver := localResolverFunc(func(context.Context, clientproject.Project, string) (string, string, error) {
@@ -236,13 +236,13 @@ func TestConnectLocalNeverFallsBackFromInvalidDiscovery(t *testing.T) {
 
 func TestConnectLocalRejectsRemoteAndProtocolSelections(t *testing.T) {
 	for _, service := range []struct{ protocol, binding string }{
-		{"postgres", `{"type":"rds","region":"us-east-1","instance":"orders"}`},
+		{"postgres", `{"region":"us-east-1","rds_instance":"orders"}`},
 		{"postgres", `{"address":"db.internal:5432"}`},
 		{"mysql", `{"address":"192.0.2.1:3306"}`},
 		{"tcp", `{"address":"0.0.0.0:6379"}`},
 		{"http", `{"address":"https://remote.invalid:3000","tls":{}}`},
 		{"kubernetes", `{"address":"https://remote.invalid:6443","tls":{}}`},
-		{"http", `{"type":"app","public_url":{}}`},
+		{"http", `{"app":true}`},
 	} {
 		root := localProject(t, service.protocol, service.binding)
 		if _, err := ConnectLocal(t.Context(), root, "db", "postgres", nil); err == nil {

@@ -85,7 +85,7 @@ func TestIntegrationPublisherRenewalConfirmsOnlyCurrentPolicy(t *testing.T) {
 func TestIntegrationPublisherRenewalCannotExtendRegisteredKeyParent(t *testing.T) {
 	f := newDeploymentConnectFixture(t)
 	ctx := t.Context()
-	r, _ := managementRegistration(t, f.setup.DeploymentScope, f.now)
+	r, _ := managementRegistration(t, f.setup, f.now)
 	r.Permissions = map[string][]string{"connect": {"db"}}
 	if _, err := f.d.RegisterDeploymentCredential(ctx, r); err != nil {
 		t.Fatal(err)

@@ -180,8 +180,9 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 		}
 		configuration.Services[name] = service
 	}
+	pair, publisher := pairedRuntime(t, f)
 	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{
-		Deployment: deployment, ServiceDeclarations: declarations, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: configuration,
+		Deployment: deployment, Via: &pair.Name, ServiceDeclarations: declarations, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: configuration,
 	})
 	if err != nil || applied.Deployments == nil || len(*applied.Deployments) != 1 {
 		t.Fatal("apply portable SDK fixture services", err)
@@ -198,7 +199,7 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 	}
 	// publisher sockets use real relay addresses. only connectors use the fault
 	// proxies in the descriptor; a fault cannot replace the native publication.
-	startWorkloadPublishers(t, f, deployment, "wss")
+	startWorkloadPublisher(t, f, publisher, "wss")
 	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

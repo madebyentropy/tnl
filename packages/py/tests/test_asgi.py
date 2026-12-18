@@ -19,7 +19,6 @@ from tnl._asgi import start_publication
 from tnl._native import NativeRuntime
 from tnl._protocol import Endpoint, InvalidResponse, NativeUnavailable, parse_status
 
-_publisher = "pub_" + "A" * 22
 _public_url = "https://eph-aaaaaaaaaaaaaaaaaaaaaaaaaa.member.example.test"
 
 
@@ -39,7 +38,6 @@ class FakeNative(NativeRuntime):
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         self.events.append("endpoint")
@@ -56,7 +54,8 @@ class FakeNative(NativeRuntime):
             assert payload is not None
             self.events.append("register")
             self.target = str(payload["target"])
-            assert payload.get("publisher_identity_id", _publisher) == _publisher
+            assert "publisher_identity_id" not in payload
+            assert "publisher_credential_file" not in payload
             assert "enrollment_key" not in payload
             self.registration = {
                 "version": 1,
@@ -238,6 +237,9 @@ def test_invocation_status_matches_the_exact_native_tunnel() -> None:
         {**publication, "service_id": "url_" + "A" * 22},
         {**publication, "service_run_id": "wrong-run"},
         {**publication, "publish_run_number": 2},
+        {**publication, "run_hostname": "p-abcdefghijklm.example.test"},
+        {**publication, "run_hostname": "p-abcdefghijk1.example.test"},
+        {**publication, "run_hostname": "p-abcdefghijkl"},
         {**publication, "run_hostname": "r-aaaaaaaaaaaaaaaaaaaaaaaaaa.example.test"},
         {**publication, "public_url_id": "url_" + "A" * 22},
     ):
@@ -262,7 +264,7 @@ def test_invocation_status_matches_the_exact_native_tunnel() -> None:
         )
 
 
-def test_default_selection_omits_credentials_and_explicit_file_is_sent_only_to_native(
+def test_temporary_publication_omits_credentials_and_preserves_visitor_tls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def scenario() -> None:
@@ -280,29 +282,15 @@ def test_default_selection_omits_credentials_and_explicit_file_is_sent_only_to_n
             assert "publisher_identity_id" not in tunnel._payload
         async with await start_publication(
             tnl.handler(endpoint),
-            publisher_credential_file="/private/publisher.json",
             require_post_quantum=True,
             telemetry=False,
         ) as tunnel:
             assert tunnel._payload["require_post_quantum"] is True
             assert tunnel._payload["telemetry_disabled"] is True
-            assert tunnel._payload["publisher_credential_file"] == "/private/publisher.json"
-            assert "publisher_identity_id" not in tunnel._payload
-            assert "/private/publisher.json" not in repr(tunnel)
-            assert "/private/publisher.json" not in repr(native.snapshot())
         async with await start_publication(
             tnl.handler(endpoint), require_post_quantum=False
         ) as tunnel:
             assert tunnel._payload["require_post_quantum"] is False
-        monkeypatch.setenv("TNL_PUBLISHER_CREDENTIAL_FILE", "/private/deployed.json")
-        async with await start_publication(tnl.handler(endpoint)) as tunnel:
-            assert tunnel._payload["publisher_credential_file"] == "/private/deployed.json"
-            assert "publisher_credential_file" not in repr(native.snapshot())
-        async with await start_publication(
-            tnl.handler(endpoint), publisher_identity_id=_publisher
-        ) as tunnel:
-            assert tunnel._payload["publisher_identity_id"] == _publisher
-            assert "publisher_credential_file" not in tunnel._payload
 
     asyncio.run(scenario())
 
@@ -362,7 +350,10 @@ def test_asgi_default_and_explicit_telemetry_choices_survive_owner_replacement(
     asyncio.run(scenario())
 
 
-def test_invalid_explicit_selection_never_starts_native(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "key", ["TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"]
+)
+def test_retired_credentials_never_start_native(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
     async def scenario() -> None:
         native = FakeNative([])
         monkeypatch.setattr(_asgi, "_native", native)
@@ -371,16 +362,10 @@ def test_invalid_explicit_selection_never_starts_native(monkeypatch: pytest.Monk
             return PlainTextResponse("app")
 
         app = tnl.handler(endpoint)
-        with pytest.raises(
-            tnl.TnlError, match="publisher_credential_file must be an absolute path"
-        ):
-            async with await start_publication(app, publisher_credential_file="relative/file"):
-                pytest.fail("invalid file was accepted")
-        with pytest.raises(tnl.TnlError, match="select a publisher file or publisher ID"):
-            async with await start_publication(
-                app, publisher_credential_file="/private/file", publisher_identity_id=_publisher
-            ):
-                pytest.fail("conflicting selectors were accepted")
+        monkeypatch.setenv(key, "private-detail")
+        with pytest.raises(tnl.TnlError, match=f"unset {key}") as failure:
+            await start_publication(app)
+        assert "private-detail" not in str(failure.value)
         assert native.starts == 0
 
     asyncio.run(scenario())
@@ -417,12 +402,10 @@ def test_lifespan_precedes_registration_and_close_joins_websockets(
 
         async with await start_publication(
             app,
-            publisher_identity_id=_publisher,
             access="anonymous",
             limits=tnl.Limits(requests=7, concurrency=2, rate=tnl.RateLimit(requests=3, per="1s")),
         ) as tunnel:
             assert tunnel.url == _public_url
-            assert tunnel._payload["publisher_identity_id"] == _publisher
             assert tunnel._payload["limits"] == {
                 "total": 7,
                 "concurrency": 2,
@@ -470,7 +453,7 @@ def test_invocation_reconnects_if_native_owner_is_replaced(
                         await send({"type": "lifespan.shutdown.complete"})
                         return
 
-        async with await start_publication(app, publisher_identity_id=_publisher) as tunnel:
+        async with await start_publication(app) as tunnel:
             native.fail_status = True
             async with asyncio.timeout(2):
                 await replaced.wait()
@@ -503,9 +486,7 @@ def test_close_joins_an_inflight_replacement_acknowledgement(
         async def endpoint(request: Request) -> PlainTextResponse:
             return PlainTextResponse("app")
 
-        async with await start_publication(
-            tnl.handler(endpoint), publisher_identity_id=_publisher
-        ) as tunnel:
+        async with await start_publication(tnl.handler(endpoint)) as tunnel:
             native.fail_status = True
             await asyncio.wait_for(registering.wait(), 2)
             closing = asyncio.create_task(tunnel.aclose())
@@ -534,7 +515,7 @@ def test_listener_exit_stops_reporting_a_routable_app(monkeypatch: pytest.Monkey
                         await send({"type": "lifespan.shutdown.complete"})
                         return
 
-        async with await start_publication(app, publisher_identity_id=_publisher) as tunnel:
+        async with await start_publication(app) as tunnel:
             tunnel._server.should_exit = True
             await asyncio.wait_for(tunnel._serve_task, 2)
             with pytest.raises(tnl.TnlError, match="ASGI listener stopped") as caught:
@@ -599,7 +580,7 @@ def test_asgi_setup_preserves_publication_and_cleanup_failures(
 
     async def scenario() -> None:
         with pytest.raises(ExceptionGroup) as caught:
-            async with await start_publication(app, publisher_identity_id=_publisher):
+            async with await start_publication(app):
                 pytest.fail("publication failure was accepted")
         codes = [error.code for error in caught.value.exceptions if isinstance(error, tnl.TnlError)]
         assert codes == ["sdk.publication_failed", "sdk.request_rejected"]

@@ -1,5 +1,12 @@
-import { control, createPublisherEnrollment } from "@madebyentropy/tnl/control";
-import { INVITATION_PATH, READY_HEADER, credentialRequest, enrollmentKey } from "../enrollment.ts";
+import {
+  INVITATION_PATH,
+  READY_HEADER,
+  credentialRequest,
+  hostEvidence,
+  hostingConfig,
+} from "../enrollment.ts";
+import { httpsOriginSchema } from "../peers/host.ts";
+import { STARTUP_MS, turnLength } from "../policy.ts";
 import { readJSON } from "../release.ts";
 import {
   HTTPFailure,
@@ -7,16 +14,37 @@ import {
   PEER_DISCOVERY_MS,
   request as sendRequest,
   retryOnce,
+  requireStatus,
 } from "../network.ts";
-import {
-  deploymentCredential,
-  HOSTING_SERVICE,
-  type DeploymentBindings,
-} from "./deployment-credential.ts";
 
-export type CredentialBindings = DeploymentBindings & {
+export type CredentialBindings = {
   START_HOST: string;
+  SITE_ORIGIN: string;
+  CONTROL_URL: string;
+  PROJECT?: string;
+  INSTALLATION_REFERENCE?: string;
+  AUTHORIZER_ORIGIN?: string;
+  AUTHORIZER_TOKEN?: string;
 };
+
+export function hosting(env: CredentialBindings) {
+  const config = hostingConfig.safeParse({
+    controlURL: env.CONTROL_URL,
+    project: env.PROJECT,
+    reference: env.INSTALLATION_REFERENCE,
+    siteOrigin: env.SITE_ORIGIN,
+    startHost: env.START_HOST,
+  });
+  const backend = httpsOriginSchema.safeParse(env.AUTHORIZER_ORIGIN);
+  if (
+    !config.success ||
+    !backend.success ||
+    !env.AUTHORIZER_TOKEN ||
+    !/^[A-Za-z0-9_-]{32,128}$/.test(env.AUTHORIZER_TOKEN)
+  )
+    return;
+  return { config: config.data, backend: backend.data, token: env.AUTHORIZER_TOKEN };
+}
 
 export async function credentials(
   request: Request,
@@ -28,6 +56,7 @@ export async function credentials(
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
   if (
     request.method !== "POST" ||
+    (origin !== env.SITE_ORIGIN && origin !== `https://${env.START_HOST}`) ||
     request.headers.get("Origin") !== origin ||
     request.headers.get("Content-Type") !== "application/json"
   ) {
@@ -36,13 +65,13 @@ export async function credentials(
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(PEER_DISCOVERY_MS + 8_000)]);
   const bodyDeadline = AbortSignal.any([signal, AbortSignal.timeout(3_000)]);
   const body = credentialRequest.safeParse(
-    await readJSON(new Response(request.body), 1024, bodyDeadline).catch(() => undefined),
+    await readJSON(new Response(request.body), 20_480, bodyDeadline).catch(() => undefined),
   );
   if (!body.success || body.data.releaseID !== releaseID) {
     return new Response(null, { status: 400, headers });
   }
-  const deployment = deploymentCredential(env);
-  if (!deployment) {
+  const host = hosting(env);
+  if (!host) {
     return new Response(null, { status: 503, headers });
   }
   try {
@@ -50,12 +79,12 @@ export async function credentials(
       return new Response(null, { status: 403, headers });
     // the donor confirms its own invitation. only the separate restart origin
     // may seed an empty site without a donor.
-    if (body.data.bootstrap) {
+    if (!body.data.renewal && body.data.bootstrap) {
       const check = await peers(signal);
       await check.body?.cancel();
       if (!noReachableHost(check))
         return new Response(null, { status: check.status === 503 ? 503 : 403, headers });
-    } else {
+    } else if (!body.data.renewal && !body.data.bootstrap) {
       const url = new URL(INVITATION_PATH, body.data.inviter);
       const confirmed = await retryOnce(signal, async () => {
         const attempt = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
@@ -80,22 +109,26 @@ export async function credentials(
       });
       if (!confirmed) return new Response(null, { status: 403, headers });
     }
-    const result = await createPublisherEnrollment({
-      client: control({
-        baseUrl: deployment.controlURL,
-        auth: await deployment.accessToken(signal),
+    // the paired host admits one signed key per invitation. renewals can
+    // only use that key and the original turn deadline, even after donor exit.
+    const result = await sendRequest(new URL("/authorize", host.backend), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${host.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...body.data,
+        origin,
+        durationMS: STARTUP_MS + turnLength(body.data.bootstrap),
       }),
-      path: { project_key: deployment.projectKey, deployment: deployment.deploymentID },
-      query: { team_id: deployment.teamID },
-      headers: { "Idempotency-Key": body.data.requestID },
-      body: { services: [HOSTING_SERVICE], max_members: 1, expires_in: 180 },
-      cache: "no-store",
-      redirect: "manual",
       signal,
     });
-    if (result.response?.status !== 201 || result.data?.deployment_id !== deployment.deploymentID)
-      return new Response(null, { status: 503, headers });
-    return Response.json(enrollmentKey.parse(result.data?.enrollment_key), { headers });
+    if (result.status === 403) {
+      await result.body?.cancel();
+      return new Response(null, { status: 403, headers });
+    }
+    const evidence = hostEvidence.parse(
+      await readJSON(await requireStatus(result), 16_384, signal),
+    );
+    return Response.json(evidence, { headers });
   } catch {
     return new Response(null, { status: 503, headers });
   }

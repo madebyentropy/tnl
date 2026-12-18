@@ -66,6 +66,8 @@ func (c *PeerCleanup) Err() error {
 type StreamHeaderError struct {
 	Kind string
 	Err  error
+	// no forwarding header bytes arrived, even if a capability probe completed.
+	BeforeHeader bool
 }
 
 func (e *StreamHeaderError) Error() string {
@@ -420,6 +422,7 @@ func (s *Session) AcceptDispatchedServiceForwardingStream(ctx context.Context, d
 
 func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxsession.Stream) (*IncomingServiceForwardingStream, error) {
 	prefix, err := readServicePeerPrefix(stream)
+	beforeHeader := err == io.EOF
 	var header tunnelv1.ServiceForwardingHeader
 	if err == nil {
 		header, err = tunnelv1.ReadServiceForwardingHeader(io.MultiReader(bytes.NewReader(prefix[:]), stream))
@@ -427,7 +430,7 @@ func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxses
 	if err != nil {
 		_ = (&replyStream{Stream: stream}).forwardRejection(ctx, tunnelv1.InvalidMessage)
 		_ = stream.Close()
-		return nil, &StreamHeaderError{Kind: "service forwarding", Err: err}
+		return nil, &StreamHeaderError{Kind: "service forwarding", Err: err, BeforeHeader: beforeHeader}
 	}
 	return s.acceptServiceForwardingHeader(ctx, stream, header)
 }

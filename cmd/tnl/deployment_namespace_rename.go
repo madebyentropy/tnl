@@ -13,21 +13,21 @@ import (
 type deploymentNamespaceRenameCommand struct {
 	scopedTeamFlags  `embed:""`
 	ProjectKey       string `name:"project-key" help:"Applied project key; defaults to this Git configuration source."`
-	Deployment       string `arg:"" name:"deployment" help:"Current or historical deployment selector."`
+	Deployment       string `arg:"" name:"environment" help:"Current or historical environment selector."`
 	Label            string `arg:"" name:"label" help:"New DNS namespace label beneath this project's existing domain."`
-	ExpectedRevision int64  `required:"" help:"Applied revision from tnl status --server-only --deployment NAME --output json; reuse on retry."`
+	ExpectedRevision int64  `required:"" help:"Applied revision from tnl status --server-only --env NAME --output json; reuse on retry."`
 	RequestID        string `name:"request-id" required:"" help:"Unique operation key; reuse with the same arguments after a lost reply."`
 }
 
 func runDeploymentNamespaceRename(ctx context.Context, flags deploymentNamespaceRenameCommand, project projectConfiguration, output, diagnostics io.Writer) error {
 	if !validDeploymentSelector(flags.Deployment) || !naming.ValidServiceName(flags.Label) || flags.ExpectedRevision < 1 || flags.RequestID == "" {
-		return publisherCLIError("select a deployment, DNS label, --expected-revision and --request-id; reuse the same arguments when retrying")
+		return publisherCLIError("select an environment, DNS label, --expected-revision and --request-id; reuse the same arguments when retrying")
 	}
 	key, err := deploymentProjectKey(ctx, project, flags.ProjectKey)
 	if err != nil {
 		return err
 	}
-	session, err := openTeamSession(ctx, flags.selection(), "tnl deployment namespace rename", diagnostics)
+	session, err := openTeamSession(ctx, flags.selection(), "tnl environment namespace rename", diagnostics)
 	if err != nil {
 		return err
 	}

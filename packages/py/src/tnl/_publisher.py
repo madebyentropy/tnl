@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import ipaddress
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from types import TracebackType
 from typing import Self
 from urllib.parse import urlsplit
@@ -30,8 +29,6 @@ from ._protocol import (
     text,
 )
 
-type PublisherEnrollment = str | Callable[[], str | Awaitable[str]]
-
 
 class _PublisherRuntime(NativeRuntime):
     def __init__(self, owner: Endpoint) -> None:
@@ -44,7 +41,6 @@ class _PublisherRuntime(NativeRuntime):
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         if service is not None or invocation_id is None:
@@ -105,20 +101,20 @@ async def _stop(child: asyncio.subprocess.Process) -> None:
 
 
 class Publisher:
-    """a saved publisher identity and the named publications it owns."""
+    """one disposable publisher for an environment assigned to a paired host."""
 
     def __init__(
         self,
         child: asyncio.subprocess.Process,
         endpoint: Endpoint,
         identity: str,
-        deployment: str,
+        environment_id: str,
         control_url: str,
     ) -> None:
         self._child = child
         self._runtime = _PublisherRuntime(endpoint)
         self._identity = identity
-        self._deployment = deployment
+        self._environment_id = environment_id
         self._control_url = control_url
         self._pid = os.getpid()
         self._loop = asyncio.get_running_loop()
@@ -132,8 +128,8 @@ class Publisher:
         return self._identity
 
     @property
-    def deployment_id(self) -> str:
-        return self._deployment
+    def environment_id(self) -> str:
+        return self._environment_id
 
     @property
     def control_url(self) -> str:
@@ -159,7 +155,7 @@ class Publisher:
             start_publication(
                 app,
                 native=self._runtime,
-                enrolled_service=name,
+                assigned_service=name,
                 telemetry=telemetry,
                 certificate=certificate,
                 on_start=self._publications.add,
@@ -217,29 +213,42 @@ class Publisher:
 
 async def publisher(
     *,
-    instance: str = "default",
+    project: str,
+    environment: str,
+    integration: str | None = None,
     control_url: str | None = None,
-    enrollment: PublisherEnrollment | None = None,
     path_selection: PathSelection | None = None,
 ) -> Publisher:
-    """open or enroll a protected native publisher slot; close the returned owner."""
-    service_name(instance)
+    """open a paired host publisher for TEAM/PROJECT and a remote environment."""
+    service_name(environment)
+    if integration is not None:
+        service_name(integration)
     validate_path_selection(path_selection)
     if control_url is not None and not _valid_control_url(control_url):
         raise TnlError("sdk.configuration_invalid", "control_url must be a control origin")
     if (
-        enrollment is not None
-        and not callable(enrollment)
-        and not (isinstance(enrollment, str) and 0 < len(enrollment) <= 256)
+        environment == "local"
+        or not isinstance(project, str)
+        or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/[a-z][a-z0-9-]{0,62}", project)
     ):
-        raise TnlError("sdk.configuration_invalid", "enrollment must be a key or callable")
-    args = [str(native_binary()), "runtime", "publisher", "--instance", instance]
+        raise TnlError("sdk.configuration_invalid", "select TEAM/PROJECT and a remote environment")
+    if os.environ.get("TNL_ENROLLMENT_KEY"):
+        raise TnlError("sdk.configuration_invalid", "unset TNL_ENROLLMENT_KEY before publishing")
+    args = [
+        str(native_binary()),
+        "runtime",
+        "publisher",
+        "--project",
+        project,
+        "--env",
+        environment,
+    ]
+    if integration is not None:
+        args.extend(["--integration", integration])
     if control_url is not None:
         args.extend(["--control-url", control_url])
     if path_selection is not None:
         args.extend(["--path-selection", path_selection])
-    environment = dict(os.environ)
-    environment.pop("TNL_ENROLLMENT_KEY", None)
     try:
         child = await asyncio.create_subprocess_exec(
             *args,
@@ -247,7 +256,6 @@ async def publisher(
             stdout=asyncio.subprocess.PIPE,
             stderr=None,
             limit=8192,
-            env=environment,
         )
     except OSError:
         raise NativeUnavailable() from None
@@ -267,36 +275,24 @@ async def publisher(
                     raise InvalidResponse() from None
 
             record = await read()
-            if record == {"type": "enrollment"}:
-                if enrollment is None:
-                    raise TnlError("sdk.publisher_setup_required", "supply an enrollment key")
-                async with asyncio.timeout(15):
-                    key = enrollment() if callable(enrollment) else enrollment
-                    if inspect.isawaitable(key):
-                        key = await key
-                if not isinstance(key, str) or not 0 < len(key) <= 256:
-                    raise TnlError("sdk.configuration_invalid", "enrollment did not return a key")
-                child.stdin.write((json.dumps(key, ensure_ascii=False) + "\n").encode())
-                await child.stdin.drain()
-                record = await read()
             body = object_value(
                 record,
-                {"type", "publisher_identity_id", "deployment_id", "control_url", "endpoint"},
+                {"type", "publisher_identity_id", "environment_id", "control_url", "endpoint"},
             )
             identity = text(body.get("publisher_identity_id"), 26)
-            deployment = text(body.get("deployment_id"), 26)
+            environment_id = text(body.get("environment_id"), 26)
             origin = text(body.get("control_url"), 2048)
             if (
                 body.get("type") != "ready"
                 or re.fullmatch(r"pub_[A-Za-z0-9]{22}", identity) is None
-                or re.fullmatch(r"dpl_[A-Za-z0-9]{22}", deployment) is None
+                or re.fullmatch(r"dpl_[A-Za-z0-9]{22}", environment_id) is None
                 or not _valid_control_url(origin)
                 or control_url is not None
                 and origin != control_url
             ):
                 raise InvalidResponse()
             endpoint = parse_endpoint(body.get("endpoint"), owner_endpoint=True)
-            owner = Publisher(child, endpoint, identity, deployment, origin)
+            owner = Publisher(child, endpoint, identity, environment_id, origin)
             opened = True
             return owner
     except (OSError, TimeoutError):

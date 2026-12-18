@@ -118,6 +118,10 @@ schemas:
       - protocol
       - trust_revision
     properties:
+      publisher:
+        type: string
+        pattern: "^p-[a-z2-7]{12}$"
+        description: Display ID of the selected integration publisher. Absent for local publications.
       service_id:
         $ref: "../openapi.yaml#/components/schemas/ServiceID"
       service_run_id:

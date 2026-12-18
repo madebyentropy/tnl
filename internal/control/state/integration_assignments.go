@@ -26,12 +26,38 @@ func integrationForPush(ctx context.Context, tx pgx.Tx, member serviceMembership
 	if !i.Paired {
 		return i, ErrIntegrationPending
 	}
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.integration_users
-		WHERE integration_id=$1 AND membership_id=$2 AND revoked_at IS NULL)`, i.ID, member.id).Scan(&i.CanUse)
-	if err == nil && !i.CanUse {
-		return i, ErrServiceAccess
-	}
+	err = requireIntegrationUse(ctx, tx, member, i.ID)
+	i.CanUse = err == nil
 	return i, err
+}
+
+// a target edit already holds the environment lock. lock only the use grant,
+// never the integration parent after the project. revocation updates this row.
+func requireIntegrationUse(ctx context.Context, tx pgx.Tx, member serviceMembership, integration string) error {
+	var granted bool
+	err := tx.QueryRow(ctx, `SELECT true FROM control.integration_users
+		WHERE integration_id=$1 AND membership_id=$2 AND team_id=$3 AND revoked_at IS NULL FOR SHARE`,
+		integration, member.id, member.teamID).Scan(&granted)
+	return publisherLookupError(err, ErrServiceAccess)
+}
+
+// the project lock prevents an assignment change until commit. an unassigned
+// record has no infrastructure to authorize.
+func authorizeAssignedEdit(ctx context.Context, tx pgx.Tx, environment string, member serviceMembership) error {
+	var integration string
+	err := tx.QueryRow(ctx, `SELECT integration_id FROM control.integration_assignments
+		WHERE environment_id=$1 AND revoked_at IS NULL`, environment).Scan(&integration)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// a management key cannot borrow the membership of its issuer.
+	if member.id == "" {
+		return ErrDeploymentAccess
+	}
+	return requireIntegrationUse(ctx, tx, member, integration)
 }
 
 // the project lock serializes changes to the environment, including creation.

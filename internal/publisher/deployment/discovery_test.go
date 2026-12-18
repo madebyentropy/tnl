@@ -59,10 +59,11 @@ func TestPrepareCloudAssignmentUsesAssignedSelectorAndNormalPrivateHealth(t *tes
 }
 
 func TestCloudDiscoveryRetryBoundary(t *testing.T) {
-	for _, kind := range []publisherdiscovery.Kind{publisherdiscovery.Unavailable, publisherdiscovery.NotReady, publisherdiscovery.Stale, publisherdiscovery.Permission, publisherdiscovery.Metadata, publisherdiscovery.NotFound, publisherdiscovery.Changed} {
-		want := kind == publisherdiscovery.Unavailable || kind == publisherdiscovery.NotReady || kind == publisherdiscovery.Stale
-		if got := retryablePublication(errors.Join(&publisherdiscovery.Error{Kind: kind}, &net.DNSError{IsTemporary: true})); got != want {
-			t.Fatalf("retry %s = %v, want %v", kind, got, want)
+	for _, kind := range []publisherdiscovery.Kind{publisherdiscovery.Unavailable, publisherdiscovery.NotReady, publisherdiscovery.Stale, publisherdiscovery.Permission, publisherdiscovery.Metadata, publisherdiscovery.NotFound, publisherdiscovery.Changed, publisherdiscovery.Invalid, publisherdiscovery.Authentication} {
+		err := errors.Join(&publisherdiscovery.Error{Kind: kind}, &net.DNSError{IsTemporary: true})
+		retry := kind == publisherdiscovery.Unavailable || kind == publisherdiscovery.NotReady || kind == publisherdiscovery.Stale
+		if publicationFailureFor(err).waitForChange == retry {
+			t.Fatalf("wrong retry decision for %s with a temporary DNS error", kind)
 		}
 	}
 }

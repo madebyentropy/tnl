@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -66,7 +65,7 @@ func TestIntegrationPublisherHistoryLookupPlans(t *testing.T) {
 	f := newPublisherHistoryFixture(t, 2048)
 	capture := &loadQueryPlan{DBTX: f.database.pool}
 	q := controlstatedb.New(capture)
-	if count, err := q.CountDeploymentPublisherEnrollmentMembers(t.Context(), f.target.ID); err != nil || count != 2 {
+	if count, err := historicalMemberCount(t.Context(), capture, f.target.id); err != nil || count != 2 {
 		t.Fatal("indexed count lost the revoked member", count, err)
 	}
 	assertPublisherHistoryLookupPlan(t, f.database.pool, capture, "deployment_publisher_members",
@@ -347,27 +346,32 @@ func exercisePublisherHistoryRuntimeRole(t *testing.T, runtimeURL string) {
 		t.Fatal("runtime role unexpectedly owns migration authority", canCreate, err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	_, request := deploymentPublisherRequest(t, d, now)
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(ctx, request)
-	if err != nil {
-		t.Fatal("migrated runtime cannot create an enrollment", err)
-	}
-	public, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, public, request.Now)
-	if err != nil {
-		t.Fatal("migrated runtime cannot redeem an enrollment", err)
-	}
-	if count, err := controlstatedb.New(d.pool).CountDeploymentPublisherEnrollmentMembers(ctx, enrollment.ID); err != nil || count != 1 {
+	r, scope := stagedEnvironments(t, d, now)
+	enrollment := seedHistoricalEnrollment(t, d, scope, 1, now)
+	_, key := enrollment.member(t, d, now)
+	public := key.Public().(publisherproof.PublicKey)
+	if count, err := historicalMemberCount(ctx, d.pool, enrollment.id); err != nil || count != 1 {
 		t.Fatal("runtime cannot use the indexed enrollment count", count, err)
 	}
 	if known, err := controlstatedb.New(d.pool).PublisherPublicKeyExists(ctx, public); err != nil || !known {
 		t.Fatal("runtime cannot use the indexed key lookup", known, err)
 	}
-	replayed, err := d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, public, request.Now)
-	if err != nil || replayed != member {
-		t.Fatal("index migration changed exact enrollment recovery", err)
+	host := pairPublicationHost(t, d, &r)
+	if _, err := d.PushEnvironment(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	proof, _ := testPublisherProof(t, host.installation, host.integration.ID, "new-process", now)
+	old := proof
+	old.PublicKey = public
+	if _, err := d.RegisterIntegrationPublisher(ctx, old, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("historical key registered as a fresh process", err)
+	}
+	member, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil || len(member.Assignments) != 1 {
+		t.Fatal("migrated runtime cannot register a fresh publisher", err)
+	}
+	replayed, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil || replayed.ID != member.ID || replayed.KeyID != member.KeyID || !slices.Equal(replayed.Assignments, member.Assignments) {
+		t.Fatal("index migration changed registration recovery", err)
 	}
 }

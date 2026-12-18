@@ -16,6 +16,21 @@ const origin = "https://database.team.example:8443";
 const kubernetes = { kubeconfig: "/private/fixture/kubeconfig", context: "tnl:cluster" };
 
 describe("private connection snapshots", () => {
+  test("a past handoff deadline is not expiry of the new peer", () => {
+    const handoff = { sequence: 2, drain_until: "2020-01-01T00:00:00Z" };
+    expect(parseConnectionSnapshot({ ...database, handoff }).handoff).toEqual({
+      sequence: 2,
+      drain_until: Date.parse(handoff.drain_until),
+    });
+    for (const bad of [
+      null,
+      {},
+      { ...handoff, sequence: 0 },
+      { ...handoff, drain_until: "invalid" },
+    ])
+      expect(() => parseConnectionSnapshot({ ...database, handoff: bad })).toThrow();
+  });
+
   test.each([
     { ...endpoint, protocol: "tcp" },
     database,

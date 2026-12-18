@@ -22,10 +22,9 @@ schemas:
       compute:
         type: string
         enum:
-          - microvm
           - ecs
           - host
-        description: Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+        description: Use ecs for AWS Fargate or host for a self-managed host.
       account_id:
         type: string
         pattern: "^[0-9]{12}$"
@@ -59,6 +58,10 @@ schemas:
       paired:
         type: boolean
         description: Whether the team has approved a verified installation. This does not mean a publisher is running.
+      resource_id:
+        type: string
+        description: The approved CloudFormation stack ARN for a paired AWS integration. Use this exact stack to inspect configuration, even after an integration rename. Omitted for hosts and pending installations.
+        x-go-type-skip-optional-pointer: true
       can_use:
         type: boolean
         description: Whether the caller's current membership can assign this integration when pushing an environment.
@@ -78,6 +81,64 @@ schemas:
       next_cursor:
         type: string
         description: Pass this value unchanged to read the next page. Omitted on the last page.
+  IntegrationPublisherPage:
+    title: Integration publishers
+    description: Up to 100 current publisher processes in display ID order.
+    type: object
+    additionalProperties: false
+    required:
+      - publishers
+    properties:
+      publishers:
+        type: array
+        description: One observation per publisher process, across all assigned projects.
+        maxItems: 100
+        items:
+          $ref: "../openapi.yaml#/components/schemas/IntegrationPublisherObservation"
+      next_cursor:
+        type: string
+        description: Pass this value unchanged to read the next page. Omitted on the last page.
+  IntegrationPublisherObservation:
+    title: Publisher process
+    description: The most recent state known to control for a publisher with a current lease.
+    type: object
+    additionalProperties: false
+    required:
+      - publisher
+      - state
+      - services
+      - connections
+    properties:
+      publisher:
+        type: string
+        pattern: "^p-[a-z2-7]{12}$"
+        description: Display ID of this process. Use it to select this publisher for a connection.
+      state:
+        type: string
+        description: |-
+          `idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
+
+          `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+        enum:
+          - idle
+          - preparing
+          - ready
+          - draining
+          - unavailable
+        x-enum-varnames:
+          - IntegrationPublisherIdle
+          - IntegrationPublisherPreparing
+          - IntegrationPublisherReady
+          - IntegrationPublisherDraining
+          - IntegrationPublisherUnavailable
+      services:
+        type: integer
+        minimum: 0
+        description: Number of assigned targets across environments. For an app publisher, count only the services this process has started and not yet closed.
+      connections:
+        type: integer
+        minimum: 0
+        description: Number of ready publisher connections to current relays, excluding visitor streams.
   IntegrationSetup:
     title: Verified installation
     description: Infrastructure details verified by control for a team administrator to review before approval.
@@ -102,7 +163,10 @@ schemas:
         description: The identity that can run publishers, such as an AWS execution role ARN.
       launcher_arn:
         type: string
-        description: The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.
+        description: The customer-owned Lambda function approved for this AWS installation. Its identity stays the same when capacity settings change.
+      on_demand:
+        type: boolean
+        description: Whether visitors can start a publisher from zero. Present for AWS installations.
       approve_before:
         type: string
         format: date-time
@@ -110,14 +174,14 @@ schemas:
       compute_resource:
         type: string
         x-go-type-skip-optional-pointer: true
-        description: AWS ECS service or MicroVM image ARN. Omitted for a host.
+        description: AWS ECS service ARN. Omitted for a host.
       runtime_role_id:
         type: string
         x-go-type-skip-optional-pointer: true
         description: Immutable AWS role ID. Recreating the role under the same name does not transfer approval.
   IntegrationInstallation:
     title: Installation report
-    description: The customer's infrastructure reports once after provisioning. Reporting does not grant access.
+    description: The customer's infrastructure reports after provisioning and when its activation mode changes. Reporting does not grant access.
     type: object
     additionalProperties: false
     required:
@@ -142,6 +206,9 @@ schemas:
         type: string
         x-go-type-skip-optional-pointer: true
         description: Immutable ID of the publisher execution role supplied by CloudFormation. Required only for AWS.
+      on_demand:
+        type: boolean
+        description: Set to true when the minimum task count is zero. Signed by the pairing function. Required for AWS. Omit for a host.
       evidence:
         $ref: "../openapi.yaml#/components/schemas/IntegrationEvidence"
   IntegrationReference:
@@ -176,6 +243,9 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/AWSIntegrationProof"
       host_key:
         type: string
+        minLength: 2603
+        maxLength: 2603
+        pattern: "^[A-Za-z0-9_-]+$"
         x-go-type-skip-optional-pointer: true
         description: Host installation's ML-DSA-65 public key in unpadded base64url.
       host_assertion:
@@ -209,11 +279,30 @@ schemas:
       resource_signature:
         type: string
         x-go-type-skip-optional-pointer: true
-        description: Signature for CloudFormation DescribeStackResources during setup or ECS DescribeTasks during task registration. Omit for a running MicroVM.
+        description: Signature for CloudFormation DescribeStackResources during setup or ECS DescribeTasks during task registration.
       service_signature:
         type: string
         x-go-type-skip-optional-pointer: true
-        description: Signature for ECS DescribeServices during task registration. Omit for setup and MicroVMs.
+        description: Signature for ECS DescribeServices during task registration. Omit for setup.
+  IntegrationAppSelection:
+    title: Application publisher selection
+    description: A paired host can register one app process for one environment. Control resolves these names on first registration and binds the process to that assignment even across renames. Send the same selection when renewing.
+    type: object
+    additionalProperties: false
+    required:
+      - team
+      - project
+      - environment
+    properties:
+      team:
+        type: string
+        description: Name of the team that paired the host.
+      project:
+        type: string
+        description: Project key within the team.
+      environment:
+        type: string
+        description: Remote environment name within the project.
   IntegrationPublisherRequest:
     title: Publisher registration
     description: One disposable process proves its own key and the paired infrastructure that runs it.
@@ -230,14 +319,15 @@ schemas:
         description: The installation reference returned when reporting infrastructure.
       public_key:
         type: string
+        minLength: 2603
+        maxLength: 2603
+        pattern: "^[A-Za-z0-9_-]+$"
         description: Fresh process ML-DSA-65 public key in unpadded base64url. Reuse this key only to renew the same process.
       assertion:
         type: string
-        description: Short-lived ML-DSA-65 JWT binding this process key, installation and optional activation to the registration endpoint.
-      activation_id:
-        type: string
-        x-go-type-skip-optional-pointer: true
-        description: For a MicroVM only, the activation from the run hook.
+        description: Short-lived ML-DSA-65 JWT binding this process key, and installation to the registration endpoint.
+      app:
+        $ref: "../openapi.yaml#/components/schemas/IntegrationAppSelection"
       evidence:
         $ref: "../openapi.yaml#/components/schemas/IntegrationEvidence"
   IntegrationPublisherLease:
@@ -256,6 +346,10 @@ schemas:
       team_id:
         type: string
         description: Team that approved this installation and owns every assigned environment.
+      team:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Current team name for matching an SDK project selector. The team ID identifies the owner across renames.
       publisher_identity_id:
         type: string
         description: Process identity for publisher access token requests.
@@ -264,6 +358,7 @@ schemas:
         description: ID of the process public key confirmed by control.
       display_id:
         type: string
+        pattern: "^p-[a-z2-7]{12}$"
         description: Short publisher label for selecting this process.
       expires_at:
         type: string
@@ -290,9 +385,50 @@ schemas:
       environment_id:
         type: string
         description: Stable ID of the assigned environment.
+      project:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Project key for selecting this assignment at startup.
+      name:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Current environment name within the project. Use the assignment ID after selection.
       grant_id:
         type: string
         description: Scope to use when exchanging a signed assertion for a publisher access token.
+  DeploymentPublisherServiceAssignment:
+    type: object
+    required:
+      - service
+      - service_id
+      - grant_id
+      - trust_revision
+      - configuration
+    properties:
+      preferred_regions:
+        $ref: "./common.yaml#/schemas/PreferredRegions"
+      service:
+        type: string
+        description: The service key used in project configuration.
+      service_id:
+        type: string
+        description: The ID of the saved service.
+      grant_id:
+        type: string
+        description: The publisher's grant for this environment assignment.
+      trust_revision:
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "Current approved service target trust revision. The worker must match it before starting a service run. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      configuration:
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
+    description: A service's approved configuration and the publisher grant used to serve it.
+    title: Assigned Service
   AssignedEnvironment:
     title: Assigned environment
     description: Current service configuration for a single publisher assignment.

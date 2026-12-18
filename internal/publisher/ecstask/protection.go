@@ -106,6 +106,7 @@ type Protection struct {
 
 	mu        sync.Mutex
 	users     int
+	peak      int
 	until     time.Time
 	confirmed time.Time
 	retired   bool
@@ -123,6 +124,17 @@ func newProtection(set func(context.Context, bool) (time.Time, error)) *Protecti
 // refuses further protection. the owner broadcasts it to all service runs.
 func (p *Protection) Withdrawal() <-chan time.Time { return p.withdraw }
 
+// TakePeak includes pending admissions, short visits between samples and
+// idle sockets that stay open into the next interval. retired tasks no
+// longer offer capacity and must not report an idle zero.
+func (p *Protection) TakePeak() (int, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	peak := p.peak
+	p.peak = p.users
+	return peak, !p.blocked && !p.retired
+}
+
 func (p *Protection) signal() {
 	select {
 	case p.wake <- struct{}{}:
@@ -135,6 +147,7 @@ func (p *Protection) signal() {
 func (p *Protection) Acquire(ctx context.Context) (func(), error) {
 	p.mu.Lock()
 	p.users++
+	p.peak = max(p.peak, p.users)
 	if p.users == 1 {
 		p.signal()
 	}

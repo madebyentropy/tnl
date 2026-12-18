@@ -16,7 +16,6 @@ type Querier interface {
 	// control sessions retain their stored verified email check.
 	AcceptServiceInvitation(ctx context.Context, arg AcceptServiceInvitationParams) (ControlServiceInvitation, error)
 	AcceptTeamInvitation(ctx context.Context, arg AcceptTeamInvitationParams) (int64, error)
-	AcknowledgeDeploymentPublisherConfiguration(ctx context.Context, arg AcknowledgeDeploymentPublisherConfigurationParams) error
 	ActivateConnectorPeerBinding(ctx context.Context, arg ActivateConnectorPeerBindingParams) (int64, error)
 	ActivateMemberSlug(ctx context.Context, arg ActivateMemberSlugParams) (int64, error)
 	ActiveCompanyMembership(ctx context.Context, arg ActiveCompanyMembershipParams) (bool, error)
@@ -94,8 +93,6 @@ type Querier interface {
 	ConsumeServiceHTTPBrowserLogin(ctx context.Context, arg ConsumeServiceHTTPBrowserLoginParams) (ControlServiceHttpBrowserLogin, error)
 	ConsumeShareHandoff(ctx context.Context, arg ConsumeShareHandoffParams) (ConsumeShareHandoffRow, error)
 	CopyCompanySessionContexts(ctx context.Context, arg CopyCompanySessionContextsParams) error
-	// revoked members still consume the enrollment's original installation budget.
-	CountDeploymentPublisherEnrollmentMembers(ctx context.Context, enrollmentID string) (int64, error)
 	CountGuestCurrentServices(ctx context.Context, guestID pgtype.Text) (int64, error)
 	// diagnostic/test oracle only; joins the parent to check slot eligibility.
 	CountOpenServiceRunAssignmentsByRelayService(ctx context.Context) ([]CountOpenServiceRunAssignmentsByRelayServiceRow, error)
@@ -136,8 +133,6 @@ type Querier interface {
 	DeleteService(ctx context.Context, arg DeleteServiceParams) (ControlService, error)
 	DeleteServiceConnectionSlot(ctx context.Context, arg DeleteServiceConnectionSlotParams) (int64, error)
 	DemoteServiceRun(ctx context.Context, arg DemoteServiceRunParams) (int64, error)
-	DeploymentManagementPublisherAllowed(ctx context.Context, arg DeploymentManagementPublisherAllowedParams) (bool, error)
-	DeploymentPublisherServiceAllowed(ctx context.Context, arg DeploymentPublisherServiceAllowedParams) (bool, error)
 	DiscardInactiveInvitationEmails(ctx context.Context, now pgtype.Timestamptz) error
 	DisconnectServiceConnectionSlot(ctx context.Context, arg DisconnectServiceConnectionSlotParams) (ControlServiceConnectionSlot, error)
 	EnableIngressPool(ctx context.Context, arg EnableIngressPoolParams) (ControlIngressPool, error)
@@ -151,7 +146,6 @@ type Querier interface {
 	FeedbackServiceScope(ctx context.Context, arg FeedbackServiceScopeParams) (FeedbackServiceScopeRow, error)
 	FenceIngressRun(ctx context.Context, arg FenceIngressRunParams) (int64, error)
 	FindDeploymentManagementRequest(ctx context.Context, arg FindDeploymentManagementRequestParams) (FindDeploymentManagementRequestRow, error)
-	FindDeploymentPublisherEnrollmentRequest(ctx context.Context, arg FindDeploymentPublisherEnrollmentRequestParams) (ControlDeploymentPublisherEnrollment, error)
 	// terminal allocations remain discoverable so a retry cannot recreate them.
 	FindGuestServiceAllocation(ctx context.Context, arg FindGuestServiceAllocationParams) (ControlService, error)
 	FindGuestShareRequest(ctx context.Context, arg FindGuestShareRequestParams) (ControlShare, error)
@@ -191,7 +185,6 @@ type Querier interface {
 	GetDNSChallengeSubject(ctx context.Context, arg GetDNSChallengeSubjectParams) (GetDNSChallengeSubjectRow, error)
 	GetDeploymentForService(ctx context.Context, serviceID pgtype.Text) (ControlDeployment, error)
 	GetDeploymentManagementGrant(ctx context.Context, grantID string) (ControlDeploymentManagementGrant, error)
-	GetDeploymentPublisherStatus(ctx context.Context, arg GetDeploymentPublisherStatusParams) (GetDeploymentPublisherStatusRow, error)
 	GetDeploymentServiceConfiguration(ctx context.Context, serviceID pgtype.Text) (GetDeploymentServiceConfigurationRow, error)
 	GetFeedbackService(ctx context.Context, id string) (ControlService, error)
 	GetGuestTrialByCredentialID(ctx context.Context, credentialID pgtype.Text) (ControlGuestTrial, error)
@@ -220,6 +213,7 @@ type Querier interface {
 	// permits the heartbeat to commit before a waiting release closes its run.
 	GetPublisherDomain(ctx context.Context, arg GetPublisherDomainParams) (ControlDomain, error)
 	GetPublisherGrant(ctx context.Context, arg GetPublisherGrantParams) (ControlPublisherGrant, error)
+	// a disposable identity can use only the key in its verified registration.
 	GetPublisherKey(ctx context.Context, arg GetPublisherKeyParams) (ControlPublisherIdentityKey, error)
 	GetPublisherRuntime(ctx context.Context, publisherIdentityID string) (ControlPublisherRuntime, error)
 	GetRelayDNSChallengeContext(ctx context.Context, orderID string) (GetRelayDNSChallengeContextRow, error)
@@ -304,7 +298,6 @@ type Querier interface {
 	InsertShareCookie(ctx context.Context, arg InsertShareCookieParams) ([]byte, error)
 	InsertShareHandoff(ctx context.Context, arg InsertShareHandoffParams) ([]byte, error)
 	InstallIngressCertificate(ctx context.Context, arg InstallIngressCertificateParams) (string, error)
-	InvalidateDeploymentPublisherRuntimeHealth(ctx context.Context, publisherIdentityID string) error
 	// an uncertain delivery retry may only shorten the existing deadline.
 	LimitConnectorPeerPair(ctx context.Context, arg LimitConnectorPeerPairParams) (ControlConnectorPeerPair, error)
 	LimitConnectorPeerPendingForClaim(ctx context.Context, arg LimitConnectorPeerPendingForClaimParams) (int64, error)
@@ -326,10 +319,7 @@ type Querier interface {
 	ListDNSChallengePresentations(ctx context.Context, baseIdentifier string) ([]ListDNSChallengePresentationsRow, error)
 	ListDeploymentManagementDeployments(ctx context.Context, grantID string) ([]string, error)
 	ListDeploymentManagementServices(ctx context.Context, grantID string) ([]ControlDeploymentManagementService, error)
-	ListDeploymentPublisherEnrollmentServices(ctx context.Context, enrollmentID string) ([]ControlDeploymentPublisherEnrollmentService, error)
-	ListDeploymentPublisherIDs(ctx context.Context, arg ListDeploymentPublisherIDsParams) ([]string, error)
 	ListDeploymentPublisherServices(ctx context.Context, deploymentID string) ([]ControlAppliedProjectService, error)
-	ListDeploymentPublisherStatus(ctx context.Context, arg ListDeploymentPublisherStatusParams) ([]ListDeploymentPublisherStatusRow, error)
 	ListDeploymentServiceConfigurations(ctx context.Context, serviceIds []string) ([]ListDeploymentServiceConfigurationsRow, error)
 	ListDeployments(ctx context.Context, arg ListDeploymentsParams) ([]ControlDeployment, error)
 	ListDiscoverablePreviews(ctx context.Context, arg ListDiscoverablePreviewsParams) ([]ListDiscoverablePreviewsRow, error)
@@ -348,6 +338,9 @@ type Querier interface {
 	// for new visitors on a withdrawn run.
 	ListLiveIngressRuns(ctx context.Context, arg ListLiveIngressRunsParams) ([]ListLiveIngressRunsRow, error)
 	ListMaintenanceControls(ctx context.Context) ([]ControlMaintenanceControl, error)
+	// only exact canonical endpoints can wake an assignment. include the binding
+	// through startup so ingress can fence a pending visitor across refreshes.
+	ListOnDemandHTTPServices(ctx context.Context, ingressPoolID string) ([]ListOnDemandHTTPServicesRow, error)
 	ListOperatorNameserverHostnames(ctx context.Context) ([]string, error)
 	ListPreviewServices(ctx context.Context, previewID string) ([]string, error)
 	ListProjectDeployments(ctx context.Context, arg ListProjectDeploymentsParams) ([]ControlDeployment, error)
@@ -407,7 +400,6 @@ type Querier interface {
 	LockDNSAuthorityLocalTeam(ctx context.Context, authorityReference pgtype.Text) error
 	LockDeployment(ctx context.Context, arg LockDeploymentParams) (ControlDeployment, error)
 	LockDeploymentByID(ctx context.Context, id string) (ControlDeployment, error)
-	LockDeploymentPublisherEnrollment(ctx context.Context, id string) (ControlDeploymentPublisherEnrollment, error)
 	LockDeviceLoginByCode(ctx context.Context, userCode string) (ControlDeviceLogin, error)
 	LockDeviceLoginByCredential(ctx context.Context, credentialDigest []byte) (ControlDeviceLogin, error)
 	LockDeviceLoginByState(ctx context.Context, stateDigest []byte) (ControlDeviceLogin, error)
@@ -520,6 +512,8 @@ type Querier interface {
 	// this read does not lock resources after identities. service run
 	// transactions lock their saved service first and recheck the grant.
 	PublisherScopeAvailable(ctx context.Context, arg PublisherScopeAvailableParams) (bool, error)
+	// staging a remote target does not open it to independent enrollment.
+	PublisherServiceOwner(ctx context.Context, serviceID string) (PublisherServiceOwnerRow, error)
 	PutCompanyEligibility(ctx context.Context, arg PutCompanyEligibilityParams) error
 	QuarantineMemberSlug(ctx context.Context, arg QuarantineMemberSlugParams) (int64, error)
 	ReadConnectorPeerBindingClaims(ctx context.Context, arg ReadConnectorPeerBindingClaimsParams) ([]ControlConnectorPeerPairLegClaim, error)
@@ -657,6 +651,7 @@ type Querier interface {
 	StoreRelayTransportCertificate(ctx context.Context, arg StoreRelayTransportCertificateParams) (ControlRelayService, error)
 	TeamMemberSlugReserved(ctx context.Context, arg TeamMemberSlugReservedParams) (bool, error)
 	TeamMembershipIdentityExists(ctx context.Context, arg TeamMembershipIdentityExistsParams) (bool, error)
+	// an environment reserves its namespace even before it has any services.
 	TeamSharedNameInUse(ctx context.Context, arg TeamSharedNameInUseParams) (bool, error)
 	UpdateACMEAccountRegistration(ctx context.Context, arg UpdateACMEAccountRegistrationParams) (ControlAcmeAccount, error)
 	UpdateDeviceLogin(ctx context.Context, arg UpdateDeviceLoginParams) error

@@ -59,6 +59,8 @@ beforeEach(async () => {
   vi.stubEnv("GITHUB_STATE", state);
   vi.stubEnv("GITHUB_ENV", envFile);
   vi.stubEnv("INPUT_WORKLOAD", "deploy");
+  vi.stubEnv("INPUT_ENVIRONMENT", "");
+  vi.stubEnv("INPUT_PUBLISHER", "");
   vi.stubEnv("INPUT_CLI-PATH", binary);
   vi.stubEnv("INPUT_TIMEOUT", "5");
   vi.stubEnv("INPUT_VERSION", "");
@@ -174,6 +176,44 @@ function entrypoint(env: NodeJS.ProcessEnv = {}, entry = "main") {
 }
 
 describe("native main and post", () => {
+  test("binds the job to the expected environment, publisher, and configured path selection", async () => {
+    vi.stubEnv("INPUT_ENVIRONMENT", "production");
+    vi.stubEnv("INPUT_PUBLISHER", "p-abcdefghijkl");
+    await main({ signal: new AbortController().signal, getIDToken: oidc });
+    const traces = await readFile(path.join(project, "trace.ndjson"), "utf8");
+    expect(traces).toContain('"publisher":"p-abcdefghijkl"');
+    expect(traces).toContain('"pathSelection":"prefer-direct"');
+    expect(process.env.TNL_CONNECTION_HANDLE).toBe((await saved()).handle);
+  });
+
+  test.each([
+    ["staging", "", "TNL_ACTION_ENVIRONMENT_INVALID"],
+    ["local", "", "TNL_ACTION_ENVIRONMENT_INVALID"],
+    ["production", "pub_wrong_id", "TNL_ACTION_PUBLISHER_INVALID"],
+    ["production", "p-abcdefghijkl", "TNL_ACTION_CAPABILITIES_INVALID"],
+  ] as const)(
+    "rejects %s / %s before OIDC when the binary cannot honor it",
+    async (environment, publisher, code) => {
+      vi.stubEnv("INPUT_ENVIRONMENT", environment);
+      vi.stubEnv("INPUT_PUBLISHER", publisher);
+      await writeFile(path.join(project, "fixture.json"), JSON.stringify({ noPin: true }));
+      const getIDToken = vi.fn(oidc);
+      await actionFailure(main({ signal: new AbortController().signal, getIDToken }), code);
+      expect(getIDToken).not.toHaveBeenCalled();
+    },
+  );
+
+  test("joins cleanup instead of exporting a ready owner that dropped the publisher pin", async () => {
+    vi.stubEnv("INPUT_PUBLISHER", "p-abcdefghijkl");
+    await writeFile(path.join(project, "fixture.json"), JSON.stringify({ dropPin: true }));
+    await actionFailure(
+      main({ signal: new AbortController().signal, getIDToken: oidc }),
+      "TNL_ACTION_READY_INVALID",
+    );
+    expect(process.env.TNL_CONNECTION_HANDLE).toBe("");
+    await expect(stat((await saved()).session)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   test("explicitly transfers job-owned GitHub refresh acquisition on private startup stdin only", async () => {
     vi.stubEnv("GITHUB_ACTIONS", "true");
     vi.stubEnv(

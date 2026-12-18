@@ -39,6 +39,8 @@ export interface WasmByteStream {
 
 export interface WasmConnectionMetadata {
   readonly key: string;
+  readonly publisher?: string;
+  readonly handoff?: { readonly sequence: number; readonly drain_until: string };
   readonly protocol: ServiceProtocol;
   readonly hostname: string;
 }
@@ -52,7 +54,7 @@ export interface WasmConnection {
 
 export interface WasmDeployment {
   // repeated selection of the same binding returns its stable connection object.
-  connect(name: string, signal: AbortSignal): Promise<unknown>;
+  connect(name: string, signal: AbortSignal, publisher?: string): Promise<unknown>;
   close(): Promise<unknown>;
 }
 
@@ -60,9 +62,11 @@ export interface WasmPublisherHost {
   readonly diagnostic?: (wire: unknown) => void;
   readonly certificate?: (signal: AbortSignal) => Promise<ServiceCertificate>;
   readonly fetch: (request: Request) => Response | Promise<Response>;
-  readonly controlFetch: TnlFetch;
-  readonly storage: PublisherStorageHost;
   readonly signal: AbortSignal;
+}
+
+export interface WasmPublisher {
+  publish(optionsJSON: string, host: WasmPublisherHost): Promise<unknown>;
 }
 
 export interface WasmPublication {
@@ -82,12 +86,11 @@ export interface WasmBridge {
     host: WasmHost,
     signal: AbortSignal,
   ): Promise<unknown>;
-  publish?(optionsJSON: string, host: WasmPublisherHost): Promise<unknown>;
-  enrollPublisher?(
+  openPublisher?(
     optionsJSON: string,
     host: {
       readonly controlFetch: TnlFetch;
-      readonly enrollment?: () => Promise<string>;
+      readonly authorize: (request: string, signal: AbortSignal) => Promise<string>;
       readonly storage: PublisherStorageHost;
       readonly signal: AbortSignal;
     },

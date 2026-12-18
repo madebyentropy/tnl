@@ -23,6 +23,7 @@ type ArtifactOutcome struct {
 var generatedFiles = [...]string{
 	"project.d.ts",
 	"services.ts",
+	"environment.ts",
 	"python/pyproject.toml",
 	"python/tnl_project/__init__.py",
 	"python/tnl_project/py.typed",

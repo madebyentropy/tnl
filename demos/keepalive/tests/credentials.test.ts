@@ -1,195 +1,120 @@
-import { generateKeyPairSync, verify } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { credentials, type CredentialBindings } from "../src/edge/credentials.ts";
+import { credentials, hosting } from "../src/edge/credentials.ts";
 import { READY_HEADER } from "../src/enrollment.ts";
 import { HOST_PARENT } from "../src/peers/host.ts";
 import { NO_HOST_HEADER } from "../src/network.ts";
+import { HOST_TURN_MS, STARTUP_MS } from "../src/policy.ts";
 
-const id = (prefix: string, suffix = "a") => `${prefix}_${suffix.repeat(22)}`;
-const release = "a".repeat(64);
 const env = {
   CONTROL_URL: "https://control.test",
   START_HOST: "start.test",
-  PROJECT_KEY: "project",
-  TEAM_ID: id("tm"),
-  DEPLOYMENT_ID: id("dpl"),
+  SITE_ORIGIN: "https://site.test",
+  PROJECT: "keepalive/site",
+  INSTALLATION_REFERENCE: `setup_${"a".repeat(22)}`,
+  AUTHORIZER_ORIGIN: "https://paired.test",
+  AUTHORIZER_TOKEN: "s".repeat(43),
 };
-const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-const { x, d } = privateKey.export({ format: "jwk" });
-if (!x || !d) throw new Error("No fixture key.");
-const approval = {
-  client_id: id("pub"),
-  key_id: id("pkey"),
-  grant_id: id("pgrant"),
-  team_id: env.TEAM_ID,
-  project_key: env.PROJECT_KEY,
-  permissions: { manage: { production: "http" } },
-  deployment_ids: [env.DEPLOYMENT_ID],
-  all_deployments: false,
-  expires_at: new Date(Date.now() + 600_000).toISOString(),
-};
-const credential = {
-  version: 1,
-  control_url: env.CONTROL_URL,
-  team: "keepalive",
-  approval,
-  private_key: Buffer.concat([Buffer.from(d, "base64url"), Buffer.from(x, "base64url")]).toString(
-    "base64url",
-  ),
-};
-const encode = (value: unknown) =>
-  `tnc_${Buffer.from(JSON.stringify(value)).toString("base64url")}`;
-const configured = { ...env, DEPLOYMENT_CREDENTIAL: encode(credential) };
+const releaseID = "a".repeat(64);
 const requestID = crypto.randomUUID();
-const donor = `https://p-${"a".repeat(26)}.${HOST_PARENT}`;
+const donor = `https://p-${"a".repeat(12)}.${HOST_PARENT}`;
+const start = `https://${env.START_HOST}`;
+const registration = JSON.stringify({ assertion: "a".repeat(8000) });
+const evidence = { host_key: "public", host_assertion: "one.two.three" };
+const empty = () => new Response(null, { status: 503, headers: { [NO_HOST_HEADER]: "1" } });
 const call = (
   origin: string,
   bootstrap: boolean,
   peers: (signal: AbortSignal) => Response | Promise<Response> = vi.fn(),
-  inviter = donor,
-  bindings: CredentialBindings = configured,
+  changes: Record<string, unknown> = {},
+  bindings = env,
 ) =>
   credentials(
     new Request(origin, {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json" },
       body: JSON.stringify({
-        releaseID: release,
+        releaseID,
         requestID,
+        registration,
         bootstrap,
-        ...(bootstrap ? {} : { inviter }),
+        renewal: false,
+        ...(bootstrap ? {} : { inviter: donor }),
+        ...changes,
       }),
     }),
-    release,
+    releaseID,
     bindings,
     peers,
   );
 afterEach(() => vi.unstubAllGlobals());
 
-const token = {
-  access_token: `pta_${"A".repeat(43)}`,
-  token_type: "Bearer",
-  expires_in: 300,
-  grant_id: approval.grant_id,
-};
-const exchangeURL = `${env.CONTROL_URL}/v1/publisher-token`;
-const enrollmentURL =
-  `${env.CONTROL_URL}/v1/projects/${env.PROJECT_KEY}/deployments/${env.DEPLOYMENT_ID}` +
-  `/publisher-enrollments?team_id=${env.TEAM_ID}`;
-const enrolled = () =>
-  Response.json(
-    {
-      enrollment_id: id("pen"),
-      enrollment_key: "one-use-enrollment-fixture",
-      deployment_id: env.DEPLOYMENT_ID,
-      expires_at: new Date(Date.now() + 180_000).toISOString(),
-      max_members: 1,
-      services: { production: "http" },
-    },
-    { status: 201 },
-  );
-
-it("checks a live invitation, signs for control, and returns only the one-use enrollment", async () => {
-  const assertions = new Set<string>();
-  const seen: string[] = [];
-  let ready = false;
-  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-    const req = new Request(input, init);
-    seen.push(req.url);
-    if (req.url.startsWith(donor)) {
-      expect(req.headers.get(READY_HEADER)).toBe(requestID);
-      return new Response(null, { status: ready ? 204 : 403 });
-    }
-    expect(req.method).toBe("POST");
-    expect(req.redirect).toBe("manual");
-    const body: unknown = await req.json();
-    if (req.url === exchangeURL) {
-      expect(req.headers.has("Authorization")).toBe(false);
-      expect(body).toEqual({
-        grant_type: "client_credentials",
-        client_id: approval.client_id,
-        grant_id: approval.grant_id,
-        client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        client_assertion: expect.any(String),
-      });
-      if (
-        !body ||
-        typeof body !== "object" ||
-        !("client_assertion" in body) ||
-        typeof body.client_assertion !== "string"
-      )
-        throw new Error("No signed assertion.");
-      const [header, claims, signature] = body.client_assertion.split(".");
-      if (!header || !claims || !signature) throw new Error("No signed assertion.");
-      const issued = Math.floor(Date.now() / 1000);
-      expect(JSON.parse(Buffer.from(header, "base64url").toString("utf8"))).toEqual({
-        alg: "EdDSA",
-        typ: "JWT",
-        kid: approval.key_id,
-      });
-      const payload = JSON.parse(Buffer.from(claims, "base64url").toString("utf8"));
-      expect(payload).toEqual({
-        iss: approval.client_id,
-        sub: approval.client_id,
-        aud: exchangeURL,
-        jti: expect.stringMatching(/^[A-Za-z0-9_-]{32}$/),
-        grant_id: approval.grant_id,
-        iat: expect.any(Number),
-        exp: payload.iat + 60,
-      });
-      expect(Math.abs(issued - payload.iat)).toBeLessThan(5);
-      expect(assertions.has(payload.jti)).toBe(false);
-      assertions.add(payload.jti);
-      expect(
-        verify(
-          null,
-          Buffer.from(`${header}.${claims}`),
-          publicKey,
-          Buffer.from(signature, "base64url"),
-        ),
-      ).toBe(true);
-      return Response.json(token);
-    }
-    expect(req.url).toBe(enrollmentURL);
-    expect(req.headers.get("Authorization")).toBe(`Bearer ${token.access_token}`);
-    expect(req.headers.get("Idempotency-Key")).toBe(requestID);
-    expect(body).toEqual({ services: ["production"], max_members: 1, expires_in: 180 });
-    return enrolled();
-  });
+it("checks the invitation before asking the paired host, then renews after donor exit", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json(evidence))
+    .mockResolvedValueOnce(Response.json(evidence));
   vi.stubGlobal("fetch", fetch);
-  expect((await call("https://site.test", false, undefined, "https://other.test")).status).toBe(
-    400,
-  );
+  expect(
+    (await call(env.SITE_ORIGIN, false, undefined, { inviter: "https://other.test" })).status,
+  ).toBe(400);
+  expect(
+    (await call(env.SITE_ORIGIN, false, undefined, { registration: "x".repeat(16_385) })).status,
+  ).toBe(400);
+  expect(
+    (await call(env.SITE_ORIGIN, false, undefined, { releaseID: "b".repeat(64) })).status,
+  ).toBe(400);
+  expect((await call("https://other.test", false)).status).toBe(403);
   expect(fetch).not.toHaveBeenCalled();
-  expect((await call("https://site.test", false)).status).toBe(403);
-  expect(seen).toEqual([`${donor}/__keepalive/invitation`]);
-  ready = true;
-  for (let i = 0; i < 2; i++) {
-    const response = await call("https://site.test", false);
+  expect((await call(env.SITE_ORIGIN, false)).status).toBe(403);
+  expect(fetch).toHaveBeenCalledOnce();
+  for (const renewal of [false, true]) {
+    const response = await call(env.SITE_ORIGIN, false, undefined, { renewal });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toBe("one-use-enrollment-fixture");
+    expect(await response.json()).toEqual(evidence);
+    const last = fetch.mock.lastCall;
+    if (!last) throw new Error("missing authorization");
+    const req = new Request(...last);
+    expect(req.url).toBe(`${env.AUTHORIZER_ORIGIN}/authorize`);
+    expect(req.headers.get("Authorization")).toBe(`Bearer ${env.AUTHORIZER_TOKEN}`);
+    expect(req.redirect).toBe("manual");
+    expect(await req.json()).toEqual({
+      registration,
+      releaseID,
+      requestID,
+      bootstrap: false,
+      renewal,
+      origin: env.SITE_ORIGIN,
+      inviter: donor,
+      durationMS: STARTUP_MS + HOST_TURN_MS,
+    });
   }
-  expect(assertions.size).toBe(2);
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(hosting(env)?.config).toEqual({
+    controlURL: env.CONTROL_URL,
+    siteOrigin: env.SITE_ORIGIN,
+    startHost: env.START_HOST,
+    project: env.PROJECT,
+    reference: env.INSTALLATION_REFERENCE,
+  });
 });
 
 it("only the restart site can seed, and only when no publisher answers", async () => {
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(Response.json(token))
-    .mockResolvedValueOnce(enrolled());
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(evidence));
   vi.stubGlobal("fetch", fetch);
   const peers = vi
-    .fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(new Response("alive"))
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(new Response(null, { status: 503, headers: { [NO_HOST_HEADER]: "1" } }));
-  expect((await call("https://site.test", true, peers)).status).toBe(403);
-  expect((await call("https://start.test", true, peers)).status).toBe(403);
-  expect((await call("https://start.test", true, peers)).status).toBe(503);
+    .fn<() => Response>()
+    .mockReturnValueOnce(new Response("alive"))
+    .mockReturnValueOnce(new Response(null, { status: 503 }))
+    .mockReturnValueOnce(empty());
+  expect((await call(env.SITE_ORIGIN, true, peers)).status).toBe(403);
+  expect((await call(start, true, peers)).status).toBe(403);
+  expect((await call(start, true, peers)).status).toBe(503);
   expect(fetch).not.toHaveBeenCalled();
-  expect((await call("https://start.test", true, peers)).status).toBe(200);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect((await call(start, true, peers)).status).toBe(200);
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 it.each([204, 403, 503])(
@@ -199,62 +124,33 @@ it.each([204, 403, 503])(
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 502 }))
       .mockResolvedValueOnce(new Response(null, { status }))
-      .mockResolvedValueOnce(Response.json(token))
-      .mockResolvedValueOnce(enrolled());
+      .mockResolvedValueOnce(Response.json(evidence));
     vi.stubGlobal("fetch", fetch);
-    const reply = await call("https://site.test", false);
+    const reply = await call(env.SITE_ORIGIN, false);
     expect(reply.status).toBe(status === 204 ? 200 : status);
-    expect(fetch).toHaveBeenCalledTimes(status === 204 ? 4 : 2);
+    expect(fetch).toHaveBeenCalledTimes(status === 204 ? 3 : 2);
     for (const [input, init] of fetch.mock.calls.slice(0, 2)) {
       const check = new Request(input, init);
       expect(check.url).toBe(`${donor}/__keepalive/invitation`);
       expect(check.redirect).toBe("manual");
+      expect(check.headers.has("Authorization")).toBe(false);
       expect(check.headers.get(READY_HEADER)).toBe(requestID);
-      expect(check.headers.get("X-Keepalive-Release")).toBe(release);
+      expect(check.headers.get("X-Keepalive-Release")).toBe(releaseID);
     }
   },
 );
 
 it.each([
-  ["missing", ""],
-  ["malformed", "tnc_abc"],
-  ["wrong control", encode({ ...credential, control_url: "https://other.test" })],
-  ["wrong team", encode({ ...credential, approval: { ...approval, team_id: id("tm", "b") } })],
-  ["wrong project", encode({ ...credential, approval: { ...approval, project_key: "elsewhere" } })],
-  [
-    "wrong deployment",
-    encode({ ...credential, approval: { ...approval, deployment_ids: [id("dpl", "b")] } }),
-  ],
-  ["all deployments", encode({ ...credential, approval: { ...approval, all_deployments: true } })],
-  [
-    "extra service",
-    encode({
-      ...credential,
-      approval: { ...approval, permissions: { manage: { production: "http", extra: "http" } } },
-    }),
-  ],
-  [
-    "connection grant",
-    encode({
-      ...credential,
-      approval: {
-        ...approval,
-        permissions: { ...approval.permissions, connect: { production: "http" } },
-      },
-    }),
-  ],
-  [
-    "expired",
-    encode({ ...credential, approval: { ...approval, expires_at: "2020-01-01T00:00:00Z" } }),
-  ],
-])("rejects a %s credential before any network call", async (_name, value) => {
+  { AUTHORIZER_TOKEN: "" },
+  { AUTHORIZER_ORIGIN: "http://other.test" },
+  { AUTHORIZER_ORIGIN: "https://other.test/path" },
+  { PROJECT: "project" },
+  { INSTALLATION_REFERENCE: "wrong" },
+])("rejects invalid hosting settings before discovery", async (changes) => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   const peers = vi.fn<() => Response>();
   vi.stubGlobal("fetch", fetch);
-  const response = await call("https://start.test", true, peers, donor, {
-    ...env,
-    DEPLOYMENT_CREDENTIAL: value,
-  });
+  const response = await call(start, true, peers, {}, { ...env, ...changes });
   expect(response.status).toBe(503);
   expect(await response.text()).toBe("");
   expect(fetch).not.toHaveBeenCalled();
@@ -262,19 +158,15 @@ it.each([
 });
 
 it.each([
-  ["denied", () => new Response("private upstream error", { status: 403 })],
-  ["redirect", () => Response.redirect("https://other.test")],
-  ["different grant", () => Response.json({ ...token, grant_id: id("pgrant", "b") })],
-  ["invalid token lifetime", () => Response.json({ ...token, expires_in: 301 })],
-])("does not enroll a publisher if the token exchange is %s", async (_name, reply) => {
+  [403, () => new Response("private upstream error", { status: 403 })],
+  [503, () => Response.redirect("https://other.test")],
+  [503, () => Response.json({ ...evidence, private: "secret" })],
+  [503, () => Response.json({ host_key: "incomplete" })],
+])("does not pass through invalid authorization replies (%s)", async (status, reply) => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(reply());
   vi.stubGlobal("fetch", fetch);
-  const response = await call(
-    "https://start.test",
-    true,
-    () => new Response(null, { status: 503, headers: { [NO_HOST_HEADER]: "1" } }),
-  );
-  expect(response.status).toBe(503);
+  const response = await call(start, true, empty, { renewal: true });
+  expect(response.status).toBe(status);
   expect(await response.text()).toBe("");
   expect(fetch).toHaveBeenCalledTimes(1);
 });

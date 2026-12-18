@@ -26,7 +26,7 @@ func writeControlStateProblem(ctx context.Context, response http.ResponseWriter,
 	}
 	switch {
 	case failure.Only(err, controlstate.ErrProjectManaged):
-		writeProblem(response, http.StatusConflict, controlv1.ProjectManaged, "resource is managed by project configuration; change the declaration and run tnl apply")
+		writeProblem(response, http.StatusConflict, controlv1.ProjectManaged, "resource is managed by project configuration; change the declaration and run tnl push NAME")
 	case errors.Is(err, controlstate.ErrTrafficSelection):
 		writeProblem(response, http.StatusBadRequest, controlv1.TrafficSelectionInvalid, "traffic selection is invalid or exceeds operator ceilings; lower the selected limits and retry")
 	case errors.Is(err, controlstate.ErrVisitorSignIn):

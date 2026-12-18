@@ -168,7 +168,7 @@ func NewPlanForService(ctx context.Context, cwd, service string, actionForFailur
 			plan.GeneratedAppService = true
 		} else {
 			plan.ConfigurationPath = filepath.Join(root, "tnl.yml")
-			plan.NewConfiguration = []byte("version: 1\ntnl:\n  services: {}\n")
+			plan.NewConfiguration = []byte("version: 1\ntnl:\n  environments:\n    local:\n      services: {}\n")
 			plan.Actions = append(plan.Actions, "Declare services in tnl.yml, then run:", "tnl generate")
 		}
 	}
@@ -216,14 +216,13 @@ func initConfigSource(service string) []byte {
 
 export default defineConfig({
   feedback: true,
-  services: { %s: {} },
-  deployments: {
+  environments: {
     local: {
-      targets: { %s: { public: true, type: "app" } },
+      services: { %s: { http: { app: true }, public: true } },
     },
   },
 });
-`, key, key))
+`, key))
 }
 
 func frameworkConfigPaths(root, framework string) []string {

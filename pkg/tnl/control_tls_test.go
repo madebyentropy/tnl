@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/credentials"
 )
 
 func TestGoSDKClassicalControlTLSIsExplicitForPreparationAndOpen(t *testing.T) {
@@ -30,15 +33,36 @@ func TestGoSDKClassicalControlTLSIsExplicitForPreparationAndOpen(t *testing.T) {
 			server.TLS = &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}
 			server.StartTLS()
 			defer server.Close()
-			enrollment, err := opaqueid.New(opaqueid.PublisherEnrollmentPrefix)
+			options := Options{AllowClassicalControlTLS: allow,
+				ServerURL: server.URL, HTTPClient: server.Client(), StateProtection: ProtectionFile,
+				StateDir: filepath.Join(t.TempDir(), "state")}
+			db, err := clientstate.OpenWithOptions(t.Context(), options.StateDir, clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
 			if err != nil {
 				t.Fatal(err)
 			}
-			options := Options{AllowClassicalControlTLS: allow, EnrollmentKey: enrollment + ".fixture-secret",
-				ServerURL: server.URL, HTTPClient: server.Client(), StateProtection: ProtectionFile,
-				StateDir: filepath.Join(t.TempDir(), "state")}
+			defer db.Close()
+			profile, err := db.Server(t.Context(), server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := opaqueid.New(opaqueid.ControlSessionPrefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			access, _, _, err := credentials.NewAccessToken()
+			if err != nil {
+				t.Fatal(err)
+			}
+			refresh, _, _, err := credentials.NewRefreshToken()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := profile.SaveControlSession(t.Context(), clientstate.ControlSession{SessionID: session, AccessToken: access.String(),
+				AccessExpiresAt: time.Now().Add(time.Hour), RefreshToken: refresh.String(), RefreshExpiresAt: time.Now().Add(24 * time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := PreparePublisherIdentity(t.Context(), options); err == nil {
-				t.Fatal("unavailable fixture unexpectedly enrolled a publisher")
+				t.Fatal("unavailable fixture unexpectedly prepared a publisher")
 			}
 			if _, err := Open(t.Context(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), options); err == nil {
 				t.Fatal("unavailable fixture unexpectedly opened a publication")

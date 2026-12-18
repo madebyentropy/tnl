@@ -21,6 +21,7 @@ import (
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/security/rdsroots"
 )
 
@@ -48,6 +49,12 @@ func Load(ctx context.Context, region string) (Clients, error) {
 	if err != nil {
 		return Clients{}, discoveryError(Authentication, err)
 	}
+	return ClientsFromConfig(ctx, cfg)
+}
+
+// ClientsFromConfig applies the same response bounds and endpoint policy
+// when a local author checks metadata with an explicitly selected profile.
+func ClientsFromConfig(ctx context.Context, cfg aws.Config) (Clients, error) {
 	cfg.ClientLogMode, cfg.Logger = 0, logging.Nop{}
 	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
 		return Clients{}, discoveryError(Authentication, err)
@@ -199,7 +206,7 @@ func discoverRDS(ctx context.Context, client RDS, r Request) (ResolvedTarget, er
 	if !resourcePattern.MatchString(id) || !validHostname(host) || port < 1 || port > 65535 || len(caID) > 128 {
 		return ResolvedTarget{}, discoveryError(Metadata, nil)
 	}
-	if r.Protocol == "postgres" && engine != "postgres" && engine != "aurora-postgresql" || r.Protocol == "mysql" && engine != "mysql" && engine != "aurora-mysql" {
+	if config.RDSProtocol(engine) != r.Protocol {
 		return ResolvedTarget{}, discoveryError(Metadata, nil)
 	}
 	if status != "available" {

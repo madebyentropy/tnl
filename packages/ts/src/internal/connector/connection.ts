@@ -14,7 +14,7 @@ import type {
 import { nativeStreams } from "./native_stream.js";
 import { ownerIPC, type OwnerIPC } from "./connection_ipc.js";
 import type { NativeScope } from "./context.js";
-import { cancellable, shutdownBudget } from "./cancellation.js";
+import { activationReplyTimeout, cancellable, shutdownBudget } from "./cancellation.js";
 import type { ConnectionSnapshot } from "./snapshot.js";
 import * as z from "zod";
 import { parseValue } from "../validation.js";
@@ -91,7 +91,8 @@ async function machineUntraced(
         scope.binary,
         [...command, ...args],
         {
-          timeout: args[0] === "sdk-prepare" ? 45_000 : 25_000,
+          // the native owner bounds activation at 90s. allow its reply and cleanup.
+          timeout: args[0] === "sdk-prepare" ? 110_000 : 25_000,
           maxBuffer: maximumBytes,
           encoding: "utf8",
           env: { ...launchEnvironment(), ...scope.environment },
@@ -259,7 +260,7 @@ async function requestWorkload(
   return raw;
 }
 
-function parsePrepared(value: unknown, name: string, file: string) {
+function parsePrepared(value: unknown, name: string, file: string, publisher?: string) {
   const { project_runtime: project, connection: snapshot } = parseValue(
     preparedConnectionSchema,
     value,
@@ -268,6 +269,7 @@ function parsePrepared(value: unknown, name: string, file: string) {
   const metadata = project.services[name];
   if (
     metadata === undefined ||
+    snapshot.publisher !== publisher ||
     metadata.protocol !== snapshot.protocol ||
     (snapshot.protocol !== "tcp" && metadata.hostname !== snapshot.ssl.servername) ||
     ((snapshot.protocol === "http" || snapshot.protocol === "kubernetes") &&
@@ -301,6 +303,7 @@ export function managedFetch(
   let pool: Pool | undefined;
   let dispatcher: Dispatcher | undefined;
   let poolKey: string | undefined;
+  const handoffs = new Map<string, number>();
   const retired = new Set<Pool>();
   const uploads = new Set<(reason?: unknown) => Promise<void>>();
   const copies = new Set<Promise<void>>();
@@ -378,11 +381,16 @@ export function managedFetch(
       const { Pool, buildConnector, fetch: transportFetch } = await import("undici/index.js");
       lifetime.throwIfAborted();
       if (closed) throw new TnlError("sdk.client_closed");
+      const sequence = "handoff" in snapshot ? (snapshot.handoff?.sequence ?? 0) : 0;
+      const previous = handoffs.get(snapshot.transportID) ?? 0;
+      if (sequence < previous) throw new TnlError("sdk.connection_unavailable");
+      if (sequence > previous) handoffs.set(snapshot.transportID, sequence);
       const nextKey = JSON.stringify([
         snapshot.host,
         snapshot.port,
         snapshot.ssl,
         snapshot.transportID,
+        sequence,
       ]);
       if (pool === undefined || poolKey !== nextKey) {
         if (pool !== undefined) {
@@ -404,7 +412,7 @@ export function managedFetch(
           // the origin was validated as a loopback HTTP address by local selection.
           pool = new Pool(url, options);
         } else {
-          const connect = buildConnector(snapshot.ssl);
+          const connect = buildConnector({ ...snapshot.ssl, timeout: activationReplyTimeout });
           pool = new Pool(url, {
             ...options,
             connect(options, callback) {
@@ -682,7 +690,7 @@ export function deploymentConnector(
   const http = new Map<string, ReturnType<typeof managedFetch>>();
   const openers = new Map<string, TnlOpenStream<TnlTLSStream>>();
   const streams = nativeStreams();
-  const prepareRemoteWork = async (name: string) => {
+  const prepareRemoteWork = async (name: string, publisher?: string) => {
     if (closed) throw closedError;
     if (selection.token === undefined && selection.handle !== undefined) {
       const file = selection.handle;
@@ -696,6 +704,9 @@ export function deploymentConnector(
         });
       }
       const ipc = await borrowed;
+      if (ipc.publisher !== undefined && publisher !== undefined && publisher !== ipc.publisher)
+        throw new TnlError("sdk.configuration_invalid");
+      const selected = publisher ?? ipc.publisher;
       const prepared = parsePrepared(
         await ipc.prepare(
           name,
@@ -706,9 +717,11 @@ export function deploymentConnector(
             name: selection.name,
           },
           pathSelection,
+          selected,
         ),
         name,
         file,
+        selected,
       );
       if (closed) throw closedError;
       return prepared;
@@ -739,6 +752,7 @@ export function deploymentConnector(
           )
         : { deployment }),
       requested_at,
+      ...(publisher === undefined ? {} : { publisher }),
       ...(pathSelection === undefined ? {} : { path_selection: pathSelection }),
     };
     const args = [
@@ -765,7 +779,7 @@ export function deploymentConnector(
     const value = parseValue(sdkPreparationSchema, raw, "sdk.response_invalid");
     if ("reason" in value) throw machineError({ stderr: JSON.stringify(value) }, "sdk-prepare");
     if (value.owner.executable !== scope.binary) throw new TnlError("sdk.response_invalid");
-    const prepared = parsePrepared(value.prepared, name, value.owner.connection_handle);
+    const prepared = parsePrepared(value.prepared, name, value.owner.connection_handle, publisher);
     if (scope.entry === undefined) {
       const ipc = scope.open(prepared.file);
       void ipc.catch(() => {});
@@ -774,8 +788,8 @@ export function deploymentConnector(
     if (closed) throw closedError;
     return prepared;
   };
-  const prepareRemote = (name: string) => {
-    const work = prepareRemoteWork(name);
+  const prepareRemote = (name: string, publisher?: string) => {
+    const work = prepareRemoteWork(name, publisher);
     pending.add(work);
     void work.then(
       () => pending.delete(work),
@@ -784,31 +798,37 @@ export function deploymentConnector(
     return work;
   };
   return {
-    acquire(name: string) {
+    acquire(name: string, publisher?: string) {
       if (closed) throw closedError;
       if (pending.size >= 64) throw new TnlError("sdk.connection_unavailable");
-      const work = prepareRemote(name).then((prepared) => {
+      const work = prepareRemote(name, publisher).then((prepared) => {
         const protocol = prepared.snapshot.protocol;
         let fetch: TnlFetch | undefined;
         if (prepared.snapshot.protocol === "http") {
           const url = prepared.snapshot.url;
-          let transport = http.get(url);
+          const transportKey = JSON.stringify([name, publisher, url]);
+          let transport = http.get(transportKey);
           if (transport === undefined) {
+            if (http.size >= 64 + (selection.services?.length ?? 0))
+              throw new TnlError("sdk.client_capacity");
             transport = managedFetch(
               url,
-              async (signal) => (await waitForPreparation(prepareRemote(name), signal)).snapshot,
+              async (signal) =>
+                (await waitForPreparation(prepareRemote(name, publisher), signal)).snapshot,
               () => shutdownUntil,
             );
-            http.set(url, transport);
+            http.set(transportKey, transport);
           }
           fetch = transport;
         }
-        const { expires: _expires, ...binding } = prepared.snapshot;
-        const openerKey = JSON.stringify([name, protocol]);
+        const { expires: _expires, handoff, ...binding } = prepared.snapshot;
+        const openerKey = JSON.stringify([name, protocol, publisher]);
         let open = openers.get(openerKey);
         if (open === undefined) {
+          if (openers.size >= 64 + (selection.services?.length ?? 0))
+            throw new TnlError("sdk.client_capacity");
           open = streams.open(async (signal) => {
-            const selected = await waitForPreparation(prepareRemote(name), signal);
+            const selected = await waitForPreparation(prepareRemote(name, publisher), signal);
             if (selected.snapshot.protocol !== protocol) throw new TnlError("sdk.response_invalid");
             return selected.snapshot;
           });
@@ -816,6 +836,7 @@ export function deploymentConnector(
         }
         return {
           key: JSON.stringify([prepared.file, binding]),
+          ...(handoff === undefined ? {} : { handoff }),
           connection: settings(prepared.snapshot, open, fetch),
           protocol,
         };

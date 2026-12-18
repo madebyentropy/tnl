@@ -25,13 +25,16 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
+	"github.com/madebyentropy/tnl/pkg/tnl"
 )
+
+const actionPublisher = "p-abcdefghijkl"
 
 // the action returns after startup. only its explicit private job-runtime source
 // may outlive that call; SDK callbacks and static assertions remain finite.
 func TestIntegrationConnectionConnectorOwnerActionBackgroundRefresh(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
-	for _, source := range []string{"fresh", "unavailable", "stalled", "redirect", "replacement-job", "static", "wrong-audience", "wrong-provider"} {
+	for _, source := range []string{"fresh", "pinned", "unavailable", "stalled", "redirect", "replacement-job", "static", "wrong-audience", "wrong-provider"} {
 		t.Run(source, func(t *testing.T) {
 			runConnectionNativeOwnerStartup(t, "http", "action-"+source)
 		})
@@ -58,7 +61,7 @@ func rejectMismatchedActionRefresh(t *testing.T, binary string, env, args []stri
 }
 
 type actionRefreshFixture struct {
-	root, mode                              string
+	root, mode, project                     string
 	state                                   connectorruntime.Status
 	prepared                                connectorruntime.Prepared
 	roots                                   *x509.CertPool
@@ -74,8 +77,9 @@ type actionRefreshFixture struct {
 
 func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 	t.Helper()
+	refreshes := f.mode == "action-fresh" || f.mode == "action-pinned"
 	t.Cleanup(func() {
-		if !t.Failed() || f.mode == "action-fresh" {
+		if !t.Failed() || refreshes {
 			return
 		}
 		data, readErr := os.ReadFile(filepath.Join(filepath.Dir(f.state.ConnectionHandle), "stopped.json"))
@@ -97,12 +101,36 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 	if err != nil || !initialHandle.ExpiresAt.Equal(f.state.ExpiresAt) || !initialHandle.ExpiresAt.Equal(connectorworkload.SessionDeadline(original)) {
 		t.Fatal("startup handle did not retain the accepted proof and optional hard deadline", err)
 	}
+	if f.mode == "action-pinned" && (first.Publisher != actionPublisher || f.state.Publisher != actionPublisher || initialHandle.Publisher != actionPublisher) {
+		t.Fatal("Action startup lost the selected publisher")
+	}
+	var borrower *tnl.Environment
+	if refreshes {
+		t.Setenv("TNL_CONNECTION_HANDLE", f.state.ConnectionHandle)
+		t.Setenv("TNL_PATH_SELECTION", "")
+		t.Setenv("TNL_TOKEN", "")
+		if err := os.Unsetenv("TNL_TOKEN"); err != nil {
+			t.Fatal(err)
+		}
+		borrower, err = tnl.OpenEnvironment(t.Context(), "remote", tnl.EnvironmentOptions{
+			Project: f.project, Services: map[string]string{"api": "http"}, Binary: "/absent/tnl",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer borrower.Close()
+		if first.Publisher != "" {
+			if _, err := borrower.Connect(t.Context(), "api", tnl.ConnectOptions{Publisher: "p-abcdefghijkm"}); err == nil {
+				t.Fatal("Go borrower overrode the job's publisher")
+			}
+		}
+	}
 	argv, err := exec.CommandContext(t.Context(), "ps", "-p", strconv.Itoa(f.state.PID), "-o", "command=").Output()
 	if err != nil {
 		t.Fatal("could not inspect detached owner arguments", err)
 	}
 	// the starter has exited and the checkout was removed by the shared fixture.
-	// no later caller supplies another assertion or invokes preparation/attach.
+	// no caller supplies an assertion or prepares a connection during refresh.
 	ctx, cancel := context.WithDeadline(t.Context(), f.expiry.Add(5*time.Second))
 	defer cancel()
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: f.roots, ServerName: first.SSL.ServerName}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -131,7 +159,7 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 		line, err := reader.ReadString('\n')
 		result <- readResult{line, err}
 	}()
-	if f.mode == "action-fresh" {
+	if refreshes {
 		timer := time.NewTimer(time.Until(f.expiry))
 		defer timer.Stop()
 		select {
@@ -143,7 +171,7 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 	timer := time.NewTimer(time.Until(f.expiry.Add(time.Second)))
 	defer timer.Stop()
 	<-timer.C
-	if f.mode == "action-fresh" {
+	if refreshes {
 		close(f.release)
 		select {
 		case read := <-result:
@@ -162,6 +190,9 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 			t.Fatal(err)
 		}
 		calls, current, keys := f.inspect()
+		if state.Publisher != first.Publisher || after.Connection.Publisher != first.Publisher {
+			t.Fatal("refresh changed the job's publisher selection")
+		}
 		if state.PID != f.state.PID || state.ConnectionHandle != f.state.ConnectionHandle || first.TransportID != after.Connection.TransportID || first.Host != after.Connection.Host || first.Port != after.Connection.Port || !after.Connection.ExpiresAt.After(first.ExpiresAt) || f.streams.Load() != 1 {
 			t.Fatal("refresh replaced the Action owner, listener, transport or original stream")
 		}
@@ -182,6 +213,16 @@ func qualifyActionBackgroundRefresh(t *testing.T, f actionRefreshFixture) {
 		}
 		if state.ExpiresAt.After(current.IdentityExpiresAt) || current.LeaseExpiresAt.After(current.IdentityExpiresAt) || after.Connection.ExpiresAt.After(current.LeaseExpiresAt) || after.Connection.ExpiresAt.After(current.IdentityExpiresAt) || current.ExpiresAt != nil && (state.ExpiresAt.After(*current.ExpiresAt) || current.LeaseExpiresAt.After(*current.ExpiresAt) || after.Connection.ExpiresAt.After(*current.ExpiresAt)) {
 			t.Fatal("refresh relaxed a proof, lease or fixed session expiry")
+		}
+		borrowed, err := borrower.Connect(t.Context(), "api")
+		if err != nil || borrowed.Publisher != first.Publisher || borrowed.TransportID != first.TransportID || borrowed.Port != first.Port || !borrowed.ExpiresAt.After(first.ExpiresAt) {
+			t.Fatal("Go borrower lost the refreshed job connection", err)
+		}
+		if err := borrower.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := connectorruntime.ReadHandle(f.state.ConnectionHandle); err != nil {
+			t.Fatal("closing the Go borrower stopped the job", err)
 		}
 		t.Logf("Action expiry: handle before=%s after=%s; connection=%s lease=%s proof=%s", f.state.ExpiresAt.Format(time.RFC3339Nano), state.ExpiresAt.Format(time.RFC3339Nano), after.Connection.ExpiresAt.Format(time.RFC3339Nano), current.LeaseExpiresAt.Format(time.RFC3339Nano), current.IdentityExpiresAt.Format(time.RFC3339Nano))
 	} else {

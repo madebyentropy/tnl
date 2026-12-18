@@ -27,7 +27,7 @@ const (
 )
 
 type IntegrationBrowserStore interface {
-	IntegrationSetupTeam(context.Context, string, string, time.Time) (string, error)
+	IntegrationSetupTeam(context.Context, string, time.Time) (string, error)
 	ReviewIntegration(context.Context, string, string, string, time.Time) (state.IntegrationReview, error)
 	SealIntegrationBrowser(string, state.IntegrationBrowser) (string, error)
 	OpenIntegrationBrowser(string, string, time.Time) (state.IntegrationBrowser, error)
@@ -37,46 +37,56 @@ var integrationPage = browserpage.New(`<p class="eyebrow">[ {{.TeamName}} / {{.P
 <h1>{{.Name}}</h1>
 {{if eq .Provider "aws"}}
 <p>Account <strong>{{.AccountID}}</strong> · {{.Region}}<br>
-{{if eq .Compute "microvm"}}On demand · Lambda MicroVMs{{else}}Always on · ECS{{end}}</p>
+Amazon ECS on Fargate</p>
 {{if not .Paired}}
 <details>
 <summary>Review permissions · tnl AWS template v1</summary>
-<p>The pairing function reads this stack and reports its identity to control. Publishers can describe RDS databases and EKS clusters in this region, write logs, and read and write certificates in a private S3 bucket shared by this integration.</p>
-{{if eq .Compute "microvm"}}
-<p>Control invokes the launcher to start or check a MicroVM. The launcher passes the publisher role and network connector to Lambda. The publisher can request termination. Lambda creates network interfaces and can allocate public IPs if you select service-managed egress.</p>
-{{else}}
+<p>The pairing function reads this stack and reports its identity to control. Publishers can describe the RDS databases and EKS clusters you specify, write logs, and read and write certificates in a private S3 bucket shared by this integration.</p>
+<p>Manual targets use the publisher's network access without an AWS lookup.</p>
 <p>Fargate pulls the publisher image from ECR. Publishers can inspect this ECS service and manage scale-in protection on its tasks. Service Auto Scaling adjusts the task count within your limits.</p>
-{{end}}
+<p>If the minimum is zero, control can invoke your activation function when a visitor connects. That function can describe and update only this ECS service. It starts one task when the desired count is zero.</p>
 <p>Choose subnets with outbound access to control, relays and AWS. Allow the publisher security group to reach your targets. The stack retains the certificate bucket on deletion.</p>
 </details>
 {{end}}
 {{else}}<p>Self-managed host</p>{{end}}
 {{if .Paired}}
 <p class="intro">Paired. Use <code>via: "{{.Name}}"</code> in an environment to assign its services.</p>
+{{if eq .Provider "host"}}<p>On the paired host, start the publisher if it isn't already running:</p>
+<pre><code>tnl publisher serve</code></pre>
+<p>Use the same state directory you paired. If it holds several installations, add <code>--name</code> with the local installation name.</p>{{end}}
 {{else if .Installation}}
 <p class="intro">Review the installation before pairing it with {{.TeamName}}.</p>
-{{if eq .Provider "host"}}<p>Compare the publisher identity below with the host fingerprint printed by tnl.</p>{{end}}
+{{if eq .Provider "host"}}<p>Compare this fingerprint with the one printed by tnl on the host.</p>
+<div class="details">Host fingerprint <code class="destination">{{.Installation.RuntimeIdentity}}</code></div>
+<p>Approve within 24 hours of pairing. If the request expires, stop any waiting publishers and repeat the pairing command on the same host.</p>
+{{else}}
 <div class="details">Resource <code class="destination">{{.Installation.ResourceID}}</code>
 <p>Publisher identity <code class="destination">{{.Installation.RuntimeIdentity}}</code></p>
 {{if .Installation.RuntimeRoleID}}<p>Role ID <code class="destination">{{.Installation.RuntimeRoleID}}</code></p>{{end}}
 {{if .Installation.ComputeResource}}<p>Compute <code class="destination">{{.Installation.ComputeResource}}</code></p>{{end}}
-{{if .Installation.LauncherARN}}<p>Launcher <code class="destination">{{.Installation.LauncherARN}}</code></p>{{end}}</div>
-<p>Publishers can serve services assigned to this integration. Approval also gives you permission to assign environments to it.</p>
+{{if .Installation.LauncherARN}}<p>Launcher <code class="destination">{{.Installation.LauncherARN}}</code></p>
+<p>Startup from zero is {{if .Installation.OnDemand}}enabled{{else}}disabled{{end}}. Changing the minimum task count can enable or disable this launcher without another approval.</p>{{end}}</div>
+{{end}}
+<p>This integration is a security boundary. All projects using it share its publishers' network access and cloud permissions. Approval lets you assign environments to it.</p>
 <form method="post">
 <input type="hidden" name="binding" value="{{.Binding}}">
 <button type="submit">pair with {{.TeamName}}</button>
 </form>
 {{else}}
 {{if eq .Provider "aws"}}
+{{if .UnsupportedRegion}}
+<p>This release has no AWS builds for {{.Region}}. Choose a supported region when creating the integration.</p>
+{{else}}
 {{if .ConsoleURL}}
 <p><a href="{{.ConsoleURL}}" target="_blank" rel="noopener noreferrer">Launch in AWS Console ↗</a></p>
 {{else}}
 <p>Supply regional artifact pins when deploying. This server has no published bundle for {{.Compute}} in {{.Region}}.</p>
 {{end}}
 <p>Download <a href="?download=cloudformation">CloudFormation</a> · <a href="?download=pulumi">Pulumi</a> · <a href="?download=terraform">Terraform</a></p>
+{{end}}
 {{else}}
 <p>Run this command on your host:</p>
-<pre><code>tnl integration pair {{.Name}} --team {{.TeamName}} --server {{.ControlURL}} --registration {{.ID}}</code></pre>
+<pre><code>tnl publisher pair {{.Name}} --team {{.TeamName}} --server {{.ControlURL}} --registration {{.ID}}</code></pre>
 <p>Keep the host fingerprint to check before approving.</p>
 {{end}}
 <p class="intro">Waiting for the installation to report to tnl. You can close this page and return when deployment finishes.</p>
@@ -114,14 +124,18 @@ func (h *handler) integrationBrowser(r *http.Request) (state.IntegrationBrowser,
 	return b, c.Value
 }
 
-func (h *handler) beginIntegrationLogin(w http.ResponseWriter, r *http.Request, provider, ref string) {
+func (h *handler) beginIntegrationLogin(w http.ResponseWriter, r *http.Request, ref string) {
 	now := time.Now()
-	team, err := h.dependencies.IntegrationBrowser.IntegrationSetupTeam(r.Context(), provider, ref, now)
+	team, err := h.dependencies.IntegrationBrowser.IntegrationSetupTeam(r.Context(), ref, now)
 	if err != nil {
+		if opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix) && failure.Only(err, state.ErrServiceAccess) {
+			writeProblem(w, http.StatusForbidden, controlv1.Forbidden, "this setup URL is no longer available; if approval expired, request a new installation report or repeat the pairing command on the host")
+			return
+		}
 		integrationProblem(w, r, err)
 		return
 	}
-	b := state.IntegrationBrowser{Provider: provider, Reference: ref, TeamID: team, Nonce: oauth2.GenerateVerifier(), Verifier: oauth2.GenerateVerifier(), ExpiresAt: now.Add(5 * time.Minute)}
+	b := state.IntegrationBrowser{Reference: ref, TeamID: team, Nonce: oauth2.GenerateVerifier(), Verifier: oauth2.GenerateVerifier(), ExpiresAt: now.Add(5 * time.Minute)}
 	callback := h.config.ControlURL + browserCallbackPath
 	intent, err := h.dependencies.CompanyBrowser.PrepareCompanyBrowser(r.Context(), team, h.config.OIDCIssuer, h.config.OIDCClientID, callback, now)
 	if err != nil {
@@ -165,9 +179,9 @@ func (h *handler) completeIntegrationLogin(w http.ResponseWriter, r *http.Reques
 	}
 	// retain only the access token, scoped by the encrypted cookie to one
 	// setup. every review and approval checks the live session again.
-	b = state.IntegrationBrowser{Provider: b.Provider, Reference: b.Reference, TeamID: b.TeamID, AccessToken: issued.AccessToken.String(), ExpiresAt: issued.AccessExpiresAt}
+	b = state.IntegrationBrowser{Reference: b.Reference, TeamID: b.TeamID, AccessToken: issued.AccessToken.String(), ExpiresAt: issued.AccessExpiresAt}
 	if _, ok = h.saveIntegrationCookie(w, r, b); ok {
-		http.Redirect(w, r, "/setup/"+b.Provider+"/"+b.Reference, http.StatusSeeOther)
+		http.Redirect(w, r, "/setup/"+b.Reference, http.StatusSeeOther)
 	}
 }
 
@@ -175,8 +189,8 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 	w = failureproblem.BrowserResponse(w, r)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	provider, ref := r.PathValue("provider"), r.PathValue("reference")
-	if (provider != "host" && provider != "aws") || (!opaqueid.Valid(ref, opaqueid.IntegrationPrefix) && !opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix)) {
+	ref := r.PathValue("reference")
+	if !opaqueid.Valid(ref, opaqueid.IntegrationPrefix) && !opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix) {
 		writeProblem(w, 404, controlv1.NotFound, "setup not found")
 		return
 	}
@@ -185,12 +199,12 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, cookie := h.integrationBrowser(r)
-	if b.Reference != ref || b.Provider != provider || b.AccessToken == "" {
+	if b.Reference != ref || b.AccessToken == "" {
 		if r.Method != http.MethodGet {
 			writeProblem(w, 403, controlv1.Forbidden, "open the setup page again")
 			return
 		}
-		h.beginIntegrationLogin(w, r, provider, ref)
+		h.beginIntegrationLogin(w, r, ref)
 		return
 	}
 	principal, err := h.authorizer.AuthorizeControlReads(r.Context(), b.AccessToken)
@@ -227,17 +241,25 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		http.Redirect(w, r, "/setup/"+provider+"/"+paired.ID, http.StatusSeeOther)
+		http.Redirect(w, r, "/setup/"+paired.ID, http.StatusSeeOther)
 		return
 	}
 	var setup awsstack.Setup
-	if !review.Paired && review.Installation == nil && provider == "aws" {
+	var unsupported bool
+	if !review.Paired && review.Installation == nil && review.Provider == "aws" {
 		setup = awsstack.Setup{Name: review.Name, Team: review.TeamName, Registration: review.ID, ControlURL: h.config.ControlURL,
-			Compute: review.Compute, Region: review.Region, Distribution: h.config.AWSIntegrations[review.Region]}
+			Region: review.Region}
+		if h.config.HostedAWSBuilds {
+			setup.Regions = h.config.AWSIntegrations
+			_, supported := setup.Regions[review.Region]
+			unsupported = !supported
+		} else {
+			setup.Distribution = h.config.AWSIntegrations[review.Region]
+		}
 	}
 	if query := r.URL.Query(); query.Has("download") {
 		kind := query.Get("download")
-		if setup.Registration == "" || len(query["download"]) != 1 || (kind != "cloudformation" && kind != "pulumi" && kind != "terraform") {
+		if unsupported || setup.Registration == "" || len(query["download"]) != 1 || (kind != "cloudformation" && kind != "pulumi" && kind != "terraform") {
 			writeProblem(w, 404, controlv1.NotFound, "installation download not found")
 			return
 		}
@@ -261,5 +283,6 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 	_ = integrationPage.Write(w, browserpage.Page{Title: "pair integration", Content: struct {
 		state.IntegrationReview
 		Binding, ConsoleURL, ControlURL string
-	}{review, binding, setup.ConsoleURL(), h.config.ControlURL}})
+		UnsupportedRegion               bool
+	}{review, binding, setup.ConsoleURL(), h.config.ControlURL, unsupported}})
 }

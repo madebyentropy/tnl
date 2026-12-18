@@ -6,14 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/client/auth"
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientserver "github.com/madebyentropy/tnl/internal/client/server"
@@ -27,7 +23,6 @@ import (
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
 	"github.com/madebyentropy/tnl/internal/publisher/httpaccess"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	"github.com/madebyentropy/tnl/internal/publisher/requestlimit"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
@@ -54,7 +49,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	finish := a.manager.BeginPreparation()
 	defer finish()
 	canonical, err := targetsyntax.NormalizeTarget(request.Target)
-	if err != nil || canonical != request.Target || request.PublisherCredentialFile != "" && request.PublisherIdentityId != "" ||
+	if err != nil || canonical != request.Target ||
 		request.AccessMode != nil && !request.AccessMode.Valid() || request.Ip != nil && len(*request.Ip) > 32 {
 		return publisherprotocol.Registration{}, errors.New("invalid invocation target or policy")
 	}
@@ -68,13 +63,6 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		if err := supplied.replace(request.Certificate.CertificatePem, request.Certificate.PrivateKeyPem); err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-	}
-	file := request.PublisherCredentialFile
-	if file == "" && request.PublisherIdentityId == "" && request.Deployment == nil && a.sdkPublisher == nil {
-		file = os.Getenv("TNL_PUBLISHER_CREDENTIAL_FILE")
-	}
-	if file != "" && (!filepath.IsAbs(file) || len(file) > 4096 || strings.ContainsRune(file, 0)) {
-		return publisherprotocol.Registration{}, credentialfile.ErrInvalid
 	}
 	for _, service := range a.manager.Snapshot().Services {
 		if service.Name != request.InvocationId || service.RegistrationID == "" {
@@ -93,10 +81,9 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		}
 		return publisherprotocol.Registration{Version: 1, RegistrationID: service.RegistrationID, Owner: request.Owner, Target: request.Target}, nil
 	}
-	var native *publisheridentity.Native
 	var saved controlv1.Service
 	var cfg publisherservice.RunConfig
-	var credentialExpiry time.Time
+	var assignment context.Context
 	// cleanup is installed before allocation: an uncertain response still owns
 	// recovery of the exact invocation, even if cancellation wins registration.
 	var cleanup func(context.Context) error
@@ -128,25 +115,14 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		}
 	}()
 	server := ""
-	if a.sdkPublisher != nil || request.EnrolledService != "" {
-		var selection deploymentInvocation
-		selection, err = a.prepareEnrolledInvocation(ctx, request)
+	if a.sdkPublisher != nil || request.AssignedService != "" {
+		selection, err := a.prepareAssignedInvocation(ctx, request)
+		cleanup = selection.Release
 		if err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-		native, saved, cfg = selection.native, selection.service, selection.config
-		server = native.ControlURL()
-	} else if request.Deployment != nil {
-		var selection deploymentInvocation
-		selection, err = a.prepareDeploymentInvocation(ctx, request, options)
-		cleanup = selection.cleanup
-		if err != nil {
-			return publisherprotocol.Registration{}, err
-		}
-		native, saved = selection.native, selection.service
-		credentialExpiry = selection.expiresAt
-		server = native.ControlURL()
-		cfg = selection.config
+		saved, cfg, assignment = selection.Service, selection.Config, selection.Authority
+		server = selection.Native.ControlURL()
 	} else {
 		server = valueOrEmpty(a.project.Config.Server)
 		if request.ServerUrl != nil {
@@ -167,25 +143,16 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		if err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-		control, err := clientcontrol.New(server, nil, "")
+		native, err := publisheradhoc.PrepareNamespace(ctx, a.state, profile, publisheradhoc.NamespaceOptions{
+			Server: server, ProjectTeam: valueOrEmpty(a.project.Config.Team),
+		})
 		if err != nil {
-			return publisherprotocol.Registration{}, err
-		}
-		authority, err := clientauthority.New(server, nil, "")
-		if err != nil {
-			return publisherprotocol.Registration{}, err
-		}
-		native, err = publisheridentity.ResolveAdHoc(ctx, profile, publisheridentity.NativeControl{Services: control, Allocations: control}, authority, server, "", "", "", file, "", request.PublisherIdentityId, nil)
-		if err != nil {
-			if file != "" && errors.Is(err, publisheridentity.ErrScope) {
-				return publisherprotocol.Registration{}, credentialfile.ErrInvalid
-			}
 			return publisherprotocol.Registration{}, err
 		}
 		options.ControlURL, options.State, options.Publisher = server, profile, native
 		prepared, err := publisheradhoc.Prepare(ctx, options)
 		if prepared != nil {
-			cleanup = invocationCleanup(prepared.Cleanup, time.Time{}, deadline)
+			cleanup = invocationCleanup(prepared.Cleanup, prepared.Service.ExpiresAt, deadline)
 		}
 		if err != nil {
 			return publisherprotocol.Registration{}, err
@@ -230,7 +197,9 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	cfg.ShutdownContext = a.manager.PublicationShutdownContext(id)
 	cfg.TransportTLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	cfg.InspectionMode = policy.Mode
-	cfg.PreferredRegions = slices.Clone(a.project.Config.PreferredRegions)
+	if assignment == nil {
+		cfg.PreferredRegions = slices.Clone(a.project.Config.PreferredRegions)
+	}
 	if !request.TelemetryDisabled {
 		cfg.Telemetry = a.Telemetry
 	}
@@ -239,11 +208,11 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 			return publisherprotocol.Registration{}, err
 		}
 	}
-	expires := credentialExpiry
-	if saved.ExpiresAt != nil && (expires.IsZero() || saved.ExpiresAt.Before(expires)) {
+	var expires time.Time
+	if saved.ExpiresAt != nil {
 		expires = *saved.ExpiresAt
 	}
-	publication := a.invocationPublication(service, cfg, address, expires)
+	publication := a.invocationPublication(service, cfg, address, expires, assignment)
 	if address == "" {
 		publication.Check = func(ctx context.Context, service publisherapp.Service) publisherapp.Observation {
 			return publisherapp.ProbeServiceTarget(ctx, service, privateTarget)
@@ -268,8 +237,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	return publisherprotocol.Registration{Version: 1, RegistrationID: id, Owner: request.Owner, Target: request.Target}, nil
 }
 
-// both allocation authorities receive the same app-selected options. adhoc owns
-// request construction, target trust, saved-fact validation, and native cleanup.
+// adhoc owns the allocation request, target trust, saved facts and cleanup.
 func invocationOptions(request publisherprotocol.Invocation) (publisheradhoc.Options, error) {
 	limits, err := requestlimit.ParseLimits(request.Limits)
 	if err != nil {
@@ -288,7 +256,7 @@ func invocationOptions(request publisherprotocol.Invocation) (publisheradhoc.Opt
 
 // the app worker owns journaling and joined cleanup. these callbacks bind its
 // observations and public readiness proof to the actual prepared service run.
-func (a *appRuntime) invocationPublication(service publisherapp.Service, base publisherservice.RunConfig, address string, expires time.Time) *publisherapp.ServicePublication {
+func (a *appRuntime) invocationPublication(service publisherapp.Service, base publisherservice.RunConfig, address string, expires time.Time, assignment context.Context) *publisherapp.ServicePublication {
 	var mu sync.Mutex
 	var current httpaccess.ReadinessRun
 	var proof *httpaccess.ReadinessProof
@@ -326,6 +294,25 @@ func (a *appRuntime) invocationPublication(service publisherapp.Service, base pu
 		defer cancel()
 		cfg := base
 		cfg.ShutdownContext = a.manager.PublicationShutdownContext(service.RegistrationID)
+		if assignment != nil {
+			if assignment.Err() != nil {
+				return publisheridentity.ErrScope
+			}
+			var expire context.CancelFunc
+			cfg.ShutdownContext, expire = context.WithCancel(cfg.ShutdownContext)
+			defer expire()
+			expired := make(chan struct{})
+			stop := context.AfterFunc(assignment, func() {
+				defer close(expired)
+				expire()
+				cancel()
+			})
+			defer func() {
+				if !stop() {
+					<-expired
+				}
+			}()
+		}
 		cfg.ObserveSummary = func(value inspection.Summary) {
 			if summary != nil {
 				summary(value)
@@ -425,8 +412,12 @@ func (a *appRuntime) invocationPublication(service publisherapp.Service, base pu
 }
 
 // retain one exact allocation for transient retries. permanent authority loss or
-// the captured grant deadline retires only local ownership, never remote state.
-func invocationCleanup(remove func(context.Context) error, expiresAt time.Time, deadline func() time.Time) func(context.Context) error {
+// the saved service deadline retires only local ownership, never remote state.
+func invocationCleanup(remove func(context.Context) error, expires *time.Time, deadline func() time.Time) func(context.Context) error {
+	var expiresAt time.Time
+	if expires != nil {
+		expiresAt = *expires
+	}
 	if deadline == nil {
 		deadline = sync.OnceValue(func() time.Time { return time.Now().Add(10 * time.Second) })
 	}
@@ -443,7 +434,7 @@ func invocationCleanup(remove func(context.Context) error, expiresAt time.Time, 
 			return permanent
 		}
 		if !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
-			permanent = errors.Join(publisherapp.ErrCleanupPermanent, auth.ErrDeploymentCredential)
+			permanent = errors.Join(publisherapp.ErrCleanupPermanent, context.DeadlineExceeded)
 			return permanent
 		}
 		// the manager supplies the current operation's bound, including a later

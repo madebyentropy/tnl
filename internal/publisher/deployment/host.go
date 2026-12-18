@@ -50,6 +50,7 @@ var (
 	ErrHostMissing  = errors.New("pair this host first")
 	ErrHostConflict = errors.New("host installation does not match the saved pairing")
 	ErrHostStorage  = errors.New("select a certificate directory or an S3 bucket and region")
+	ErrHostRunning  = errors.New("stop local publishers before changing the pairing")
 )
 
 func (h Host) files() (*state.PrivateDirectory, error) {
@@ -60,7 +61,11 @@ func (h Host) files() (*state.PrivateDirectory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return state.OpenPrivateDirectory(filepath.Join(root, "integrations", h.Name))
+	parent, err := state.OpenPrivateDirectory(filepath.Join(root, "integrations"))
+	if err != nil {
+		return nil, err
+	}
+	return state.OpenPrivateDirectory(filepath.Join(parent.Path(), h.Name))
 }
 
 func (h Host) saved(files *state.PrivateDirectory) (HostPairing, error) {
@@ -74,7 +79,7 @@ func (h Host) saved(files *state.PrivateDirectory) (HostPairing, error) {
 	}
 	if json.Unmarshal(data, &p, json.RejectUnknownMembers(true)) != nil ||
 		p.Name != h.Name || !opaqueid.Valid(p.Setup.Reference, opaqueid.IntegrationSetupPrefix) ||
-		p.Setup.SetupUrl != p.Server+"/setup/host/"+p.Setup.Reference || p.Fingerprint == "" {
+		p.Setup.SetupUrl != p.Server+"/setup/"+p.Setup.Reference || p.Fingerprint == "" {
 		return HostPairing{}, ErrHostConflict
 	}
 	return p, files.Sync("installation.json")
@@ -154,6 +159,21 @@ func (h Host) Pair(ctx context.Context, server, team, registration string) (p Ho
 		if saved.Setup.ApproveBefore.After(now) {
 			return saved, nil
 		}
+		// a registered process already proved approval. its setup URL stays
+		// valid. don't request a new reference while a process is still waiting
+		// for the old one, even if its approval window has elapsed.
+		processes, err := hostProcesses(files)
+		if err != nil {
+			return p, err
+		}
+		for _, process := range processes {
+			if process.Publisher != "" && process.LeaseExpiresAt.After(now) {
+				return saved, nil
+			}
+		}
+		if len(processes) != 0 {
+			return p, ErrHostRunning
+		}
 	}
 	req := controlv1.IntegrationInstallation{Team: team, IntegrationId: registration, Spec: controlv1.IntegrationSpec{Name: h.Name, Provider: "host", Compute: "host"}}
 	req.Evidence, err = integrationproof.HostInstallation(server, req, key, now)
@@ -164,7 +184,7 @@ func (h Host) Pair(ctx context.Context, server, team, registration string) (p Ho
 	if err != nil {
 		return p, err
 	}
-	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != server+"/setup/host/"+ref.Reference || !ref.ApproveBefore.After(now) {
+	if !opaqueid.Valid(ref.Reference, opaqueid.IntegrationSetupPrefix) || ref.SetupUrl != server+"/setup/"+ref.Reference || !ref.ApproveBefore.After(now) {
 		return p, ErrHostConflict
 	}
 	p = HostPairing{Server: server, Team: team, Name: h.Name, Registration: registration, Fingerprint: fingerprint, Setup: ref}
@@ -209,14 +229,8 @@ func (h Host) Runtime(ctx context.Context, storage HostCertificates) (r Integrat
 	if err != nil {
 		return r, err
 	}
-	key, err := hostKey(files, false)
-	if err != nil {
+	if err := p.checkKey(files); err != nil {
 		return r, err
-	}
-	fingerprint, err := integrationproof.HostFingerprint(key)
-	clear(key)
-	if err != nil || fingerprint != p.Fingerprint {
-		return r, ErrHostConflict
 	}
 	c, err := control.New(p.Server, h.HTTPClient, "")
 	if err != nil {
@@ -231,8 +245,14 @@ func (h Host) Runtime(ctx context.Context, storage HostCertificates) (r Integrat
 		return r, err
 	}
 	r.Control, r.Authority, r.Reference, r.Certificates = c, a, p.Setup.Reference, records
-	r.Evidence = func(_ context.Context, origin string, req controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
-		if origin != p.Server || req.Reference != p.Setup.Reference || req.ActivationId != "" {
+	r.host = &h
+	r.Evidence = p.evidence(files)
+	return r, nil
+}
+
+func (p HostPairing) evidence(files *state.PrivateDirectory) Evidence {
+	return func(_ context.Context, origin string, req controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
+		if origin != p.Server || req.Reference != p.Setup.Reference {
 			return controlv1.IntegrationEvidence{}, ErrHostConflict
 		}
 		key, err := hostKey(files, false)
@@ -240,7 +260,9 @@ func (h Host) Runtime(ctx context.Context, storage HostCertificates) (r Integrat
 			return controlv1.IntegrationEvidence{}, err
 		}
 		defer clear(key)
+		if fingerprint, err := integrationproof.HostFingerprint(key); err != nil || fingerprint != p.Fingerprint {
+			return controlv1.IntegrationEvidence{}, ErrHostConflict
+		}
 		return integrationproof.HostPublisher(origin, req, key, at)
 	}
-	return r, nil
 }

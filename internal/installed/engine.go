@@ -21,6 +21,7 @@ import (
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	processidentity "github.com/madebyentropy/tnl/internal/publisher/processidentity"
+	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
 )
 
 type PublisherClients struct {
@@ -54,11 +55,11 @@ type Engine struct {
 	Registry  *Registry
 	// UserJobs lets the user-login supervisor host another job kind with its
 	// own registry and credentials. the system publisher service leaves it empty.
-	UserJobs   []UserJobRunner
-	Clients    ClientFactory
-	Connect    func(context.Context, Job, *clienttelemetry.Collector, func() error, func() time.Time, context.Context) error
-	Deployment func(context.Context, Job, *clienttelemetry.Collector, func(int64, bool) error, func() time.Time, context.Context) error
-	Observe    func(Job, Status) error
+	UserJobs        []UserJobRunner
+	Clients         ClientFactory
+	TargetDiscovery publisherdiscovery.Provider
+	Connect         func(context.Context, Job, *clienttelemetry.Collector, func() error, func() time.Time, context.Context) error
+	Observe         func(Job, Status) error
 	// Initialize runs local desired-state setup while holding service.lock,
 	// before any worker starts. it must not contact remote services.
 	Initialize       func(context.Context) error
@@ -358,21 +359,6 @@ func (e Engine) attempt(ctx context.Context, job Job, attempts uint64, runtime *
 	}
 	if job.Kind == KindIntegration {
 		return e.serveHost(ctx, job, attempts)
-	}
-	if job.Kind == KindDeployment {
-		if e.Deployment == nil || !e.Registry.user && !e.Registry.fixedDeployments {
-			return false, ErrScope
-		}
-		var ready atomic.Bool
-		err := e.Deployment(ctx, job, e.Telemetry, func(revision int64, healthy bool) error {
-			ready.Store(healthy)
-			state := JobReconciling
-			if healthy {
-				state = JobReady
-			}
-			return e.status(ctx, job, Status{State: state, Attempts: attempts, ObservedRevision: revision})
-		}, e.ShutdownDeadline, e.ShutdownContext)
-		return ready.Load(), err
 	}
 	if job.Kind == KindConnector {
 		if e.Connect == nil || !e.Registry.user {

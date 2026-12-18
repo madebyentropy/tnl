@@ -21,6 +21,45 @@ var (
 	ErrDeploymentStale    = errors.New("deployment changed")
 )
 
+func (d *Database) removeDeploymentPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, deployment string, now time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE control.integration_assignments SET revoked_at=$2
+		WHERE environment_id=$1 AND revoked_at IS NULL`, deployment, now); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT allocation.service_id FROM control.publisher_namespace_allocations allocation JOIN control.services service ON service.id=allocation.service_id WHERE allocation.deployment_id=$1 AND service.deleted_at IS NULL ORDER BY allocation.service_id`, deployment)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		service, err := q.LockService(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err = d.retireProjectResource(ctx, tx, q, controlstatedb.ControlAppliedProjectService{ServiceID: text(id), TeamID: service.TeamID.String}, now); err != nil {
+			return err
+		}
+	}
+	if err := retireServiceNamespace(ctx, tx, deployment, now); err != nil {
+		return err
+	}
+	// invalidate historical keys and grants along with their saved deployment.
+	if _, err := tx.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=COALESCE(revoked_at,$2) WHERE publisher_identity_id IN(SELECT publisher_identity_id FROM control.deployment_publisher_members WHERE deployment_id=$1)`, deployment, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=COALESCE(revoked_at,$2) WHERE id IN(SELECT publisher_identity_id FROM control.deployment_publisher_members WHERE deployment_id=$1)`, deployment, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE control.deployment_publisher_enrollments SET revoked_at=COALESCE(revoked_at,$2) WHERE deployment_id=$1`, deployment, now); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE control.deployments SET deleted_at=$2 WHERE id=$1`, deployment, now)
+	return err
+}
+
 // local desired input and deleted history do not consume saved deployment slots.
 
 type DeploymentService struct {
@@ -32,6 +71,7 @@ type DeploymentService struct {
 }
 
 type Deployment struct {
+	Via        string                            `json:"via,omitempty"`
 	ID         string                            `json:"id"`
 	TeamID     string                            `json:"team_id"`
 	ProjectKey string                            `json:"project_key"`
@@ -116,6 +156,7 @@ func commitDeployment(ctx context.Context, tx pgx.Tx, scope DeploymentScope, clo
 }
 
 func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentRequest) (result Deployment, retErr error) {
+	clock := newAuthorizationClock(r.Now)
 	if !naming.ValidServiceName(r.Name) || r.Name == "local" || !validIdempotencyKey(r.IdempotencyKey) || len(r.Targets) == 0 {
 		return result, ErrProjectConfigurationInvalid
 	}
@@ -132,7 +173,7 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 		return result, err
 	}
 	defer rollback(ctx, tx, "create deployment", &retErr)()
-	access, project, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, r.Now, deploymentMutation)
+	access, project, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, clock, deploymentMutation)
 	if err != nil {
 		return result, err
 	}
@@ -179,11 +220,10 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 	if err != nil {
 		return result, err
 	}
-	namespace, err := d.deploymentNamespaceName(ctx, tx, r.TeamID, project.ProjectLabel, c.Settings.DomainID, r.Name)
+	// saving targets never authorizes a publisher. reserve the same names a
+	// later push with an approved integration will use.
+	namespaces, err := d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, project.ProjectLabel, r.Name, "", c, true)
 	if err != nil {
-		return result, err
-	}
-	if err = lockDeploymentConfigurationNames(ctx, tx, namespace, c); err != nil {
 		return result, err
 	}
 	id, err = opaqueid.New("dpl_")
@@ -199,7 +239,7 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 		return result, projectConstraintError(err)
 	}
 	apply := ApplyProjectConfigurationRequest{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ProjectLabel: project.ProjectLabel, ActorID: r.ActorID, Now: r.Now, DNSAutomation: r.DNSAutomation}
-	if err = d.ensureDeploymentNamespace(ctx, tx, apply, id, r.Name, *c.Settings, r.Name); err != nil {
+	if err = namespaces.claim(ctx, tx, apply, id, r.Name, *c.Settings); err != nil {
 		return result, err
 	}
 	for _, name := range sortedProjectKeys(c.Services) {
@@ -211,7 +251,7 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 			return result, err
 		}
 		selection := c.Services[name]
-		if err = d.ensureServiceEndpoint(ctx, tx, serviceID, id, r.ActorID, deploymentServicePlacement(selection), projectServicePublic(selection), r.DNSAutomation, r.Now); err != nil {
+		if err = d.ensureServiceEndpoint(ctx, tx, serviceID, id, r.ActorID, namespaces, selection, r.DNSAutomation, r.Now); err != nil {
 			return result, err
 		}
 	}
@@ -259,6 +299,7 @@ func deploymentTargets(ctx context.Context, q *controlstatedb.Queries, scope Dep
 // updates replace only addresses and target trust for selected saved bindings.
 // omitted services, hostname ownership, access, and HTTP policy stay unchanged.
 func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentRequest) (result Deployment, retErr error) {
+	clock := newAuthorizationClock(r.Now)
 	if r.ExpectedRevision < 1 || r.ExpectedRevision == 1<<63-1 || len(r.Targets) == 0 {
 		return result, ErrProjectConfigurationInvalid
 	}
@@ -267,7 +308,7 @@ func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentReque
 		return result, err
 	}
 	defer rollback(ctx, tx, "update deployment", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, r.Now, deploymentMutation)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, r.DeploymentScope, clock, deploymentMutation)
 	if err != nil {
 		return result, err
 	}
@@ -282,6 +323,16 @@ func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentReque
 	}
 	if !access.deploymentAllowed(row.ID) {
 		return result, ErrDeploymentNotFound
+	}
+	var member serviceMembership
+	if access.grantID == "" {
+		member, err = serviceMembershipUnderTeamGuard(ctx, tx, r.TeamID, r.ActorID, access.clock)
+		if err != nil {
+			return result, err
+		}
+	}
+	if err = authorizeAssignedEdit(ctx, tx, row.ID, member); err != nil {
+		return result, err
 	}
 	if row.Revision != r.ExpectedRevision {
 		return result, ErrDeploymentStale
@@ -332,9 +383,6 @@ func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentReque
 		if err != nil {
 			return result, err
 		}
-		if err = d.reconcileAppliedPublisherGrants(ctx, tx, q, binding, r.ActorID, r.Now); err != nil {
-			return result, err
-		}
 		snapshot.Services[name] = previous
 	}
 	if err = d.writeDeploymentConfiguration(ctx, tx, row, snapshot); err != nil {
@@ -362,7 +410,7 @@ func (d *Database) GetDeployment(ctx context.Context, scope DeploymentScope, sel
 		return result, err
 	}
 	defer rollback(ctx, tx, "get deployment", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, time.Now(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, newAuthorizationClock(time.Now()), deploymentRead)
 	if err != nil {
 		return result, err
 	}
@@ -389,7 +437,7 @@ func (d *Database) ListDeployments(ctx context.Context, scope DeploymentScope, a
 		return nil, err
 	}
 	defer rollback(ctx, tx, "list deployments", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, time.Now(), deploymentRead)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, newAuthorizationClock(time.Now()), deploymentRead)
 	if err != nil {
 		return nil, err
 	}
@@ -415,6 +463,7 @@ func (d *Database) ListDeployments(ctx context.Context, scope DeploymentScope, a
 }
 
 func (d *Database) DeleteDeployment(ctx context.Context, scope DeploymentScope, selector string, expected int64, now time.Time) (retErr error) {
+	clock := newAuthorizationClock(now)
 	if expected < 1 {
 		return ErrProjectConfigurationInvalid
 	}
@@ -423,7 +472,7 @@ func (d *Database) DeleteDeployment(ctx context.Context, scope DeploymentScope, 
 		return err
 	}
 	defer rollback(ctx, tx, "delete deployment", &retErr)()
-	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, now, deploymentMutation)
+	access, _, err := d.lockDeploymentAccess(ctx, tx, scope, clock, deploymentMutation)
 	if err != nil {
 		return err
 	}
@@ -473,6 +522,11 @@ func (d *Database) DeleteDeployment(ctx context.Context, scope DeploymentScope, 
 
 func (d *Database) deploymentStatus(ctx context.Context, tx pgx.Tx, row controlstatedb.ControlDeployment, access deploymentAccess) (Deployment, error) {
 	result := Deployment{ID: row.ID, TeamID: row.TeamID, ProjectKey: row.ProjectKey, Name: row.Name, Revision: row.Revision, Targets: map[string]DeploymentTargetStatus{}, Services: map[string]DeploymentService{}}
+	if err := tx.QueryRow(ctx, `SELECT i.name FROM control.integration_assignments a
+		JOIN control.integrations i ON i.id=a.integration_id AND i.removed_at IS NULL
+		WHERE a.environment_id=$1 AND a.revoked_at IS NULL`, row.ID).Scan(&result.Via); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return result, err
+	}
 	snapshot, err := d.openDeploymentConfiguration(row)
 	if err != nil {
 		return result, err

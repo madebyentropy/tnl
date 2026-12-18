@@ -7,6 +7,10 @@ import {
 } from "@madebyentropy/tnl/node";
 import { assertType, expectTypeOf, test } from "vitest";
 import type { PoolConfig } from "pg";
+import { pg } from "@madebyentropy/tnl/adapters/node-postgres";
+import { postgres } from "@madebyentropy/tnl/adapters/postgres-js";
+import { mysql2 } from "@madebyentropy/tnl/adapters/mysql2";
+import { ioredis } from "@madebyentropy/tnl/adapters/ioredis";
 
 const services = Object.freeze({
   db: Object.freeze({ protocol: "postgres" as const }),
@@ -32,6 +36,19 @@ test("local service names and protocol-specific driver settings are inferred", a
   // @ts-expect-error generated service names are exact.
   await connect(local, "missing");
   const remote = deployment("production", { project: "acme/shop", token: "private", services });
+  expectTypeOf(await client(local, "db", pg({}))()).toEqualTypeOf<import("pg").Pool>();
+  expectTypeOf(await client(local, "db", postgres({}))()).toEqualTypeOf<import("postgres").Sql>();
+  expectTypeOf(await client(local, "mysql", mysql2({}))()).toEqualTypeOf<
+    import("mysql2/promise").Pool
+  >();
+  expectTypeOf(await client(remote, "mysql", mysql2({}))()).toEqualTypeOf<
+    import("mysql2/promise").Pool
+  >();
+  expectTypeOf(await client(local, "cache", ioredis())()).toEqualTypeOf<import("ioredis").Redis>();
+  // @ts-expect-error mysql2 must have a MySQL socket, even on loopback.
+  client(local, "db", mysql2({}));
+  // @ts-expect-error the selected service owns TLS.
+  mysql2({ ssl: "Amazon RDS" });
   assertType<string>((await connect(remote, "app")).url);
   await local.close();
 });

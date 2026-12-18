@@ -21,9 +21,9 @@ func TestIntegrationServiceBrowserCaptureUsesCurrentPublisherSigningKey(t *testi
 			if kind == "deployment" {
 				deployment := newDeploymentPublicationFixture(t)
 				_, _, _, leases := publishRunPrerequisitesInDatabase(t, deployment.d, deployment.now, nil)
-				_, _, registered, _ := deployment.approve(t, nil, "restricted")
+				registered := deployment.host.access(t, deployment.d, deployment.project, true)
 				f.database, f.now, f.project, f.leases = deployment.d, deployment.now, deployment.project, leases
-				run := startAllocatedServiceRun(t, deployment, registered)
+				run := startDeploymentServiceRun(t, deployment, registered, deployment.production.Services["api"].ID, "browser")
 				readyDeploymentServiceRun(t, f.database, run, leases, f.now)
 				f.service, f.run, access = run.service, run.run, registered
 			} else {
@@ -50,7 +50,7 @@ func TestIntegrationServiceBrowserCaptureUsesCurrentPublisherSigningKey(t *testi
 						t.Fatal(err)
 					}
 				}
-				f.run = readyAppliedServiceRun(t, f.database, access, key, f.service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
+				f.run = readyAppliedServiceRun(t, f.database, access, f.service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
 			}
 			if err := f.database.PrepareVisitorSigningKeys(t.Context(), testVisitorIssuer, f.now); err != nil {
 				t.Fatal(err)

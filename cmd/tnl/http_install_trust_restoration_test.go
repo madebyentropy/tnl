@@ -13,21 +13,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/config"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
-	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 func TestHTTPInstallationKeepsFileTrustAfterOverwriteAndDeletion(t *testing.T) {
-	registry, authority, control, selection := backgroundFixture(t)
+	registry := newInstallRegistry(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	const responseBody = "HTTPS through captured file trust"
@@ -54,24 +52,12 @@ func TestHTTPInstallationKeepsFileTrustAfterOverwriteAndDeletion(t *testing.T) {
 	}
 	flags := publishCommand{Target: target.URL, Protocol: "http", TargetTLS: new(true), TargetTLSName: hostname,
 		tunnelFlags: tunnelFlags{TargetCAFile: filepath.Base(ca)}, projectRoot: filepath.Dir(ca)}
-	flags.ServerURL = control.ControlURL()
 	captured, err := captureServiceTargetTrust(ctx, flags, controlv1.ServiceProtocolHTTP, flags.Target)
 	if err != nil || captured == nil || captured.System || captured.Hostname != hostname || !bytes.Equal(captured.PEM, certificate) {
 		t.Fatal("HTTP target trust was not captured from its actual CA file", err)
 	}
-	control.service.TargetTls = publisheridentity.ServiceTargetTLS(captured)
-	clients := func(installedjobs.Job) (installedjobs.PublisherClients, publisheridentity.EnrollmentAuthority, error) {
-		return backgroundClients(control), authority, nil
-	}
-	var installedID string
-	if err := installBackgroundJob(ctx, registry, flags, selection, backgroundPublishFlags{Install: true, ServiceName: "file-trusted-http"},
-		strings.NewReader(""), clients, &installedID); err != nil {
-		t.Fatal("install file-trusted HTTPS target", err)
-	}
-	jobs, err := registry.List(ctx)
-	if err != nil || len(jobs) != 1 || jobs[0].ID != installedID || authority.redemptions != 1 {
-		t.Fatal("HTTPS installation lost its exact job or redeemed another enrollment", err)
-	}
+	installed := installJobFixture(t, registry, installedjobs.Job{Protocol: config.ProtocolHTTP, Target: flags.Target, Trust: captured})
+	installedID := installed.ID
 	request := func(config *tls.Config) (*http.Response, error) {
 		t.Helper()
 		transport := &http.Transport{TLSClientConfig: config}
@@ -87,7 +73,7 @@ func TestHTTPInstallationKeepsFileTrustAfterOverwriteAndDeletion(t *testing.T) {
 		t.Helper()
 		job, err := registry.ResolveJob(ctx, installedID)
 		if err != nil || job.Kind != installedjobs.KindService || job.Protocol != config.ProtocolHTTP ||
-			job.Target != target.URL || job.ServiceID != control.service.Id || job.PublisherIdentityID != authority.identity.ClientId ||
+			job.Target != target.URL || job.ServiceID != installed.ServiceID || job.PublisherIdentityID != installed.PublisherIdentityID ||
 			job.Trust == nil || job.Trust.System || job.Trust.Hostname != hostname || job.Trust.Digest != captured.Digest ||
 			!bytes.Equal(job.Trust.PEM, certificate) {
 			t.Fatal("installed HTTP trust changed after "+stage, err)
@@ -160,12 +146,9 @@ func TestHTTPInstallationKeepsFileTrustAfterOverwriteAndDeletion(t *testing.T) {
 			t.Error("wrong-root control did not fail certificate verification", err)
 		}
 	}
-	if authority.redemptions != 1 {
-		t.Fatal("file mutation or registry restart redeemed another enrollment")
-	}
 }
 
-func TestInvalidHTTPCAFileFailsBeforeEnrollmentOrStateCreation(t *testing.T) {
+func TestInvalidHTTPCAFileFailsBeforeSignInOrStateCreation(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +157,7 @@ func TestInvalidHTTPCAFileFailsBeforeEnrollmentOrStateCreation(t *testing.T) {
 	if err := os.WriteFile(ca, []byte("not a CA certificate"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var requests, managerCalls atomic.Int32
+	var requests atomic.Int32
 	control := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		t.Error("invalid HTTP CA file reached control before target trust validation")
@@ -197,14 +180,11 @@ func TestInvalidHTTPCAFileFailsBeforeEnrollmentOrStateCreation(t *testing.T) {
 		remoteFlags: remoteFlags{ServerURL: control.URL, StateDir: clientRoot}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err = runEnrolledBackgroundPublish(ctx, flags, enrolledPublishSelection{EnrollmentKey: "pen_0123456789abcdefghijkl.enrollment-secret"},
-		backgroundPublishFlags{Install: true, SystemStateDir: installedRoot, ServerCAFile: controlCA}, io.Discard, strings.NewReader(""),
-		installedjobs.ExecutorFunc(func(context.Context, installedjobs.Command) error {
-			managerCalls.Add(1)
-			return errors.New("invalid target trust reached the supervisor")
-		}))
-	if !errors.Is(err, targettrust.ErrInvalidBundle) || requests.Load() != 0 || managerCalls.Load() != 0 {
-		t.Error("invalid HTTP CA file did not fail before enrollment and installation", err)
+	flags.Name = "web"
+	flags.backgroundPublishFlags = backgroundPublishFlags{Install: true, SystemStateDir: installedRoot, ServerCAFile: controlCA}
+	err = runPublicationInstall(ctx, flags, io.Discard, io.Discard)
+	if !errors.Is(err, targettrust.ErrInvalidBundle) || requests.Load() != 0 {
+		t.Error("invalid HTTP CA file did not fail before sign-in and installation", err)
 	}
 	for _, path := range []string{clientRoot, installedRoot} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

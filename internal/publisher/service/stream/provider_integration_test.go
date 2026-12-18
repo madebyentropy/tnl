@@ -143,9 +143,12 @@ func TestIntegrationManagedDatabaseProviders(t *testing.T) {
 					return servicestream.Decision{Allowed: err == nil, ValidUntil: time.Now().Add(time.Minute)}, err
 				}}}
 			clientTLS := &tls.Config{RootCAs: certificates.roots, ServerName: host, Certificates: []tls.Certificate{certificates.client}, MinVersion: tls.VersionTLS12}
-			for _, direct := range []bool{false, true} {
-				t.Run(fmt.Sprintf("native-command/direct=%t", direct), func(t *testing.T) {
+			const alias = "127-" + host
+			server.ConnectorHostname = alias
+			for _, mode := range []string{"direct=false", "direct=true", "loopback-host"} {
+				t.Run("native-command/"+mode, func(t *testing.T) {
 					front := server
+					direct := mode == "direct=true"
 					if !direct {
 						front.Visitor = servicestream.ConnectorVisitor{Admission: servicestream.AdmissionFixture{Check: func(context.Context) (servicestream.Decision, error) {
 							return servicestream.Decision{Allowed: true, ValidUntil: time.Now().Add(time.Minute)}, nil
@@ -156,7 +159,7 @@ func TestIntegrationManagedDatabaseProviders(t *testing.T) {
 					if setting.protocol == config.ProtocolMySQL {
 						container = *managedMySQLClient
 					}
-					runNativeDatabaseCommand(t, setting.protocol, container, address, certificates, direct)
+					runNativeDatabaseCommand(t, setting.protocol, container, address, certificates, direct, mode == "loopback-host")
 				})
 			}
 			t.Run("publisher-native-preflight", func(t *testing.T) {
@@ -267,6 +270,27 @@ func TestIntegrationManagedDatabaseProviders(t *testing.T) {
 				if err := query(managedPublisherListener(t, private), front); err != nil {
 					t.Fatal(err)
 				}
+				front.ServerName = alias
+				first, second := managedPublisherListener(t, private), managedPublisherListener(t, private)
+				for _, address := range []string{first, second, first} {
+					if err := query(address, front); err != nil {
+						t.Fatal("connector refused its own database hostname", err)
+					}
+				}
+				if err := query(managedPublisherListener(t, server), &tls.Config{
+					ServerName: alias, RootCAs: certificates.roots, Certificates: []tls.Certificate{certificates.client},
+				}); err == nil {
+					t.Fatal("public access accepted connector SNI")
+				}
+				front.ServerName = "127-sibling.production.storefront.example.test"
+				if err := query(first, front); err == nil {
+					t.Fatal("one connector accepted another service's wildcard sibling")
+				}
+				front.ServerName = alias
+				private.ConnectorHostname = ""
+				if err := query(managedPublisherListener(t, private), front); err == nil {
+					t.Fatal("certificate coverage alone granted connector SNI")
+				}
 			})
 			for _, name := range []string{"no-native-TLS", "no-client-certificate", "wrong-service-name", "wrong-target-name", "wrong-target-CA", "no-target-TLS"} {
 				t.Run(name, func(t *testing.T) {
@@ -299,7 +323,7 @@ func TestIntegrationManagedDatabaseProviders(t *testing.T) {
 	}
 }
 
-func runNativeDatabaseCommand(t *testing.T, protocol config.ProtocolName, container, address string, certificates endpointFixture, direct bool) {
+func runNativeDatabaseCommand(t *testing.T, protocol config.ProtocolName, container, address string, certificates endpointFixture, direct, loopback bool) {
 	t.Helper()
 	if container == "" {
 		t.Fatal("native database command requires the Task-managed provider container")
@@ -330,6 +354,21 @@ func runNativeDatabaseCommand(t *testing.T, protocol config.ProtocolName, contai
 	}
 	t.Log(strings.TrimSpace(string(version)))
 	args := []string{"exec", "-e", "SSL_CERT_FILE=/tnl-fixture/ca.pem", "-e", "PGPASSWORD=testpass", container}
+	if loopback {
+		// the client runs inside the provider container. its own loopback
+		// forwards to the fixture across Docker's host boundary.
+		binary := filepath.Join(directory, "loopback")
+		build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./testdata/loopback")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")
+		if output, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build container listener: %v %s", err, output)
+		}
+		if output, err := exec.CommandContext(t.Context(), "docker", "cp", binary, container+":/tnl-fixture/loopback").CombinedOutput(); err != nil {
+			t.Fatalf("copy container listener: %v %s", err, output)
+		}
+		args = append(args, "/tnl-fixture/loopback", net.JoinHostPort(host, port))
+		host, port = "127-"+host, "0"
+	}
 	if protocol == config.ProtocolPostgres {
 		query := url.Values{"sslmode": {"verify-full"}, "sslrootcert": {"system"}, "channel_binding": {"disable"}, "gssencmode": {"disable"}}
 		if direct {
@@ -339,7 +378,7 @@ func runNativeDatabaseCommand(t *testing.T, protocol config.ProtocolName, contai
 		endpoint := url.URL{Scheme: "postgresql", User: url.User("tnl_client"), Host: net.JoinHostPort(host, port), Path: "/tnl_fixture", RawQuery: query.Encode()}
 		args = append(args, "psql", endpoint.String(), "-X", "-A", "-t", "-c", "SELECT current_user, ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")
 	} else {
-		args = append(args, "mysql", "--host="+host, "--port="+port, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca=/tnl-fixture/ca.pem")
+		args = append(args, "mysql", "--protocol=TCP", "--host="+host, "--port="+port, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca=/tnl-fixture/ca.pem")
 		if direct {
 			args = append(args, "--ssl-cert=/tnl-fixture/client.pem", "--ssl-key=/tnl-fixture/client.key")
 		}

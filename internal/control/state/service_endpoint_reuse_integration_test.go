@@ -138,22 +138,25 @@ func TestIntegrationRetiredExplicitServiceHostnameTransfersDeployment(t *testing
 
 func TestIntegrationRetiredDefaultHostnameKeepsSiblingCertificateFence(t *testing.T) {
 	e := newRestoredCertificateEnvironment(t, DomainKindCustom, naming.ManagedURLModeSimple, false)
-	applied, _ := e.deployment(t, "old", false, map[string]ProjectServiceConfiguration{
+	r := appliedCertificateRequest(e, "old", AppliedProjectConfiguration{Configuration: ProjectConfiguration{Settings: &DeploymentSettings{DomainID: e.domain.ID}, Services: map[string]ProjectServiceConfiguration{
 		"api":   {Protocol: "http", Target: "localhost:3000", Public: new(true)},
 		"other": {Protocol: "http", Target: "localhost:3001", Public: new(true)},
-	})
-	scope := DeploymentScope{TeamID: e.team.ID, ProjectKey: "old", ActorID: e.actor}
-	registration, key := managementRegistration(t, scope, e.now)
-	registration.Permissions = map[string][]string{"publish": {"other"}}
-	registration.AllDeployments, registration.DeploymentIDs = false, []string{applied.Deployments[0].ID}
-	credential, err := e.database.RegisterDeploymentCredential(t.Context(), registration)
+	}}}, e.now)
+	r.DNSAutomation = false
+	host := pairPublicationHost(t, e.database, &r)
+	applied, err := e.database.ApplyProjectConfiguration(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	access := managementAccess(t, e.database, credential, key, e.now)
-	service, err := e.database.GetDeploymentPublication(t.Context(), DeploymentScope{
-		TeamID: e.team.ID, ProjectKey: "old", AccessToken: access.Token,
-	}, "production", "other", e.now)
+	access := host.access(t, e.database, r, false)
+	var sibling string
+	for _, s := range applied.Services {
+		if s.Service == "other" {
+			sibling = s.ServiceID
+		}
+	}
+	useHistoricalExactScope(t, e.database, sibling)
+	service, err := e.database.GetServiceForPublisher(t.Context(), sibling, access.PublisherIdentity, e.now)
 	if err != nil {
 		t.Fatal(err)
 	}

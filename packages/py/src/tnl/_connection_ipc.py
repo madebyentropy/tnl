@@ -16,9 +16,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ._protocol import TnlError
+from ._protocol import PUBLISHER_ID, TnlError
 
-_TIMEOUT = 35.0
+# allow the native owner's 90s activation window and its reply.
+_TIMEOUT = 95.0
 
 
 class _InterruptedError(TnlError):
@@ -31,6 +32,7 @@ def _failure() -> TnlError:
 
 class OwnerIPC:
     key: str
+    publisher: str | None = None
     expires: datetime
     port: int
 
@@ -99,6 +101,7 @@ class OwnerIPC:
             "executable",
             "workload",
             "team_id",
+            "publisher",
         }:
             raise ValueError("invalid handle")
         url, key, scope_directory, digest, expiry = (
@@ -118,6 +121,11 @@ class OwnerIPC:
             or not isinstance(expiry, str)
         ):
             raise ValueError("invalid handle scope")
+        publisher = raw.get("publisher")
+        if "publisher" in raw and (
+            not isinstance(publisher, str) or not PUBLISHER_ID.fullmatch(publisher)
+        ):
+            raise ValueError("invalid publisher")
         endpoint = urlsplit(url)
         if endpoint.port is None or not 1 <= endpoint.port <= 65535:
             raise ValueError("invalid local port")
@@ -129,6 +137,7 @@ class OwnerIPC:
             raise ValueError("changed capability")
         self.expires = expires
         self._identity = raw
+        self.publisher = publisher
         self.key = key
         self.port = endpoint.port
         self.scope: dict[str, object] = {
@@ -172,7 +181,7 @@ class OwnerIPC:
         if not self.pending.acquire(blocking=False):
             raise _failure()
         connection = None
-        deadline = time.monotonic() + _TIMEOUT
+        deadline = time.monotonic() + (min(_TIMEOUT, 35.0) if preview else _TIMEOUT)
         watchdog: threading.Timer | None = None
         expired = threading.Event()
         configuration_conflict = False

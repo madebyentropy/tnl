@@ -45,29 +45,19 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 	local := ProjectServiceConfiguration{Name: "database", Protocol: "postgres", Target: "localhost:5432", TargetTLS: &ProjectTargetTLS{Hostname: "database.internal", Digest: hex.EncodeToString(digest[:])}, Access: &ProjectServiceAccess{Team: true}}
 	r.Configuration = ProjectConfiguration{Services: map[string]ProjectServiceConfiguration{"db": local}}
 	remoteRequest := projectServiceSelection(r, "production")
+	host := pairPublicationHost(t, d, &remoteRequest)
 	if members != 0 {
 		remoteRequest.Configuration.Services["db"] = local
 	}
 	remoteApplied := applyPrivateOwnershipRevision(t, d, remoteRequest)
-	var replicas []enrolledDeploymentReplica
-	enroll := func() {
-		e, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 2, time.Hour, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+	var replicas []PublisherAccess
+	register := func() {
 		for range 2 {
-			replicas = append(replicas, enrollAppliedDeployment(t, d, r, e, now))
-		}
-		public, _, err := publisherproof.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, e.Key, public, now); !errors.Is(err, ErrDeploymentPublisher) {
-			t.Fatal("ownership transition bypassed enrollment capacity", err)
+			replicas = append(replicas, host.access(t, d, remoteRequest, false))
 		}
 	}
 	if members != 0 {
-		enroll()
+		register()
 		remoteRequest.ExpectedRevision = remoteApplied.Revision
 		delete(remoteRequest.Configuration.Services, "db")
 		remoteApplied = applyPrivateOwnershipRevision(t, d, remoteRequest)
@@ -102,7 +92,7 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 				}
 				access := publisherAccess(t, d, publisher, key, "", now)
 				resource.access = append(resource.access, access)
-				resource.runs = append(resource.runs, readyAppliedServiceRun(t, d, access, key, resource.record, netip.MustParseAddr("127.0.0.1"), leases, now))
+				resource.runs = append(resource.runs, readyAppliedServiceRun(t, d, access, resource.record, netip.MustParseAddr("127.0.0.1"), leases, now))
 			}
 			resources = append(resources, resource)
 		}
@@ -125,7 +115,7 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 		assertPrivateOwnershipRollback(t, d, removeLocal)
 	}
 	removedLocal := applyPrivateOwnershipRevision(t, d, removeLocal)
-	r.Deployment, r.ExpectedRevision = "production", removedLocal.Revision
+	r.Deployment, r.ExpectedRevision, r.Via = "production", removedLocal.Revision, remoteRequest.Via
 	r.Configuration.Settings = &DeploymentSettings{}
 	r.Configuration.Services["db"] = remote
 	// exercise rollback after remote allocation/grants, and after remote retirement
@@ -145,28 +135,17 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 	shared := inspectAppliedPrivateResource(t, d, r, deployment.Services[0].ServiceID, local.Name, true, outsider, extra)
 	assertPrivateOwnershipAssignments(t, d, replicas, deployment, r.ActorID, now)
 	if members != 0 || active {
-		// a new binding needs explicit approval; earlier publishers stay unapproved.
-		enroll()
+		// newly registered and already running publishers see the same binding.
+		register()
 	}
-	for _, replica := range replicas {
-		assignments, err := d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now)
-		if err != nil {
-			t.Fatal("deployment cannot read its private assignment", err)
-		}
-		if len(assignments.Services) == 0 {
-			continue
-		}
-		if len(assignments.Services) != 1 {
-			t.Fatal("publisher received bindings outside its approval")
-		}
-		access := deploymentAssignmentAccess(t, d, replica, assignments.Services[0], now)
+	for _, access := range replicas {
 		shared.access = append(shared.access, access)
 		approved, err := d.GetServiceForPublisher(ctx, shared.record.ID, access.PublisherIdentity, now)
 		if err != nil || !reflect.DeepEqual(approved, shared.record) {
 			t.Fatalf("assignment did not authorize exact saved metadata: got=%+v want=%+v err=%v", approved, shared.record, err)
 		}
 		if active {
-			shared.runs = append(shared.runs, readyAppliedServiceRun(t, d, access, replica.private, approved, netip.MustParseAddr("127.0.0.1"), leases, now))
+			shared.runs = append(shared.runs, readyAppliedServiceRun(t, d, access, approved, netip.MustParseAddr("127.0.0.1"), leases, now))
 		}
 	}
 	assertPrivateOwnershipAssignments(t, d, replicas, deployment, r.ActorID, now)
@@ -192,7 +171,7 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 		assertPrivateOwnershipRollback(t, d, removeRemote)
 	}
 	removedRemote := applyPrivateOwnershipRevision(t, d, removeRemote)
-	r.Deployment, r.ExpectedRevision = "local", removedRemote.Revision
+	r.Deployment, r.ExpectedRevision, r.Via = "local", removedRemote.Revision, ""
 	r.Configuration.Settings = nil
 	r.Configuration.Services["db"] = local
 	deferred := applyPrivateOwnershipRevision(t, d, r)
@@ -220,7 +199,7 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 	removeLocal = r
 	removeLocal.Configuration = ProjectConfiguration{Services: map[string]ProjectServiceConfiguration{}}
 	removedLocal = applyPrivateOwnershipRevision(t, d, removeLocal)
-	r.Deployment, r.ExpectedRevision = "production", removedLocal.Revision
+	r.Deployment, r.ExpectedRevision, r.Via = "production", removedLocal.Revision, remoteRequest.Via
 	r.Configuration.Settings = &DeploymentSettings{}
 	r.Configuration.Services["db"] = remote
 	regrouped := applyPrivateOwnershipRevision(t, d, r)
@@ -232,8 +211,7 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 		assertAppliedPrivateRetired(t, d, r, resource)
 	}
 	assertPrivateOwnershipAssignments(t, d, replicas, regrouped, r.ActorID, now)
-	// neither the original nor the replacement approval follows a reused name.
-	enroll()
+	register()
 	assertPrivateOwnershipAssignments(t, d, replicas, regrouped, r.ActorID, now)
 }
 
@@ -347,7 +325,7 @@ func assertPrivateOwnershipEntry(t *testing.T, d *Database, r ApplyProjectConfig
 	}
 }
 
-func assertPrivateOwnershipAssignments(t *testing.T, d *Database, replicas []enrolledDeploymentReplica, status AppliedProjectConfiguration, actor string, now time.Time) {
+func assertPrivateOwnershipAssignments(t *testing.T, d *Database, replicas []PublisherAccess, status AppliedProjectConfiguration, actor string, now time.Time) {
 	t.Helper()
 	desired := status.Configuration.Services["db"]
 	if status.Deployment != "local" {
@@ -359,32 +337,25 @@ func assertPrivateOwnershipAssignments(t *testing.T, d *Database, replicas []enr
 			t.Fatal("desired domain did not persist independently of publisher assignments", err)
 		}
 	}
-	want := 0
-	approved := func(replica enrolledDeploymentReplica) bool {
-		return status.Services[0].Kind != "local" && slices.ContainsFunc(replica.assignments.Services, func(binding DeploymentPublisherServiceAssignment) bool {
-			return binding.ServiceID == status.Services[0].ServiceID
-		})
-	}
-	for _, replica := range replicas {
-		if approved(replica) {
-			want++
-		}
-	}
 	var count int
-	if err := d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.deployment_publisher_service_grants WHERE team_id=$1 AND project_key=$2`, status.TeamID, status.ProjectKey).Scan(&count); err != nil || count != want {
+	if err := d.pool.QueryRow(t.Context(), `SELECT count(*) FROM control.deployment_publisher_service_grants WHERE team_id=$1 AND project_key=$2`, status.TeamID, status.ProjectKey).Scan(&count); err != nil || count != 0 {
 		t.Fatal("unexpected exact deployment grants", count, err)
 	}
 	for _, replica := range replicas {
 		var revision int64
-		var hash string
-		if err := d.pool.QueryRow(t.Context(), `SELECT revision,configuration_hash FROM control.deployments WHERE id=$1`, replica.member.DeploymentID).Scan(&revision, &hash); err != nil {
+		var assignment string
+		if err := d.pool.QueryRow(t.Context(), `SELECT e.revision,a.id FROM control.integration_publisher_scopes s
+			JOIN control.integration_assignments a ON a.id=s.assignment_id AND a.revoked_at IS NULL
+			JOIN control.deployments e ON e.id=a.environment_id AND e.deleted_at IS NULL
+			WHERE s.grant_id=$1 AND s.publisher_identity_id=$2 AND e.team_id=$3 AND e.project_key=$4 AND e.name='production'`,
+			replica.GrantID, replica.ID, status.TeamID, status.ProjectKey).Scan(&revision, &assignment); err != nil {
 			t.Fatal(err)
 		}
-		assignments, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now)
-		if err != nil || assignments.Revision != revision || assignments.ConfigurationHash != hash {
+		assignments, err := d.AssignedEnvironment(t.Context(), replica.Token, now)
+		if err != nil || assignments.Revision != revision || assignments.AssignmentID != assignment {
 			t.Fatal("deployment lost current configuration", err)
 		}
-		if !approved(replica) {
+		if status.Deployment == "local" {
 			if len(assignments.Services) != 0 {
 				t.Fatal("publisher retained a local, retired, or unapproved assignment")
 			}
@@ -403,12 +374,8 @@ func assertPrivateOwnershipAssignments(t *testing.T, d *Database, replicas []enr
 		if a.Service != "db" || a.ServiceID != status.Services[0].ServiceID || a.TrustRevision != status.Services[0].TrustRevision || !reflect.DeepEqual(a.Configuration, serving) {
 			t.Fatal("deployment received wrong private resource or metadata", a)
 		}
-		var exact bool
-		if err = d.pool.QueryRow(t.Context(), `SELECT kind='service' AND service_id=$2 AND revoked_at IS NULL FROM control.publisher_grants WHERE id=$1 AND publisher_identity_id=$3`, a.GrantID, a.ServiceID, replica.member.PublisherIdentityID).Scan(&exact); err != nil || !exact {
-			t.Fatal("deployment grant is not exact", err)
-		}
-		if err = d.AcknowledgeDeploymentPublisherConfiguration(t.Context(), replica.lease.AccessToken, assignments.Revision, assignments.ConfigurationHash, true, now); err != nil {
-			t.Fatal(err)
+		if a.GrantID != replica.GrantID || assignments.AssignmentID != status.AssignmentID {
+			t.Fatal("binding edit replaced the publisher assignment or grant")
 		}
 	}
 }
@@ -452,11 +419,17 @@ func assertAppliedPrivateRetired(t *testing.T, d *Database, r ApplyProjectConfig
 		}
 	}
 	for _, access := range resource.access {
-		if err := d.pool.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM control.publisher_grants WHERE id=$1`, access.GrantID).Scan(&retired); err != nil || !retired {
-			t.Fatal("old publisher grant survived retirement", err)
-		}
-		if _, err := d.AuthenticatePublisherAccess(ctx, access.Token, "", r.Now); !errors.Is(err, ErrPublisherIdentity) {
-			t.Fatal("old publisher access survived retirement", err)
+		if access.Scope.Kind == DeploymentCredentialGrant {
+			if env, err := d.AssignedEnvironment(ctx, access.Token, r.Now); err != nil || len(env.Services) != 0 {
+				t.Fatal("retiring the last service changed the assignment or retained its target", err)
+			}
+		} else {
+			if err := d.pool.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM control.publisher_grants WHERE id=$1`, access.GrantID).Scan(&retired); err != nil || !retired {
+				t.Fatal("old publisher grant survived retirement", err)
+			}
+			if _, err := d.AuthenticatePublisherAccess(ctx, access.Token, "", r.Now); !errors.Is(err, ErrPublisherIdentity) {
+				t.Fatal("old publisher access survived retirement", err)
+			}
 		}
 		if _, err := d.GetServiceForPublisher(ctx, resource.record.ID, access.PublisherIdentity, r.Now); !errors.Is(err, ErrServiceAccess) {
 			t.Fatal("old publisher still reads retired metadata", err)
@@ -472,7 +445,7 @@ func assertAppliedPrivateRetired(t *testing.T, d *Database, r ApplyProjectConfig
 	}
 }
 
-func readyAppliedServiceRun(t *testing.T, d *Database, access PublisherAccess, key publisherproof.PrivateKey, service ServiceRecord, observedSourceIP netip.Addr, leases map[string]RelayLease, now time.Time, certificateLifetime ...time.Duration) ServiceRunState {
+func readyAppliedServiceRun(t *testing.T, d *Database, access PublisherAccess, service ServiceRecord, observedSourceIP netip.Addr, leases map[string]RelayLease, now time.Time, certificateLifetime ...time.Duration) ServiceRunState {
 	t.Helper()
 	prepared, err := d.PrepareServiceRun(t.Context(), service.ID, access.PublisherIdentity, "ownership", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil {
@@ -512,19 +485,7 @@ func applyPrivateOwnershipRevision(t *testing.T, d *Database, r ApplyProjectConf
 	if !reflect.DeepEqual(before, privateOwnershipSnapshot(t, d)) {
 		t.Fatal("same-hash retry changed resources, grants, runs, or saved state")
 	}
-	// observation time is fresh on each read; all saved and derived facts must
-	// remain equal. clone members so this comparison does not alter the result.
-	first, repeated := status, retry
-	first.Members, repeated.Members = slices.Clone(status.Members), slices.Clone(retry.Members)
-	for _, members := range [][]DeploymentPublisherStatus{first.Members, repeated.Members} {
-		for i := range members {
-			if members[i].SnapshotAt.IsZero() {
-				t.Fatal("member status omitted its observation time")
-			}
-			members[i].SnapshotAt = time.Time{}
-		}
-	}
-	if !reflect.DeepEqual(first, repeated) {
+	if !reflect.DeepEqual(status, retry) {
 		t.Fatal("same-hash retry changed publisher or configuration facts")
 	}
 	return status
@@ -579,7 +540,7 @@ func privateOwnershipSnapshot(t *testing.T, d *Database) map[string]string {
 func privateOwnershipSnapshotQuery(t *testing.T, q controlstatedb.DBTX) map[string]string {
 	t.Helper()
 	result := map[string]string{}
-	for _, table := range []string{"applied_projects", "applied_project_services", "local_project_services", "deployments", "deployment_publisher_service_grants", "services", "visitor_grants", "publisher_grants", "service_runs", "service_connection_slots", "connector_peer_pairs", "service_audit_events"} {
+	for _, table := range []string{"applied_projects", "applied_project_services", "local_project_services", "deployments", "deployment_publisher_service_grants", "integration_assignments", "integration_publisher_scopes", "services", "visitor_grants", "publisher_grants", "service_runs", "service_connection_slots", "connector_peer_pairs", "service_audit_events"} {
 		var rows string
 		if err := q.QueryRow(t.Context(), `SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text FROM control.`+table+` r`).Scan(&rows); err != nil {
 			t.Fatal(err)

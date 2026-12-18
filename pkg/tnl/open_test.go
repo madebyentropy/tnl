@@ -18,7 +18,7 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-func TestOpenRejectsConflictingVisitorTLSPolicyBeforeEnrollment(t *testing.T) {
+func TestOpenRejectsConflictingVisitorTLSPolicyBeforeSelection(t *testing.T) {
 	_, err := Open(t.Context(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("invalid publication reached the handler")
 	}), Options{RequirePostQuantum: true, AllowClassicalVisitorTLS: true})
@@ -36,20 +36,18 @@ func TestOpenRealPublicationReusesIdentityAndCleansCanceledContext(t *testing.T)
 		atReady <- setup
 		return nil
 	}})
-	secret, err := f.NamespaceEnrollment(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(t.TempDir(), "state")
-	prepared, err := PreparePublisherIdentity(t.Context(), Options{EnrollmentKey: secret, ServerURL: f.URL, StateDir: root, StateProtection: ProtectionFile, HTTPClient: f.HTTP})
-	if err != nil {
-		t.Fatal(err)
+	prepared := preparedSDKOptions(t, f)
+	wrong := prepared
+	wrong.ServerURL = "https://other.example"
+	if _, err := PreparePublisherIdentity(t.Context(), wrong); !errors.Is(err, ErrPublisherScope) {
+		t.Fatalf("prepared publisher accepted a different server: %v", err)
 	}
 	for attempt := range 3 {
 		ctx, cancel := context.WithCancel(t.Context())
-		options := Options{RequirePostQuantum: attempt == 1, AllowClassicalVisitorTLS: attempt == 2, PublisherIdentity: prepared, StateDir: root, StateProtection: ProtectionFile, HTTPClient: f.HTTP}
+		options := prepared
+		options.RequirePostQuantum, options.AllowClassicalVisitorTLS = attempt == 1, attempt == 2
 		if attempt != 0 {
-			options.PublisherIdentity, options.PublisherIdentityID, options.ServerURL = nil, prepared.value.PublisherIdentityID(), f.URL
+			options.PublisherIdentity, options.ServerURL = nil, f.URL
 			options.AccessMode = controlv1.Anonymous
 		}
 		var requests atomic.Int32
@@ -134,16 +132,11 @@ func TestOpenConnectorOnlyAllocationJoinsAndOmitsPublicURL(t *testing.T) {
 		ready <- run
 		return nil
 	}})
-	enrollment, err := f.NamespaceEnrollment(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	options := preparedSDKOptions(t, f)
+	options.Public, options.NoTelemetry = new(false), true
 	tunnel, err := Open(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	}), Options{
-		Public: new(false), EnrollmentKey: enrollment, ServerURL: f.URL, HTTPClient: f.HTTP,
-		StateDir: filepath.Join(t.TempDir(), "state"), StateProtection: ProtectionFile, NoTelemetry: true,
-	})
+	}), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,15 +175,12 @@ func TestOpenCancellationBeforeReadyStillCleansExactAllocation(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}})
-	secret, err := f.NamespaceEnrollment(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	options := preparedSDKOptions(t, f)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		tunnel, err := Open(ctx, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }), Options{EnrollmentKey: secret, ServerURL: f.URL, StateDir: filepath.Join(t.TempDir(), "state"), StateProtection: ProtectionFile, HTTPClient: f.HTTP})
+		tunnel, err := Open(ctx, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }), options)
 		if tunnel != nil {
 			_ = tunnel.Close()
 			result <- errors.New("Open returned an unready run")
@@ -221,13 +211,24 @@ func TestOpenCancellationBeforeReadyStillCleansExactAllocation(t *testing.T) {
 	}
 }
 
-func TestOpenRequiresExplicitPublisherSetup(t *testing.T) {
-	t.Setenv("TNL_PUBLISHER_CREDENTIAL_FILE", "")
-	if err := os.Unsetenv("TNL_PUBLISHER_CREDENTIAL_FILE"); err != nil {
-		t.Fatal(err)
+func TestOpenRejectsRetiredPublisherCredentialsBeforeState(t *testing.T) {
+	for _, key := range []string{"TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "stale")
+			opts := Options{StateDir: filepath.Join(t.TempDir(), "state"), StateProtection: ProtectionFile}
+			if _, err := PreparePublisherIdentity(t.Context(), opts); !errors.Is(err, ErrPublisherSelection) {
+				t.Fatalf("accepted retired selection: %v", err)
+			}
+			if _, err := os.Stat(opts.StateDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("retired credentials reached state setup", err)
+			}
+		})
 	}
+}
+
+func TestOpenWithoutSignInOrSavedNamespaceNeedsLogin(t *testing.T) {
 	_, err := Open(t.Context(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), Options{ServerURL: "https://control.example", StateDir: filepath.Join(t.TempDir(), "state"), StateProtection: ProtectionFile})
 	if !errors.Is(err, publisheridentity.ErrSetupRequired) {
-		t.Fatalf("missing setup did not identify the explicit setup step: %v", err)
+		t.Fatalf("missing sign-in did not identify the login step: %v", err)
 	}
 }

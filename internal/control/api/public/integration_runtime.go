@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/integrationproof"
@@ -17,10 +18,9 @@ import (
 type IntegrationRuntimeStore interface {
 	ResolveLoginTeam(context.Context, string) (string, error)
 	RecordVerifiedInstallation(context.Context, state.VerifiedInstallation, time.Time) (string, error)
-	PublisherInstallation(context.Context, string, string, publisherproof.PublicKey) (state.PublisherInstallation, error)
+	PublisherInstallation(context.Context, string, publisherproof.PublicKey) (state.PublisherInstallation, error)
 	RegisterIntegrationPublisher(context.Context, state.VerifiedPublisher, time.Time) (state.IntegrationPublisher, error)
 	AssignedEnvironment(context.Context, string, time.Time) (state.AssignedEnvironment, error)
-	FinishPublisherActivation(context.Context, string, time.Time) error
 }
 
 // limit concurrent provider checks on this control process. a slow AWS
@@ -91,6 +91,7 @@ func (h *handler) ReportIntegrationInstallation(w http.ResponseWriter, r *http.R
 		IntegrationSpec: state.IntegrationSpec{Name: body.Spec.Name, Provider: string(body.Spec.Provider), Compute: string(body.Spec.Compute), AccountID: body.Spec.AccountId, Region: body.Spec.Region},
 		ResourceID:      proof.ResourceID, RuntimeIdentity: proof.RuntimeIdentity, RuntimeRoleID: proof.RuntimeRoleID,
 		ComputeResource: proof.ComputeResource, LauncherARN: proof.LauncherARN, VerifiedAt: proof.VerifiedAt, ApproveBefore: proof.VerifiedAt.Add(24 * time.Hour),
+		OnDemand: body.OnDemand != nil && *body.OnDemand,
 	}
 	ctx, stop := context.WithDeadline(ctx, proof.VerifiedAt.Add(time.Minute))
 	defer stop()
@@ -99,7 +100,7 @@ func (h *handler) ReportIntegrationInstallation(w http.ResponseWriter, r *http.R
 		integrationProblem(w, r, err)
 		return
 	}
-	writeJSON(w, 200, controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + installation.Provider + "/" + ref, ApproveBefore: installation.ApproveBefore})
+	writeJSON(w, 200, controlv1.IntegrationReference{Reference: ref, SetupUrl: origin + "/setup/" + ref, ApproveBefore: installation.ApproveBefore})
 }
 
 func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Request) {
@@ -122,20 +123,28 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 	ctx, stop := context.WithDeadline(ctx, until)
 	defer stop()
 	store := h.dependencies.IntegrationRuntime
-	p, err := store.PublisherInstallation(ctx, body.Reference, body.ActivationId, key)
+	p, err := store.PublisherInstallation(ctx, body.Reference, key)
 	if err != nil {
 		publisherProblem(ctx, w, "load publisher installation", err)
 		return
 	}
 	proof := state.VerifiedPublisher{IntegrationID: p.IntegrationID, ResourceID: p.ResourceID, RuntimeIdentity: p.RuntimeIdentity,
-		Compute: p.Compute, ActivationID: body.ActivationId, PublicKey: key}
+		Compute: p.Compute, PublicKey: key, Renewal: p.RegisteredComputeID != ""}
 	switch p.Provider {
 	case "host":
 		proof.ComputeID, proof.VerifiedAt, err = integrationproof.VerifyHostPublisher(origin, body, key, p.ResourceID, time.Now())
+		if p.RegisteredComputeID != "" && p.RegisteredComputeID != proof.ComputeID {
+			err = integrationproof.ErrProof
+		}
+		proof.App = body.App
 	case "aws":
+		if body.App != nil {
+			integrationProofProblem(w, integrationproof.ErrProof)
+			return
+		}
 		proof.ComputeID, proof.VerifiedAt, err = h.config.IntegrationAWS.VerifyPublisher(ctx, origin, body, integrationproof.AWSRuntime{
 			Account: p.AccountID, Region: p.Region, RoleARN: p.RuntimeIdentity, RoleID: p.RuntimeRoleID, Resource: p.ComputeResource,
-			MicroVMID: p.MicroVMID, RegisteredComputeID: p.RegisteredComputeID,
+			RegisteredComputeID: p.RegisteredComputeID,
 		}, time.Now())
 	default:
 		err = integrationproof.ErrProof
@@ -148,16 +157,25 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 		writeProblem(w, http.StatusConflict, controlv1.Conflict, "installation is waiting for team approval")
 		return
 	}
+	// a remote host can countersign in a later second. neither signature
+	// may extend the other one's two-minute lease, even on a retry.
+	if issued := until.Add(-publisherproof.AssertionLifetime); issued.Before(proof.VerifiedAt) {
+		proof.VerifiedAt = issued
+	}
 	proof.ExpiresAt = proof.VerifiedAt.Add(2 * time.Minute)
 	pub, err := store.RegisterIntegrationPublisher(ctx, proof, time.Now())
+	if failure.Only(err, state.ErrProjectPublisherLimit) {
+		writeProblem(w, http.StatusTooManyRequests, controlv1.RateLimited, "project publisher limit reached")
+		return
+	}
 	if err != nil {
 		publisherProblem(ctx, w, "register integration publisher", err)
 		return
 	}
-	lease := controlv1.IntegrationPublisherLease{TeamId: pub.TeamID, PublisherIdentityId: pub.ID, KeyId: pub.KeyID, DisplayId: pub.DisplayID,
+	lease := controlv1.IntegrationPublisherLease{TeamId: pub.TeamID, Team: pub.Team, PublisherIdentityId: pub.ID, KeyId: pub.KeyID, DisplayId: pub.DisplayID,
 		ExpiresAt: pub.ExpiresAt, Assignments: make([]controlv1.IntegrationPublisherAssignment, len(pub.Assignments))}
 	for i, a := range pub.Assignments {
-		lease.Assignments[i] = controlv1.IntegrationPublisherAssignment{AssignmentId: a.ID, EnvironmentId: a.EnvironmentID, GrantId: a.GrantID}
+		lease.Assignments[i] = controlv1.IntegrationPublisherAssignment{AssignmentId: a.ID, EnvironmentId: a.EnvironmentID, GrantId: a.GrantID, Project: a.Project, Name: a.Name}
 	}
 	writeJSON(w, 200, lease)
 }
@@ -179,22 +197,4 @@ func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, 200, env)
-}
-
-func (h *handler) FinishPublisherActivation(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	token, ok := requestBearerToken(r)
-	if !ok {
-		writeBearerProblem(w)
-		return
-	}
-	if h.dependencies.IntegrationRuntime == nil {
-		writeProblem(w, 503, controlv1.Unavailable, "publisher assignments are unavailable")
-		return
-	}
-	if err := h.dependencies.IntegrationRuntime.FinishPublisherActivation(r.Context(), token, time.Now()); err != nil {
-		publisherProblem(r.Context(), w, "finish publisher activation", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

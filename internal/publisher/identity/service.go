@@ -110,7 +110,8 @@ func (n *Native) GetPublisherService(ctx context.Context, serviceID, access stri
 	if service.Id != n.selectedServiceID || service.TeamId != n.identity.teamID || service.GuestId != n.identity.guestID || !service.Enabled {
 		return controlv1.Service{}, ErrScope
 	}
-	if n.identity.guestID != "" && (!service.Ephemeral || service.ExpiresAt == nil || !service.ExpiresAt.After(time.Now()) || service.ExpiresAt.After(n.identity.expiresAt)) {
+	if service.ExpiresAt != nil && !service.ExpiresAt.After(time.Now()) ||
+		n.identity.guestID != "" && (!service.Ephemeral || service.ExpiresAt == nil || service.ExpiresAt.After(n.identity.expiresAt)) {
 		return controlv1.Service{}, ErrScope
 	}
 	if _, err := ServiceTrust(service); err != nil {
@@ -124,7 +125,7 @@ func (n *Native) GetPublisherService(ctx context.Context, serviceID, access stri
 func (n *Native) ForService(ctx context.Context, serviceID string) (*Native, controlv1.Service, error) {
 	if n == nil || !opaqueid.Valid(serviceID, opaqueid.ServicePrefix) ||
 		n.selectedServiceID != "" && n.selectedServiceID != serviceID ||
-		n.identity.kind != "deployment_credential" && n.identity.kind != "namespace" && (n.identity.kind != "service" || n.identity.serviceID != serviceID) {
+		n.identity.kind != "namespace" && (n.identity.kind != "service" || n.identity.serviceID != serviceID) {
 		return nil, controlv1.Service{}, ErrScope
 	}
 	copy, err := n.Fork()

@@ -58,9 +58,10 @@ type Config struct {
 	Route53CredentialsReadiness       func(context.Context) error
 	ControlReadiness                  func() error
 	AcceptingNewWork                  func() bool
-	DispatchMicroVM                   func(context.Context, controlstate.MicroVMDemand) error
+	DispatchPublisher                 func(context.Context, controlstate.PublisherDemand) error
 	IntegrationAWS                    integrationproof.AWSVerifier
 	AWSIntegrations                   awsstack.Catalog
+	HostedAWSBuilds                   bool
 	IngressReadiness                  func() error
 	RelayReadiness                    func() error
 }
@@ -211,8 +212,8 @@ func NewHandler(
 		BaseRouter: portableCORSRouter(mux), ErrorHandlerFunc: parameterError,
 		Middlewares: []controlv1.MiddlewareFunc{publisherRequestSourceMiddleware},
 	})
-	mux.HandleFunc("GET /setup/{provider}/{reference}", h.integrationSetupPage)
-	mux.HandleFunc("POST /setup/{provider}/{reference}", h.integrationSetupPage)
+	mux.HandleFunc("GET /setup/{reference}", h.integrationSetupPage)
+	mux.HandleFunc("POST /setup/{reference}", h.integrationSetupPage)
 	mux.HandleFunc("/", notFound)
 	return mux, nil
 }

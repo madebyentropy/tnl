@@ -11,7 +11,6 @@ from ._management.operations_gen import OPERATIONS
 from ._management_client import (
     Deployments,
     Integrations,
-    Publishers,
     _invalid_management,
     _management_problem,
 )
@@ -23,20 +22,16 @@ _max_body = 2 << 20
 _operations = {
     "integrations.create": "createIntegration",
     "integrations.list": "listIntegrations",
+    "integrations.publishers": "listIntegrationPublishers",
     "integrations.rename": "renameIntegration",
     "integrations.remove": "removeIntegration",
     "integrations.set_use": "setIntegrationUse",
     "integrations.get_setup": "getIntegrationSetup",
-    "integrations.approve": "approveIntegration",
     "deployments.create": "createDeployment",
     "deployments.list": "listDeployments",
     "deployments.get": "getDeployment",
     "deployments.update": "updateDeployment",
     "deployments.delete": "deleteDeployment",
-    "publishers.create_enrollment": "createDeploymentPublisherEnrollment",
-    "publishers.list": "listDeploymentPublishers",
-    "publishers.get": "getDeploymentPublisher",
-    "publishers.revoke": "revokeDeploymentPublisher",
 }
 
 
@@ -56,7 +51,7 @@ class _ControlAPI:
             raise TnlError("sdk.authentication_required", "supply an explicit control bearer token")
         method, path, status = OPERATIONS[_operations[operation]]
         parameters: dict[str, object] = {"project_key": self.project_key, **inputs}
-        for name in ("project_key", "deployment", "publisher", "integration_id", "reference"):
+        for name in ("project_key", "deployment", "integration_id", "reference"):
             slot = "{" + name + "}"
             if slot not in path:
                 continue
@@ -135,7 +130,6 @@ class _ControlAPI:
 @dataclass(frozen=True, slots=True)
 class ControlProject:
     deployments: Deployments
-    publishers: Publishers
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -145,7 +139,7 @@ class Control:
 
     def project(self, project_key: str, *, team_id: str) -> ControlProject:
         api = _ControlAPI(self.base_url, team_id, self._auth, project_key)
-        return ControlProject(Deployments(api), Publishers(api))
+        return ControlProject(Deployments(api))
 
     def integrations(self, *, team_id: str) -> Integrations:
         """manage the team's infrastructure independently of a project."""

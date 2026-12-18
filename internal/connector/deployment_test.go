@@ -53,6 +53,16 @@ func TestDeploymentContextNeedsNoProjectFilesAndFencesExactSelection(t *testing.
 	if p.Deployment != first.Deployment || p.Config.Deployment != first.Deployment {
 		t.Fatal("registered connection lost its selected deployment")
 	}
+	r.Services = []string{"db", "unapproved"}
+	_, restricted, err := connectionDeployment(o)
+	if err != nil || len(restricted.Services) != 1 || restricted.Services[0] != "db" {
+		t.Fatal("generated environment did not intersect current connect permissions", err)
+	}
+	r.Services = []string{"unapproved"}
+	if _, _, err := connectionDeployment(o); !errors.Is(err, connectorruntime.ErrUnauthorized) {
+		t.Fatal("empty intersection expanded to every service", err)
+	}
+	r.Services = nil
 	data, err := json.Marshal(first)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +164,7 @@ func TestDeploymentConnectorUsesRegisteredSourceAndCurrentRevocation(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	control, err := d.ControlFor("db", service)
+	control, err := d.ControlFor("db", service, "")
 	if err != nil {
 		t.Fatal(err)
 	}

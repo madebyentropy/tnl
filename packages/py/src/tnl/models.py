@@ -1,13 +1,9 @@
 """generated management inputs and results; importing these starts no native work."""
 
 from ._management.pydantic_gen import (
-    CreateDeploymentPublisherEnrollmentRequest,
     CreateDeploymentRequest,
     Deployment,
     DeploymentPage,
-    DeploymentPublisher,
-    DeploymentPublisherEnrollment,
-    DeploymentPublisherPage,
     DeploymentService,
     DeploymentTarget,
     DeploymentTargets,
@@ -15,6 +11,9 @@ from ._management.pydantic_gen import (
     DeploymentTargetTls,
     Integration,
     IntegrationPage,
+    IntegrationPublisherObservation,
+    IntegrationPublisherObservationState,
+    IntegrationPublisherPage,
     IntegrationSetup,
     IntegrationSpec,
     IntegrationSpecCompute,
@@ -29,17 +28,16 @@ from ._management.pydantic_gen import (
 )
 
 __all__ = [
-    "CreateDeploymentPublisherEnrollmentRequest",
     "CreateDeploymentRequest",
     "Deployment",
     "DeploymentPage",
-    "DeploymentPublisher",
-    "DeploymentPublisherEnrollment",
-    "DeploymentPublisherPage",
     "DeploymentTarget",
     "DeploymentTargetTls",
     "Integration",
     "IntegrationPage",
+    "IntegrationPublisherObservation",
+    "IntegrationPublisherObservationState",
+    "IntegrationPublisherPage",
     "IntegrationSetup",
     "IntegrationSpec",
     "IntegrationSpecCompute",

@@ -12,12 +12,12 @@ import (
 func (h *handler) publisherSelectionProblem(w http.ResponseWriter, r *http.Request, err error) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	switch problem := err.(type) {
-	case *controlstate.MicroVMDemand:
+	case *controlstate.PublisherDemand:
 		if problem.LauncherARN != "" {
 			if !h.acceptingNewWork(r.Context(), w) {
 				return true
 			}
-			if h.config.DispatchMicroVM == nil || h.config.DispatchMicroVM(r.Context(), *problem) != nil {
+			if h.config.DispatchPublisher == nil || h.config.DispatchPublisher(r.Context(), *problem) != nil {
 				writeProblem(w, 503, controlv1.PublisherUnavailable, "could not confirm publisher state with the integration")
 				return true
 			}
@@ -27,7 +27,7 @@ func (h *handler) publisherSelectionProblem(w http.ResponseWriter, r *http.Reque
 		case controlstate.ErrPublisherCapacity:
 			writeProblem(w, 503, controlv1.PublisherCapacity, "publisher has no free streams")
 			return true
-		case controlstate.ErrLaunchUnknown, controlstate.ErrPublisherUnavailable:
+		case controlstate.ErrPublisherUnavailable:
 			writeProblem(w, 503, controlv1.PublisherUnavailable, err.Error())
 			return true
 		case controlstate.ErrPublisherStarting:

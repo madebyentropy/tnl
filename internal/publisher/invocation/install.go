@@ -116,18 +116,9 @@ func InstallHTTP(ctx context.Context, flags InstallationOptions, presentation se
 	control := session.Authenticated().Control
 	var service controlv1.Service
 	if flags.Service != "" {
-		realized, err := RealizeLocalService(ctx, control, LocalService{Project: flags.Project, Team: FromTeamContext(current), Name: flags.Service, Domain: flags.Domain, TargetResolver: flags.Resolver})
+		service, err = installedLocalService(ctx, control, LocalService{Project: flags.Project, Team: FromTeamContext(current), Name: flags.Service, Domain: flags.Domain, TargetResolver: flags.Resolver})
 		if err != nil {
 			return err
-		}
-		service, err = control.GetService(ctx, realized.ServiceId)
-		if err != nil {
-			return err
-		}
-		source := flags.Project.LocalPublicationIdentity()
-		if service.Source == nil || service.Source.ProjectKey != source.Key || service.Source.SourceFingerprint != source.Fingerprint ||
-			service.Source.WorktreeKey != flags.Project.LocalWorktreeKey() || service.Source.Service != flags.Service {
-			return installedjobs.ErrScope
 		}
 	} else {
 		exact := ""

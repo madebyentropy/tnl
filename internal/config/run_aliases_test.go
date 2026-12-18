@@ -6,17 +6,10 @@ import (
 )
 
 func TestRunAliasParentValidationAndDeploymentResolution(t *testing.T) {
-	for _, parent := range []string{"", "example.test", "preview.example.test"} {
-		project := Project{Services: map[string]ServiceDeclaration{"web": {}}, Deployments: map[string]Deployment{
-			"production": {Targets: map[string]DeploymentBinding{"web": {RunAliasParent: &parent}}},
-		}}
-		resolved, err := ResolveDeployment(project, "production")
-		if err != nil || resolved.Services["web"].RunAliasParent == nil || *resolved.Services["web"].RunAliasParent != parent {
-			t.Fatal("deployment lost an explicit alias parent", parent, err)
-		}
-		if resolved.Services["web"].Public != nil {
-			t.Fatal("alias setting enabled public reachability")
-		}
+	project := deploymentProjectFixture()
+	selected, err := ResolveDeployment(project, "production")
+	if err != nil || selected.Services["db"].RunAliasParent != nil || selected.Services["db"].Public != nil {
+		t.Fatal("ordinary bindings acquired publisher addresses", err)
 	}
 	for _, parent := range []string{"*.example.test", "Example.test", "example.test.", "https://example.test", "example.test:443", " example.test", strings.Repeat("a.", 112) + "test"} {
 		if err := ValidateTNL(TNL{Services: Services{"web": {RunAliasParent: &parent}}}); err == nil {
@@ -32,24 +25,30 @@ func TestRunAliasParentValidationAndDeploymentResolution(t *testing.T) {
 }
 
 func TestDeploymentCertificateScopeValidation(t *testing.T) {
-	parent := "hosts.example.test"
-	valid := DeploymentBinding{Hostname: new("production." + parent), Public: new(true), RunAliasParent: &parent, CertificateScope: &parent}
-	project := Project{Services: map[string]ServiceDeclaration{"web": {}}, Deployments: map[string]Deployment{
-		"production": {Targets: map[string]DeploymentBinding{"web": valid}},
-	}}
+	parent := "publishers.api.example.test"
+	valid := Binding{HTTP: &ProtocolTarget{Address: new(Target("https://web.internal"))}, Hostname: new("api.example.test"), Public: new(true), PublisherAddresses: true}
+	project := deploymentProjectFixture()
+	project.Environments["production"].Services["web"] = valid
 	resolved, err := ResolveDeployment(project, "production")
 	if err != nil || resolved.Services["web"].CertificateScope == nil || *resolved.Services["web"].CertificateScope != parent {
 		t.Fatal("deployment lost its certificate scope", err)
 	}
-	for _, change := range []func(*DeploymentBinding){
-		func(b *DeploymentBinding) { b.RunAliasParent = nil },
-		func(b *DeploymentBinding) { b.Public = new(false) },
-		func(b *DeploymentBinding) { b.Hostname = new("nested.production." + parent) },
-		func(b *DeploymentBinding) { b.CertificateScope = new("*." + parent) },
+	for _, hostname := range []string{parent, "another." + parent, "deep.nested." + parent} {
+		project.Environments["production"].Services["other"] = Binding{HTTP: &ProtocolTarget{Address: new(Target("3000"))}, Hostname: &hostname}
+		if err := ValidateProject(project); err == nil || !strings.Contains(err.Error(), "reserved for publisher addresses") {
+			t.Fatal("publisher subtree collision", hostname, err)
+		}
+	}
+	delete(project.Environments["production"].Services, "other")
+	for _, change := range []func(*Binding){
+		func(b *Binding) { b.Hostname = nil },
+		func(b *Binding) { b.Public = new(false) },
+		func(b *Binding) { b.HTTP = nil; b.TCP = &ProtocolTarget{Address: new(Target("localhost:3000"))} },
+		func(b *Binding) { b.Hostname = new("*." + parent) },
 	} {
 		binding := valid
 		change(&binding)
-		project.Deployments["production"].Targets["web"] = binding
+		project.Environments["production"].Services["web"] = binding
 		if _, err := ResolveDeployment(project, "production"); err == nil {
 			t.Fatal("accepted invalid wildcard binding")
 		}

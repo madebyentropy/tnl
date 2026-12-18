@@ -21,7 +21,7 @@ func TestMixedStartupOverlapRequiresLiveTransactions(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			a := new(mixedPublisherActivity)
-			b := a.armOverlap(0, 1, "enrollment-create", reporting)
+			b := a.armOverlap(0, 1, "register", reporting)
 			defer b.disarm()
 			ctx = context.WithValue(ctx, mixedActivityContextKey{}, a)
 			tracer := &mixedWorkflowTracer{queryDelayTracer: &queryDelayTracer{connectionTracer: new(connectionTracer)}}

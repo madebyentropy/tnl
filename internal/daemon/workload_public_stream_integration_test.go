@@ -19,12 +19,30 @@ import (
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
-	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/credentials"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/githubtest"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
+
+type outageRegistration interface {
+	RegisterIntegrationPublisher(context.Context, controlv1.IntegrationPublisherRequest) (controlv1.IntegrationPublisherLease, error)
+	GetAssignedEnvironment(context.Context, string) (controlv1.AssignedEnvironment, error)
+}
+
+type outageIntegrationControl struct {
+	outagePublisherControl
+	outageRegistration
+}
+
+// keep the fixture's one-second heartbeat so the short outage crosses
+// an actual renewal attempt without shortening the serving lease.
+func (c outageIntegrationControl) HeartbeatServiceRun(ctx context.Context, service, run string, token credentials.ServiceRunToken, body controlv1.ServiceRunHeartbeat) (controlv1.ServiceRunState, error) {
+	state, err := c.outagePublisherControl.HeartbeatServiceRun(ctx, service, run, token, body)
+	state.RenewAfterMs = min(state.RenewAfterMs, 1000)
+	return state, err
+}
 
 // real public HTTPS, not a connector: each original response must cross the
 // first permission, workload lease, and provider proof. the two independent
@@ -109,17 +127,17 @@ func TestIntegrationWorkloadHTTPPublicStreamRenewal(t *testing.T) {
 	continuous := policy
 	continuous.MaxDurationSeconds = 0
 	policies := map[string]controlv1.ProjectWorkload{"fixed": policy, "revoked": continuous}
+	pair, publisher := pairedRuntime(t, f)
 	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "workload", controlv1.ApplyProjectConfigurationRequest{
-		Deployment: deployment, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource,
+		Deployment: deployment, Via: &pair.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource,
 		Configuration: controlv1.ProjectConfiguration{Workloads: &policies, Settings: &controlv1.DeploymentSettings{},
 			Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Protocol: &protocol, Target: target.URL, Public: new(true)}},
 			Webhooks: map[string]controlv1.ProjectWebhook{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWorkloadPublishers(t, f, deployment, "wss", func(control publisherservice.RunControl) publisherservice.RunControl {
-		return outagePublisherControl{control, gate}
-	})
+	publisher.Control = outageIntegrationControl{outagePublisherControl{publisher.Control, gate}, publisher.Control}
+	startWorkloadPublisher(t, f, publisher, "wss")
 	type original struct {
 		job               *workload.Client
 		first             authorityv1.WorkloadSession

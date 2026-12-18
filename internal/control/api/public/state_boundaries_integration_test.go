@@ -211,7 +211,7 @@ func TestIntegrationAuthorityProjectManaged(t *testing.T) {
 	w := f.serviceCall("DELETE", "/v1/service/services/"+service.ID+"/grants/"+grants[0].ID, serviceOwnerSub, nil, nil)
 	var problem authorityv1.Problem
 	serviceResult(t, w, 409, &problem)
-	if string(problem.Code) != "project_managed" || problem.RequestId == "" || problem.Detail != "resource is managed by project configuration; change the declaration and run tnl apply" {
+	if string(problem.Code) != "project_managed" || problem.RequestId == "" || problem.Detail != "resource is managed by project configuration; change the declaration and run tnl push NAME" {
 		t.Fatalf("lost project ownership code/action: %+v", problem)
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/region"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 var (
@@ -124,20 +125,22 @@ type AppliedDeployment struct {
 	Public          bool     `json:"public"`
 }
 type AppliedProjectConfiguration struct {
-	Via                 string                      `json:"via,omitempty"`
-	AssignmentID        string                      `json:"assignment_id,omitempty"`
-	RetiredAt           *time.Time                  `json:"retired_at,omitempty"`
-	TeamID              string                      `json:"team_id"`
-	ProjectKey          string                      `json:"project_key"`
-	SourceFingerprint   string                      `json:"source_fingerprint"`
-	Revision            int64                       `json:"revision,string"`
-	ConfigurationHash   string                      `json:"configuration_hash"`
-	Configuration       ProjectConfiguration        `json:"configuration"`
-	Services            []AppliedProjectService     `json:"services"`
-	Members             []DeploymentPublisherStatus `json:"members"`
-	Deployments         []AppliedDeployment         `json:"deployments"`
-	Deployment          string                      `json:"deployment"`
-	ServiceDeclarations map[string]string           `json:"service_declarations"`
+	Via                 string                           `json:"via,omitempty"`
+	Compute             string                           `json:"compute,omitempty"`
+	Region              string                           `json:"region,omitempty"`
+	Publishers          []controlv1.EnvironmentPublisher `json:"publishers,omitempty"`
+	AssignmentID        string                           `json:"assignment_id,omitempty"`
+	RetiredAt           *time.Time                       `json:"retired_at,omitempty"`
+	TeamID              string                           `json:"team_id"`
+	ProjectKey          string                           `json:"project_key"`
+	SourceFingerprint   string                           `json:"source_fingerprint"`
+	Revision            int64                            `json:"revision,string"`
+	ConfigurationHash   string                           `json:"configuration_hash"`
+	Configuration       ProjectConfiguration             `json:"configuration"`
+	Services            []AppliedProjectService          `json:"services"`
+	Deployments         []AppliedDeployment              `json:"deployments"`
+	Deployment          string                           `json:"deployment"`
+	ServiceDeclarations map[string]string                `json:"service_declarations"`
 }
 
 // normalize a declarative value only. server code never evaluates project files.
@@ -177,6 +180,7 @@ func NormalizeProjectConfiguration(input ProjectConfiguration) (ProjectConfigura
 			return c, "", ErrProjectConfigurationInvalid
 		}
 	}
+	subtrees := map[string]bool{}
 	for key, s := range c.Services {
 		owner := remoteDeploymentConfiguration
 		if c.Settings == nil {
@@ -185,7 +189,17 @@ func NormalizeProjectConfiguration(input ProjectConfiguration) (ProjectConfigura
 		if err := normalizeAppliedProjectService(key, &s, owner); err != nil {
 			return c, "", err
 		}
+		if s.CertificateScope != "" {
+			subtrees[s.CertificateScope] = true
+		}
 		c.Services[key] = s
+	}
+	if len(subtrees) > 0 {
+		for _, s := range c.Services {
+			if config.PublisherAddressConflict(s.Hostname, subtrees) {
+				return c, "", ErrProjectConfigurationInvalid
+			}
+		}
 	}
 	if err = normalizeAppliedProjectIntegrations(&c); err != nil {
 		return c, "", err
@@ -212,7 +226,12 @@ func NormalizeProjectConfiguration(input ProjectConfiguration) (ProjectConfigura
 
 func appliedProjectContext(team, key string) string { return "applied-project/" + team + "/" + key }
 
-func (d *Database) ApplyProjectConfiguration(ctx context.Context, r ApplyProjectConfigurationRequest) (AppliedProjectConfiguration, error) {
+// PushEnvironment checks the selection before opening a transaction, including
+// for empty environments and same-content retries. retirement uses local.
+func (d *Database) PushEnvironment(ctx context.Context, r ApplyProjectConfigurationRequest) (AppliedProjectConfiguration, error) {
+	if (r.Deployment == "local") != (r.Via == "") {
+		return AppliedProjectConfiguration{}, ErrProjectConfigurationInvalid
+	}
 	clock := newAuthorizationClock(r.Now)
 	return retryWorkloadPolicyApply(ctx, func() (AppliedProjectConfiguration, error) {
 		return d.applyProjectConfigurationAttempt(ctx, r, clock)
@@ -240,7 +259,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, ErrProjectConfigurationInvalid
 		}
 	}
-	if r.Deployment == "local" && (r.Via != "" || r.Configuration.Settings != nil || len(r.Configuration.Workloads) != 0) ||
+	if r.Deployment == "local" && (r.Configuration.Settings != nil || len(r.Configuration.Workloads) != 0) ||
 		r.Deployment != "local" && (r.Configuration.Settings == nil || r.Configuration.OAuth || len(r.Configuration.Webhooks) != 0) {
 		return result, ErrProjectConfigurationInvalid
 	}
@@ -269,6 +288,11 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 		integrationID = integration.ID
 		r.Configuration.Services = maps.Clone(r.Configuration.Services)
 		for key, service := range r.Configuration.Services {
+			// portable app publishers can have an exact alias. integration
+			// publishers require the dedicated wildcard for the whole pool.
+			if service.RunAliasParent != "" && service.CertificateScope == "" {
+				return result, ErrProjectConfigurationInvalid
+			}
 			if service.TargetDiscovery == nil {
 				continue
 			}
@@ -387,13 +411,16 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 	}
 	serving := map[string]ProjectServiceConfiguration{}
 	managedDeployments := map[string]bool{}
-	present := false
+	var deploymentID string
+	var deploymentRevision int64
 	current := true
 	for _, g := range deployments {
 		if g.Name != r.Deployment && !r.retire {
 			continue
 		}
-		present = present || g.Name == r.Deployment
+		if g.Name == r.Deployment {
+			deploymentID, deploymentRevision = g.ID, g.Revision
+		}
 		managedDeployments[g.ID] = true
 		if !r.retire {
 			// keep assignment authority outside the configuration snapshots.
@@ -424,12 +451,17 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			serving[name] = service
 		}
 	}
-	if c.Settings != nil && !present {
+	if c.Settings != nil && deploymentID == "" {
 		current = false
 	}
 	if reflect.DeepEqual(old, c) && reflect.DeepEqual(record.ServiceDeclarations, r.ServiceDeclarations) && current && !r.retire && !row.RetiredAt.Valid {
 		if r.ExpectedRevision > row.Revision {
 			return result, ErrProjectConfigurationStale
+		}
+		if integrationID != "" {
+			if err := saveBindingRevisions(ctx, tx, deploymentID, deploymentRevision, c.Services); err != nil {
+				return result, err
+			}
 		}
 		result, err = d.appliedProjectStatus(ctx, tx, row, r.Deployment, c)
 		if err != nil {
@@ -444,6 +476,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 	if err = lockAppliedProjectPublications(ctx, tx, r.TeamID, r.ProjectKey); err != nil {
 		return result, err
 	}
+	var namespaces deploymentNamespaces
 	if c.Settings != nil {
 		namespace := ""
 		for _, deployment := range deployments {
@@ -451,13 +484,8 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 				namespace = deployment.Namespace
 			}
 		}
-		if namespace == "" {
-			namespace, err = d.deploymentNamespaceName(ctx, tx, r.TeamID, row.ProjectLabel, c.Settings.DomainID, r.Deployment)
-			if err != nil {
-				return result, err
-			}
-		}
-		if err = lockDeploymentConfigurationNames(ctx, tx, namespace, c); err != nil {
+		namespaces, err = d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, row.ProjectLabel, r.Deployment, namespace, c, integrationID != "")
+		if err != nil {
 			return result, err
 		}
 	}
@@ -511,14 +539,8 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, err
 		}
 	}
-	deploymentID := ""
 	reassigned := false
 	changedDeployments := map[string]bool{}
-	for _, g := range deployments {
-		if g.Name == r.Deployment {
-			deploymentID = g.ID
-		}
-	}
 	if c.Settings != nil {
 		name := r.Deployment
 		id := deploymentID
@@ -535,7 +557,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, err
 		}
 		deploymentID = id
-		if err = d.ensureDeploymentNamespace(ctx, tx, r, id, name, *c.Settings, name); err != nil {
+		if err = namespaces.claim(ctx, tx, r, id, name, *c.Settings); err != nil {
 			return result, err
 		}
 		if r.Via != "" {
@@ -621,12 +643,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, err
 		}
 		if entry.ServiceID.Valid && entry.DeploymentID.Valid {
-			if err = d.ensureServiceEndpoint(ctx, tx, entry.ServiceID.String, entry.DeploymentID.String, r.ActorID, deploymentServicePlacement(s), projectServicePublic(s), r.DNSAutomation, r.Now); err != nil {
-				return result, err
-			}
-		}
-		if entry.DeploymentID.Valid && r.Via == "" {
-			if err = d.reconcileAppliedPublisherGrants(ctx, tx, q, entry, r.ActorID, r.Now); err != nil {
+			if err = d.ensureServiceEndpoint(ctx, tx, entry.ServiceID.String, entry.DeploymentID.String, r.ActorID, namespaces, s, r.DNSAutomation, r.Now); err != nil {
 				return result, err
 			}
 		}
@@ -781,7 +798,7 @@ func (d *Database) GetProjectConfiguration(ctx context.Context, team, key, actor
 }
 
 func (d *Database) appliedProjectStatus(ctx context.Context, tx pgx.Tx, row controlstatedb.ControlAppliedProject, selection string, c ProjectConfiguration) (AppliedProjectConfiguration, error) {
-	result := AppliedProjectConfiguration{Deployment: selection, TeamID: row.TeamID, ProjectKey: row.ProjectKey, SourceFingerprint: row.SourceFingerprint, Revision: row.Revision, ConfigurationHash: row.ConfigurationHash, Configuration: c, Services: []AppliedProjectService{}, Members: []DeploymentPublisherStatus{}, Deployments: []AppliedDeployment{}}
+	result := AppliedProjectConfiguration{Deployment: selection, TeamID: row.TeamID, ProjectKey: row.ProjectKey, SourceFingerprint: row.SourceFingerprint, Revision: row.Revision, ConfigurationHash: row.ConfigurationHash, Configuration: c, Services: []AppliedProjectService{}, Deployments: []AppliedDeployment{}}
 	result.RetiredAt = optionalTime(row.RetiredAt)
 	record, err := d.openAppliedProjectRecord(row)
 	if err != nil {
@@ -820,20 +837,21 @@ func (d *Database) appliedProjectStatus(ctx context.Context, tx pgx.Tx, row cont
 		}
 		result.Services = append(result.Services, v)
 	}
-	result.Members, err = listDeploymentPublisherStatus(ctx, tx, row.TeamID, row.ProjectKey)
-	if err != nil {
-		return result, err
-	}
-	result.Members = slices.DeleteFunc(result.Members, func(member DeploymentPublisherStatus) bool { return member.DeploymentName != selection })
 	for _, deployment := range deployments {
 		if deployment.Name != selection {
 			continue
 		}
-		if err := tx.QueryRow(ctx, `SELECT a.id,i.name FROM control.integration_assignments a
+		if err := tx.QueryRow(ctx, `SELECT a.id,i.name,i.compute,i.region FROM control.integration_assignments a
 			JOIN control.integrations i ON i.id=a.integration_id AND i.removed_at IS NULL
 			WHERE a.environment_id=$1 AND a.revoked_at IS NULL`,
-			deployment.ID).Scan(&result.AssignmentID, &result.Via); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			deployment.ID).Scan(&result.AssignmentID, &result.Via, &result.Compute, &result.Region); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return result, err
+		}
+		if result.AssignmentID != "" {
+			result.Publishers, err = environmentPublishers(ctx, tx, result.AssignmentID, time.Now().UTC())
+			if err != nil {
+				return result, err
+			}
 		}
 		var names []string
 		if err := tx.QueryRow(ctx, `SELECT array_agg(name ORDER BY name) FROM control.deployment_names WHERE deployment_id=$1`, deployment.ID).Scan(&names); err != nil {

@@ -71,7 +71,6 @@ export interface EndpointSelection {
   readonly service?: string | undefined;
   readonly invocationID?: string | undefined;
   readonly stateDir?: string;
-  readonly publications?: boolean;
   readonly environment?: NodeJS.ProcessEnv;
 }
 
@@ -156,7 +155,7 @@ export async function startRuntime(
     signal?.throwIfAborted();
     let endpoint: RuntimeEndpoint;
     const environment = selection.environment ?? process.env;
-    const mounted = selection.publications ? undefined : environment.TNL_APP_ENDPOINT;
+    const mounted = environment.TNL_APP_ENDPOINT;
     if (mounted !== undefined) {
       return await waitMountedEndpoint(mounted, selection, signal);
     } else {
@@ -166,7 +165,6 @@ export async function startRuntime(
       if (selection.service !== undefined) args.push("--service", selection.service);
       if (selection.invocationID !== undefined)
         args.push("--invocation-id", selection.invocationID);
-      if (selection.publications) args.push("--publications");
       const child = spawn(binary ?? resolveNativeBinary(), args, {
         timeout: 30_000,
         env: launchEnvironment(environment),
@@ -329,8 +327,8 @@ function runtimeRequestUntraced(
                       ? "sdk.authentication_required"
                       : problem.code === "runtime.publisher_setup_required"
                         ? "sdk.publisher_setup_required"
-                        : problem.code === "runtime.publisher_credential_file_invalid"
-                          ? "sdk.publisher_credential_file_invalid"
+                        : problem.code === "runtime.publisher_credentials_retired"
+                          ? "sdk.publisher_credentials_retired"
                           : problem.code === "TNL_CLIENT_SERVER_UNAVAILABLE" ||
                               (response.statusCode !== undefined && response.statusCode >= 500)
                             ? "sdk.dev_unavailable"

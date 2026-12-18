@@ -33,20 +33,21 @@ func TestIntegrationCLINativeConnectRequiresReadyPublisher(t *testing.T) {
 		}
 	}
 	configuration := filepath.Join(root, "tnl.json")
+	f.pairHost(t, person, "office")
 	for _, public := range []bool{true, false} {
-		data, _ := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": session.Identity().PersonalTeamId, "services": map[string]any{"inventory": map[string]any{}, "orders": map[string]any{"protocol": "postgres"}, "profile": map[string]any{"protocol": "mysql"}}, "deployments": map[string]any{"production": map[string]any{"targets": map[string]any{
-			"inventory": map[string]any{"address": "http://do-not-dial.invalid:3000", "public": public},
-			"orders":    map[string]any{"address": "do-not-dial.invalid:5432", "public": public},
-			"profile":   map[string]any{"address": "do-not-dial.invalid:3306", "public": public},
+		data, _ := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": session.Identity().PersonalTeamId, "environments": map[string]any{"production": map[string]any{"via": "office", "services": map[string]any{
+			"inventory": map[string]any{"http": "http://do-not-dial.invalid:3000", "public": public},
+			"orders":    map[string]any{"postgres": "do-not-dial.invalid:5432", "public": public},
+			"profile":   map[string]any{"mysql": "do-not-dial.invalid:3306", "public": public},
 		}}}}})
 		if err := os.WriteFile(configuration, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		cliCall(t, t.Context(), []string{"--config", configuration, "apply", "--deployment", "production", "--state-dir", person, "--output=json"})
+		cliCall(t, t.Context(), []string{"--config", configuration, "push", "production", "--state-dir", person, "--output=json"})
 		for _, name := range []string{"inventory", "orders", "profile"} {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			var output bytes.Buffer
-			err := run(ctx, []string{"--no-telemetry", "--config", configuration, "connect", name, "--deployment", "production", "--state-dir", person, "--output=json", "--listen=127.0.0.1:15432"}, &output, io.Discard)
+			err := run(ctx, []string{"--no-telemetry", "--config", configuration, "connect", name, "--env", "production", "--state-dir", person, "--output=json", "--listen=127.0.0.1:15432"}, &output, io.Discard)
 			cancel()
 			if err == nil || output.Len() != 0 {
 				t.Fatal("offline service returned ready instructions", public, name, err)

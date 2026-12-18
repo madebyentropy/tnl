@@ -8,10 +8,7 @@ import {
   getDeployment,
   listDeployments,
   updateDeployment,
-  createPublisherEnrollment,
-  getPublisher,
-  listPublishers,
-  revokePublisher,
+  listIntegrationPublishers,
 } from "@madebyentropy/tnl/control";
 
 const parts: Buffer[] = [];
@@ -22,9 +19,9 @@ const input = z
     team_id: z.string(),
     project_key: z.string(),
     token: z.string(),
-    phase: z.enum(["create", "publishers", "revoked"]),
-    deployment_id: z.string().optional(),
-    publisher_id: z.string().optional(),
+    phase: z.enum(["manage", "publishers", "revoked"]),
+    integration_id: z.string(),
+    publisher: z.string(),
   })
   .parse(JSON.parse(Buffer.concat(parts).toString("utf8")));
 const client = control({ baseUrl: input.server, auth: input.token });
@@ -50,9 +47,15 @@ const creation = {
   }),
   body: original,
 };
-const result: Record<string, string> = {};
+const integration = { integration_id: input.integration_id };
 
-if (input.phase === "create") {
+if (input.phase === "manage") {
+  const inventory = await listIntegrationPublishers({
+    ...requestOptions,
+    path: integration,
+    throwOnError: false,
+  });
+  assert.equal(inventory.response?.status, 401, "management key was accepted as a team session");
   const production = await getDeployment({
     ...requestOptions,
     path: { ...project, deployment: "production" },
@@ -131,51 +134,18 @@ if (input.phase === "create") {
   });
   assert.equal(next.data.deployments.length, 1);
   assert.notEqual(next.data.deployments[0]?.id, page.data.deployments[0]?.id);
-  const setup = {
-    ...options,
-    path,
-    headers: new Headers({
-      Authorization: `Bearer ${input.token}`,
-      "Idempotency-Key": "original-setup",
-    }),
-    body: { services: ["db"], max_members: 1, expires_in: 600 },
-  };
-  const enrollment = await createPublisherEnrollment(setup);
-  const retry = await createPublisherEnrollment(setup);
-  assert(
-    enrollment.data.enrollment_key === retry.data.enrollment_key,
-    "setup retry replaced its original key",
-  );
-  assert.equal(enrollment.data.expires_at, retry.data.expires_at);
-  assert.deepEqual(enrollment.data.services, { db: "postgres" });
-  result.deployment_id = created.data.id;
-  result.enrollment_key = enrollment.data.enrollment_key;
-} else if (input.phase === "publishers") {
-  assert(input.deployment_id && input.publisher_id);
-  const path = { ...project, deployment: input.deployment_id };
-  const publisherPath = { ...path, publisher: input.publisher_id };
-  const listed = await listPublishers({ ...requestOptions, path });
-  assert.equal(listed.data.publishers.length, 1);
-  const read = await getPublisher({ ...requestOptions, path: publisherPath });
-  assert.equal(read.data.publisher_identity_id, input.publisher_id);
-  assert.deepEqual(read.data.services, { db: "postgres" });
-  assert.equal(read.data.healthy, false, "enrollment was mistaken for traffic readiness");
-  await revokePublisher({ ...requestOptions, path: publisherPath });
-  await revokePublisher({ ...requestOptions, path: publisherPath });
-  const revoked = await getPublisher({ ...requestOptions, path: publisherPath });
-  assert(revoked.data.revoked_at, "revocation lost its retained observation");
   const deployment = await getDeployment({ ...requestOptions, path });
   const condition = deployment.response.headers.get("etag");
   assert(condition);
-  const missing = await deleteDeployment({ ...requestOptions, path, throwOnError: false });
-  assert.equal(missing.response?.status, 428);
-  const stale = await deleteDeployment({
+  const missingDelete = await deleteDeployment({ ...requestOptions, path, throwOnError: false });
+  assert.equal(missingDelete.response?.status, 428);
+  const staleDelete = await deleteDeployment({
     ...requestOptions,
     path,
     headers: [...requestOptions.headers, ["If-Match", '"9007199254740993"']],
     throwOnError: false,
   });
-  assert.equal(stale.response?.status, 412);
+  assert.equal(staleDelete.response?.status, 412);
   const deleteHeaders: [string, string][] = [...requestOptions.headers, ["If-Match", condition]];
   const originalDeleteHeaders = structuredClone(deleteHeaders);
   await deleteDeployment({ ...requestOptions, path, headers: deleteHeaders });
@@ -189,6 +159,11 @@ if (input.phase === "create") {
     path: { ...project, deployment: "production" },
   });
   assert.equal(sibling.data.targets.db?.address, "db.internal:5432");
+} else if (input.phase === "publishers") {
+  const listed = await listIntegrationPublishers({ ...requestOptions, path: integration });
+  assert.deepEqual(listed.data.publishers, [
+    { publisher: input.publisher, services: 2, connections: 0, state: "preparing" },
+  ]);
 } else {
   const denied = await listDeployments({ ...requestOptions, path: project, throwOnError: false });
   assert.equal(denied.response?.status, 401, "management ignored current grant revocation");
@@ -198,4 +173,4 @@ assert.deepEqual(
   originalRequestHeaders,
   "an operation changed the caller's authorization tuples",
 );
-stdout.write(JSON.stringify(result));
+stdout.write("ok");

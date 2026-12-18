@@ -796,7 +796,7 @@ func TestInstalledRuntimeFixtureRejectsWrongAudienceScopeAndEpoch(t *testing.T) 
 		{"epoch", f.URL, identity.GrantId, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			assertion, err := publisherproof.Sign(identity.ClientId, identity.KeyId, publisherproof.RuntimeScope(test.scope, "renew", run, test.epoch, ""),
+			assertion, err := publisherproof.Sign(identity.ClientId, identity.KeyId, publisherproof.RuntimeScope(test.scope, "renew", run, test.epoch),
 				test.audience+"/v1/publisher/runtimes/"+identity.ClientId+"/renew", key, time.Now())
 			if err != nil {
 				t.Fatal(err)

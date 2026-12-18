@@ -14,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/client/authority"
+	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/publisher/httpaccess"
+	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/publishingtest"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -22,17 +25,33 @@ import (
 
 func preparedSDKOptions(t *testing.T, fixture *publishingtest.Fixture) Options {
 	t.Helper()
-	enrollment, err := fixture.NamespaceEnrollment(t.Context())
+	options := Options{ServerURL: fixture.URL, HTTPClient: fixture.HTTP,
+		StateDir: filepath.Join(t.TempDir(), "state"), StateProtection: ProtectionFile}
+	db, err := clientstate.OpenWithOptions(t.Context(), options.StateDir, clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := Options{EnrollmentKey: enrollment, ServerURL: fixture.URL, HTTPClient: fixture.HTTP,
-		StateDir: filepath.Join(t.TempDir(), "state"), StateProtection: ProtectionFile}
+	defer db.Close()
+	profile, err := db.Server(t.Context(), fixture.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := fixture.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := authority.New(fixture.URL, fixture.HTTP, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := publisheridentity.EnsureNamespace(t.Context(), profile, owner, a, "tm_0000000000000000000001", fixture.DomainID, fixture.Namespace); err != nil {
+		t.Fatal(err)
+	}
 	identity, err := PreparePublisherIdentity(t.Context(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	options.EnrollmentKey, options.ServerURL, options.PublisherIdentity = "", "", identity
+	options.ServerURL, options.PublisherIdentity = "", identity
 	return options
 }
 

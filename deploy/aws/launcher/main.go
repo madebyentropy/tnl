@@ -1,111 +1,76 @@
-// the customer owns this function. the caller can signal demand, never
-// supply image, IAM, network, certificate store or capacity settings.
+// the customer's launcher starts the first task of its own service.
+// service auto scaling owns subsequent changes to desired count.
 package main
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"os"
-	"strconv"
 	"time"
-
-	json "encoding/json/v2"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/lambdamicrovms"
-	"github.com/aws/aws-sdk-go-v2/service/lambdamicrovms/types"
-	"github.com/aws/smithy-go"
-	"github.com/madebyentropy/tnl/internal/transport/microvm"
+	"github.com/aws/aws-sdk-go-v2/service/ecs"
+	"github.com/madebyentropy/tnl/internal/transport/publisherwake"
 )
 
-type compute interface {
-	RunMicrovm(context.Context, *lambdamicrovms.RunMicrovmInput, ...func(*lambdamicrovms.Options)) (*lambdamicrovms.RunMicrovmOutput, error)
-	GetMicrovm(context.Context, *lambdamicrovms.GetMicrovmInput, ...func(*lambdamicrovms.Options)) (*lambdamicrovms.GetMicrovmOutput, error)
+type services interface {
+	DescribeServices(context.Context, *ecs.DescribeServicesInput, ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error)
+	UpdateService(context.Context, *ecs.UpdateServiceInput, ...func(*ecs.Options)) (*ecs.UpdateServiceOutput, error)
 }
 
 type launcher struct {
-	client                                          compute
-	image, version, role, ingress, egress, logGroup string
-	lifetime                                        int32
+	client  services
+	name    string
+	enabled bool
 }
 
-func (l launcher) handle(ctx context.Context, raw []byte) (microvm.Result, error) {
-	var request microvm.Request
-	if json.Unmarshal(raw, &request, json.RejectUnknownMembers(true)) != nil ||
-		!(request.Action == "start" && request.MicroVM == "" || request.Action == "observe" && microvm.ValidID(request.MicroVM)) {
-		return microvm.Result{}, errors.New("invalid activation")
+var errRejected = errors.New("publisher wake rejected")
+
+func (l launcher) handle(ctx context.Context, raw jsontext.Value) (publisherwake.Result, error) {
+	var r publisherwake.Request
+	var empty publisherwake.Result
+	if !l.enabled || len(raw) > 1024 || json.Unmarshal(raw, &r, json.RejectUnknownMembers(true)) != nil || !r.Valid(time.Now()) || l.name == "" {
+		return empty, errRejected
 	}
-	if !request.Valid(time.Now()) {
-		return microvm.Result{Status: "expired"}, nil
-	}
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(request.ExpiresAt, 0))
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(r.ExpiresAt, 0))
 	defer cancel()
-	if request.Action == "observe" {
-		vm, err := l.client.GetMicrovm(ctx, &lambdamicrovms.GetMicrovmInput{MicrovmIdentifier: &request.MicroVM})
-		if err != nil || vm == nil || aws.ToString(vm.MicrovmId) != request.MicroVM ||
-			aws.ToString(vm.ImageArn) != l.image || aws.ToString(vm.ExecutionRoleArn) != l.role {
-			return microvm.Result{}, errors.New("publisher state unavailable")
+	confirmed := publisherwake.Result{ID: r.ID}
+	// ECS reads are eventually consistent. confirm zero immediately before
+	// writing, even on a duplicate invocation. a starting task already counts.
+	for range 2 {
+		response, err := l.client.DescribeServices(ctx, &ecs.DescribeServicesInput{Cluster: &l.name, Services: []string{l.name}})
+		if err != nil || response == nil || len(response.Services) != 1 || len(response.Failures) != 0 || ctx.Err() != nil || !r.Valid(time.Now()) {
+			return empty, errRejected
 		}
-		status := "active"
-		if vm.State == types.MicrovmStateTerminated {
-			status = "terminated"
+		s := response.Services[0]
+		if aws.ToString(s.Status) != "ACTIVE" || aws.ToString(s.ServiceName) != l.name || s.DesiredCount < 0 {
+			return empty, errRejected
 		}
-		return microvm.Result{Status: status, MicroVM: request.MicroVM}, nil
-	}
-	// control reuses the same activation for the entire cold start, including
-	// concurrent requests for different services in the assigned environment.
-	payload, err := json.Marshal(request.Activation)
-	if err != nil || ctx.Err() != nil {
-		return microvm.Result{Status: "expired"}, nil
-	}
-	vm, err := l.client.RunMicrovm(ctx, &lambdamicrovms.RunMicrovmInput{
-		ImageIdentifier: &l.image, ImageVersion: &l.version, ExecutionRoleArn: &l.role,
-		IngressNetworkConnectors: []string{l.ingress}, EgressNetworkConnectors: []string{l.egress},
-		MaximumDurationInSeconds: &l.lifetime, ClientToken: &request.ID, RunHookPayload: aws.String(string(payload)),
-		Logging: &types.LoggingMemberCloudWatch{Value: types.CloudWatchLogging{LogGroup: &l.logGroup}},
-	})
-	if err != nil {
-		// report a bounded cause without exposing the SDK request or payload.
-		var api smithy.APIError
-		if errors.As(err, &api) {
-			switch api.ErrorCode() {
-			case "AccessDeniedException":
-				return microvm.Result{}, errors.New("publisher launch permission denied")
-			case "ValidationException":
-				return microvm.Result{}, errors.New("invalid publisher infrastructure configuration")
-			case "ThrottlingException", "ServiceQuotaExceededException":
-				return microvm.Result{}, errors.New("publisher launch capacity unavailable")
-			}
+		if s.DesiredCount > 0 {
+			return confirmed, nil
 		}
-		return microvm.Result{}, errors.New("publisher launch unavailable")
 	}
-	if vm == nil || !microvm.ValidID(aws.ToString(vm.MicrovmId)) {
-		return microvm.Result{}, errors.New("publisher launch unavailable")
+	// UpdateService has no compare-and-set. never replay a write after a
+	// lost response: a later invocation must observe the service again.
+	updated, err := l.client.UpdateService(ctx, &ecs.UpdateServiceInput{
+		Cluster: &l.name, Service: &l.name, DesiredCount: aws.Int32(1),
+	}, func(o *ecs.Options) { o.RetryMaxAttempts = 1 })
+	if err != nil || updated == nil || updated.Service == nil || ctx.Err() != nil ||
+		aws.ToString(updated.Service.ServiceName) != l.name || aws.ToString(updated.Service.Status) != "ACTIVE" || updated.Service.DesiredCount < 1 {
+		return empty, errRejected
 	}
-	return microvm.Result{Status: "starting", MicroVM: *vm.MicrovmId}, nil
-}
-
-func (l launcher) Invoke(ctx context.Context, raw []byte) ([]byte, error) {
-	reply, err := l.handle(ctx, raw)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(reply)
+	return confirmed, nil
 }
 
 func main() {
 	cfg, err := config.LoadDefaultConfig(context.Background())
-	duration, durationErr := strconv.Atoi(os.Getenv("MAX_SECONDS"))
-	l := launcher{
-		client: lambdamicrovms.NewFromConfig(cfg), image: os.Getenv("IMAGE_ARN"), version: os.Getenv("IMAGE_VERSION"),
-		role: os.Getenv("PUBLISHER_ROLE"), ingress: os.Getenv("NO_INGRESS"), egress: os.Getenv("VPC_EGRESS"),
-		logGroup: os.Getenv("PUBLISHER_LOG_GROUP"), lifetime: int32(duration),
+	if err != nil {
+		panic("could not configure ECS")
 	}
-	if err != nil || durationErr != nil || duration < 1 || duration > 28800 ||
-		l.image == "" || l.version == "" || l.role == "" || l.ingress == "" || l.egress == "" || l.logGroup == "" {
-		panic("invalid publisher infrastructure configuration")
-	}
-	lambda.Start(l)
+	l := launcher{client: ecs.NewFromConfig(cfg), name: os.Getenv("SERVICE"), enabled: os.Getenv("ON_DEMAND") == "true"}
+	lambda.Start(l.handle)
 }

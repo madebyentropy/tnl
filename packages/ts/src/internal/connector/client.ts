@@ -4,13 +4,14 @@ import * as z from "zod";
 import { TnlError } from "../../errors.js";
 import type {
   TnlClientFactory,
-  TnlClientOptions,
   TnlFetch,
   TnlNativeTLSOptions,
   TnlConnectionRegistry,
   ServiceFacts,
 } from "../../project.js";
 import { clientFactory } from "./client_factory.js";
+import { selectPublisher, type ConnectOptions } from "./selection.js";
+import type { Handoff } from "./handoff.js";
 import type { ConnectionSnapshot } from "./snapshot.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { protocolSchema, serviceNameSchema } from "../values.js";
@@ -18,7 +19,12 @@ import type { ServiceProtocol } from "../project/runtime.js";
 import { deploymentConnector } from "./connection.js";
 import { captureWorkload, usesWorkload } from "./workload/provider.js";
 import { boundManagement } from "./management.js";
-import type { DeploymentOptions, HTTPNames, ServiceNames as Names } from "./deployment_types.js";
+import type {
+  DeploymentOptions,
+  HTTPNames,
+  ServiceDriver,
+  ServiceNames as Names,
+} from "./deployment_types.js";
 import { pathSelectionSchema } from "../path_selection.js";
 import type { LocalHTTPServer } from "../publisher/register.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
@@ -72,10 +78,14 @@ export interface Deployment<Services extends ServiceFacts, Local extends boolean
     server: LocalHTTPServer | FetchHandler,
     options?: TemporaryPublicationOptions,
   ): Promise<Publication>;
-  connect<Name extends Names<Services>>(name: Name): Promise<Connection<Services, Name, Local>>;
+  connect<Name extends Names<Services>>(
+    name: Name,
+    options?: ConnectOptions,
+  ): Promise<Connection<Services, Name, Local>>;
   client<Name extends Names<Services>, Client>(
     name: Name,
-    options: TnlClientOptions<Connection<Services, Name, Local>, Client>,
+    options: ServiceDriver<Services[Name]["protocol"], Connection<Services, Name, Local>, Client>,
+    selection?: ConnectOptions,
   ): TnlClientFactory<Client>;
   close(): Promise<void>;
 }
@@ -399,7 +409,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
           }
         }
       };
-      const acquire = <Name extends Names<Services>>(service: Name) => {
+      const acquire = <Name extends Names<Services>>(service: Name, publisher?: string) => {
         const protocol = validate(service);
         if (pending.size >= 64) throw new TnlError("sdk.connection_unavailable");
         const work = (
@@ -415,7 +425,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
                 key: value.key,
                 connection: connectionSettings(value.snapshot),
               }))
-            : connector.acquire(service).then((value) => {
+            : connector.acquire(service, publisher).then((value) => {
                 if (value.protocol !== protocols.get(service))
                   throw new TnlError("sdk.response_invalid");
                 return value;
@@ -425,11 +435,15 @@ export function createClient<const Services extends ServiceFacts = Record<never,
             value,
           ): {
             key: string;
+            handoff?: Handoff;
             connection: Connection<Services, Name, Selected extends "local" ? true : false>;
           } => {
             if (closed) throw closedError;
             return {
               key: value.key,
+              ...("handoff" in value && value.handoff !== undefined
+                ? { handoff: value.handoff }
+                : {}),
               connection: value.connection as Connection<
                 Services,
                 Name,
@@ -454,9 +468,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
           if (closed) throw closedError;
           if (publications.size + failedPublications.size + pending.size >= 64)
             throw new TnlError("sdk.client_capacity");
-          // provider and borrowed connector authority remains connect-only.
-          if (name !== "local" && token === undefined)
-            throw new TnlError("sdk.configuration_invalid");
+          if (name !== "local") throw new TnlError("sdk.configuration_invalid");
           const service = typeof first === "string" ? first : undefined;
           const server = (service === undefined ? first : second) as LocalHTTPServer | FetchHandler;
           const options =
@@ -474,35 +486,16 @@ export function createClient<const Services extends ServiceFacts = Record<never,
             const { publicationCleanupFailed } = await import("../publisher/registration.js");
             if (closed) throw closedError;
             validatePublicationOptions(options, service !== undefined);
-            const selection: PublicationSelection =
-              name === "local"
-                ? {
-                    kind: "local",
-                    environment,
-                    shutdownDeadline: () =>
-                      shutdownUntil === undefined
-                        ? undefined
-                        : new Date(shutdownUntil).toISOString(),
-                    retainCleanup: (cleanup) => {
-                      failedPublications.add(cleanup);
-                    },
-                    ...(service === undefined ? {} : { service }),
-                  }
-                : {
-                    kind: "deployment",
-                    project: project ?? "",
-                    name,
-                    credential: token ?? "",
-                    environment,
-                    shutdownDeadline: () =>
-                      shutdownUntil === undefined
-                        ? undefined
-                        : new Date(shutdownUntil).toISOString(),
-                    retainCleanup: (cleanup) => {
-                      failedPublications.add(cleanup);
-                    },
-                    ...(service === undefined ? {} : { service }),
-                  };
+            const selection: PublicationSelection = {
+              kind: "local",
+              environment,
+              shutdownDeadline: () =>
+                shutdownUntil === undefined ? undefined : new Date(shutdownUntil).toISOString(),
+              retainCleanup: (cleanup) => {
+                failedPublications.add(cleanup);
+              },
+              ...(service === undefined ? {} : { service }),
+            };
             const signal =
               options.signal === undefined
                 ? publicationLifetime.signal
@@ -577,23 +570,27 @@ export function createClient<const Services extends ServiceFacts = Record<never,
           );
           return work;
         },
-        async connect<Name extends Names<Services>>(service: Name) {
-          return (await acquire(service)).connection;
+        async connect<Name extends Names<Services>>(service: Name, options?: ConnectOptions) {
+          return (await acquire(service, selectPublisher(options, name === "local"))).connection;
         },
         client<Name extends Names<Services>, Client>(
           service: Name,
-          driver: TnlClientOptions<
+          driver: ServiceDriver<
+            Services[Name]["protocol"],
             Connection<Services, Name, Selected extends "local" ? true : false>,
             Client
           >,
+          options?: ConnectOptions,
         ) {
-          validate(service);
+          const protocol = validate(service);
+          if (driver?.protocol !== undefined && driver.protocol !== protocol)
+            throw new TnlError("sdk.configuration_invalid");
+          const publisher = selectPublisher(options, name === "local");
           if (factories.size >= 64) throw new TnlError("sdk.client_capacity");
           const factory = clientFactory(
             async (factoryClosedError) => {
               try {
-                const value = await acquire(service);
-                return { key: value.key, connection: value.connection };
+                return await acquire(service, publisher);
               } catch (cause) {
                 // only the parent's exact intentional stop becomes factory
                 // closure. independent acquisition and driver failures survive.

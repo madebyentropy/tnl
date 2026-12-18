@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,35 +20,81 @@ import (
 	"testing"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/client/auth"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
-	connectorsession "github.com/madebyentropy/tnl/internal/connector/session"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	"github.com/madebyentropy/tnl/internal/ingress"
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
 	publisherlocal "github.com/madebyentropy/tnl/internal/publisher/local"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-// only socket addressing and fixture trust are attached in process. all SDK
-// calls cross real private IPC; control authorizes the registered signing key.
+func publicationVisitor(t *testing.T, f *privateSeparatedFixture) (*integrationVisitor, *ingress.Server) {
+	t.Helper()
+	server := startSeparatedPrivateIngress(t, f, 0, "wss", nil).ingresses[0].server
+	transport := &http.Transport{
+		TLSClientConfig:   f.visitorRoots.Clone(),
+		DialContext:       workloadPublicEndpointDialer(t, server, 443),
+		DisableKeepAlives: true,
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &integrationVisitor{client: &http.Client{Transport: transport, Timeout: 10 * time.Second}, transport: transport}, server
+}
+
+func publicationSignIn(t *testing.T, f *privateSeparatedFixture, root string) (*clientstate.Database, *clientstate.Store) {
+	t.Helper()
+	state, err := clientstate.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := state.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	origin := f.controlConfig.ControlOrigin()
+	session, found, err := f.identity.state.ControlSession(t.Context())
+	if err != nil || !found {
+		t.Fatal("fixture lost its control session", err)
+	}
+	profile, err := state.Server(t.Context(), origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := profile.SaveControlSession(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SaveServer(t.Context(), origin); err != nil {
+		t.Fatal(err)
+	}
+	return state, profile
+}
+
+// named services use the paired host. temporary URLs use the developer's
+// sign-in. only the independent private visitor has a registered client key.
 func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	testutil.UseClientKeychain(t)
-	f := newSplitPublishFixture(t, "sdk-publication")
+	f, _, _, _, _ := wasmFixtureRelays(t, 0)
+	visitor, ingress := publicationVisitor(t, f)
 	repo, directory := integrationRepositoryRoot(t), t.TempDir()
-	binary := filepath.Join(directory, "tnl")
+	binary := filepath.Join(directory, "cli")
 	buildIntegrationBinary(t, repo, binary, "./cmd/tnl")
-	installPublicationSDKs(t, repo, directory, binary)
+	installPublicationSDKs(t, repo, directory, nativePublisherRelayShim(t, f, directory, binary))
 	if err := os.WriteFile(filepath.Join(directory, "tnl.config.ts"), []byte(`throw new Error("remote publication evaluated configuration")`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	mode, restricted, protocol := controlv1.Anonymous, controlv1.Restricted, controlv1.ServiceProtocol("http")
+	stateDir := filepath.Join(directory, "state")
+	pair, _ := pairedRuntimeAt(t, f, stateDir)
+	team, err := f.identity.authority.GetTeam(t.Context(), pair.Team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode, restricted, protocol := controlv1.Anonymous, controlv1.Restricted, controlv1.ServiceProtocolHTTP
 	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "sdk-publication", controlv1.ApplyProjectConfigurationRequest{
-		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: "production",
+		TeamId: pair.Team, Source: &testProjectSource, Deployment: "production", Via: &pair.Name,
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"web": protocol, "restricted": protocol, "private": protocol},
 		Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{
 			"web":        {Target: "app", Protocol: &protocol, Public: new(true), Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
@@ -58,45 +102,21 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 			"private":    {Target: "app", Protocol: &protocol, Public: new(false)},
 		}},
 	})
-	if err != nil || applied.Deployments == nil {
+	if err != nil || applied.AssignmentId == nil || applied.Deployments == nil || len(*applied.Deployments) != 1 {
 		t.Fatal("apply SDK publication", err)
 	}
-	public, private, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := controlv1.RegisterDeploymentCredentialRequest{
-		Name: "sdk-publication", PublicKey: base64.RawURLEncoding.EncodeToString(public),
-		ExpiresIn: 600, DeploymentIds: new([]string{(*applied.Deployments)[0].Id}),
-	}
-	request.Permissions.Publish = &controlv1.DeploymentPublishSelection{
-		Services: new(controlv1.DeploymentCredentialServiceSelection{"web", "restricted", "private"}), Temporary: new(controlv1.TemporaryPublicationAnonymous),
-	}
-	request.Permissions.Connect = new(controlv1.DeploymentCredentialServiceSelection{"private"})
-	approval, err := f.identity.routes.RegisterDeploymentCredential(t.Context(), f.identity.teamID, "sdk-publication", "sdk-publication", request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := (auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: "acme", Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}).Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stateDir := filepath.Join(directory, "state")
-	state, err := clientstate.Open(t.Context(), stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := state.Close(); err != nil {
-		t.Fatal(err)
-	}
+	connector := registeredConnector(t, f, "sdk-publication", "production", (*applied.Deployments)[0].Id, "private")
+	temporary := t.TempDir()
+	publicationSignIn(t, f, stateDir)
+	origin := f.controlConfig.ControlOrigin()
 	original := http.DefaultTransport
 	http.DefaultTransport = testutil.HTTPClient(t, sdkControlTransport{
-		origin: f.controlConfig.ControlOrigin(), selected: f.controlHTTP.Transport, other: original,
+		origin: origin, selected: f.publicHTTP.Transport, other: original,
 	}).Transport
 	t.Cleanup(func() { http.DefaultTransport = original })
 	ready := make(chan string, 1)
 	var recovering atomic.Bool
-	options := publisherlocal.Options{Directory: directory, StateDir: stateDir, Publications: true, AttachPublication: func(_ context.Context, _ publisherapp.Service, cfg *publisherservice.RunConfig) error {
+	options := publisherlocal.Options{Directory: temporary, StateDir: stateDir, AttachPublication: func(_ context.Context, _ publisherapp.Service, cfg *publisherservice.RunConfig) error {
 		quic, tcp := f.connectors()
 		cfg.TransportTLS = f.roots.Clone()
 		cfg.DrainTime = time.Second
@@ -171,9 +191,9 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 	// check discovery separately so an SDK's intentionally bounded public error
 	// cannot hide a fixture startup or credential-protection failure.
 	discovery := exec.CommandContext(t.Context(), binary, "--no-telemetry", "runtime", "endpoint",
-		"--directory", directory, "--state-dir", stateDir, "--publications",
+		"--directory", temporary, "--state-dir", stateDir,
 		"--invocation-id", "ivk_0123456789ABCDEFGHIJKL")
-	discovery.Dir = directory
+	discovery.Dir = temporary
 	discovery.Env = append(os.Environ(), "TNL_STATE_DIR="+stateDir, "TNL_NO_TELEMETRY=1")
 	var discoveryError bytes.Buffer
 	discovery.Stderr = &discoveryError
@@ -182,12 +202,13 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 	}
 	var savedID, savedURL string
 	for _, variant := range []string{
-		"node", "node-restart", "node-restricted", "bun", "fetch", "python", "python-restricted",
+		"bun", "fetch", "python", "python-restricted",
 		"lost-reply", "python-lost-reply", "node-lost-unregister", "fetch-lost-unregister", "python-lost-unregister",
-		"node-private", "bun-private", "python-private",
+		"node", "node-restart", "node-restricted", "node-private", "bun-private", "python-private",
 	} {
 		t.Run(variant, func(t *testing.T) {
 			isPrivate := strings.HasSuffix(variant, "-private")
+			named := isPrivate || variant == "node" || variant == "node-restart" || variant == "node-restricted"
 			var evidence func() sdkLostReplyEvidence
 			lostRegistration := strings.HasSuffix(variant, "lost-reply")
 			lostUnregister := strings.HasSuffix(variant, "lost-unregister")
@@ -201,7 +222,7 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 				if lostUnregister {
 					operation = "/v1/unregister"
 				}
-				proxy, inspect := newSDKLostReplyProxy(t, owner, ready, f.visitor, operation)
+				proxy, inspect := newSDKLostReplyProxy(t, owner, ready, visitor, operation)
 				evidence = inspect
 				forwarded := owner
 				forwarded.Url = proxy.URL
@@ -215,7 +236,7 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 					}
 				}()
 			}
-			environment := append(os.Environ(), "TNL_TOKEN="+token, "TNL_STATE_DIR="+stateDir, "TNL_NO_TELEMETRY=1", "PYTHONPATH="+filepath.Join(directory, "python"))
+			environment := append(os.Environ(), "TNL_TOKEN=", "TNL_STATE_DIR="+stateDir, "TNL_NO_TELEMETRY=1", "PYTHONPATH="+filepath.Join(directory, "python"))
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			var command *exec.Cmd
@@ -228,7 +249,11 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 				}
 				command = exec.CommandContext(ctx, executable, filepath.Join(directory, "publication.ts"), variant)
 			}
-			command.Dir, command.Env = directory, environment
+			command.Args = append(command.Args, team.DisplayName+"/sdk-publication")
+			command.Dir, command.Env = temporary, environment
+			if named {
+				command.Dir = directory
+			}
 			stdout, err := command.StdoutPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -278,15 +303,9 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 				if result.URL != "" {
 					t.Fatal("private SDK publication returned a public URL")
 				}
-				owner, err := connectorsession.NewDeployment(connectorsession.DeploymentOptions{
-					Project: "acme/sdk-publication", Deployment: "production", Credential: token, Services: []string{"private"},
-				}, f.controlHTTP)
-				if err != nil {
-					t.Fatal(err)
-				}
 				quic, websocket := f.connectors()
-				connection, err := owner.Connect(ctx, ctx, "private", connectorstream.Config{
-					RelayQUIC: quic, RelayWebSocket: websocket, ServiceTLS: f.visitor.transport.TLSClientConfig.Clone(),
+				connection, err := connector.Connect(ctx, ctx, "private", connectorstream.Config{
+					RelayQUIC: quic, RelayWebSocket: websocket, ServiceTLS: f.visitorRoots.Clone(),
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -324,7 +343,7 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 				result.URL = proof.url
 			} else if strings.HasSuffix(variant, "-restricted") {
 				address := result.URL + "/settings?tab=profile"
-				response, _, err := f.visitor.requestURL(http.MethodGet, address, nil)
+				response, _, err := visitor.requestURL(http.MethodGet, address, nil)
 				if err != nil || response.StatusCode != http.StatusForbidden || response.Header.Get("Location") != "" {
 					t.Fatal("restricted API request started browser sign-in", response, err)
 				}
@@ -333,7 +352,7 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 					t.Fatal(err)
 				}
 				request.Header = http.Header{"Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"document"}, "Accept": {"text/html"}}
-				browser := *f.visitor.client
+				browser := *visitor.client
 				browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 				response, err = browser.Do(request)
 				if err != nil {
@@ -351,17 +370,19 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 				if variant == "node-restart" {
 					// sdk readiness confirms the new run at control, not that
 					// ingress has replaced its cached snapshot of the old run.
-					var runID string
+					var readyAt time.Time
 					if err := f.inspect.QueryRowContext(ctx, `
-						SELECT id FROM control.service_runs
+						SELECT ready_at FROM control.service_runs
 						WHERE service_id=$1 AND state='ready' AND closed_at IS NULL
 						ORDER BY run_number DESC LIMIT 1
-					`, savedID).Scan(&runID); err != nil {
+					`, savedID).Scan(&readyAt); err != nil {
 						t.Fatal("could not identify the ready replacement run", err)
 					}
-					waitForAppliedServiceRouting(t, f.inspect, runID, f.ingress.metricsAddress)
+					privateWait(t, 10*time.Second, func(context.Context) (bool, error) {
+						return !ingress.RoutingObservedAt().Before(readyAt), nil
+					})
 				}
-				response, body, err := f.visitor.requestURL(http.MethodGet, result.URL, nil)
+				response, body, err := visitor.requestURL(http.MethodGet, result.URL, nil)
 				if err != nil || response.StatusCode != 200 || string(body) != "SDK publication" {
 					t.Fatal("SDK visitor traffic failed", err)
 				}
@@ -418,7 +439,6 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 			if err := f.inspect.QueryRowContext(t.Context(), `SELECT enabled, deleted_at IS NOT NULL FROM control.services WHERE id=$1`, id).Scan(&enabled, &deleted); err != nil {
 				t.Fatal(err)
 			}
-			named := isPrivate || variant == "node" || variant == "node-restart" || variant == "node-restricted"
 			if named && (!enabled || deleted) || !named && !deleted {
 				t.Fatal("SDK cleanup changed wrong service lifetime", enabled, deleted)
 			}
@@ -623,12 +643,12 @@ func installPublicationSDKs(t *testing.T, repo, directory, binary string) {
 		t.Fatal(err)
 	}
 	for source, name := range map[string]string{
-		"packages/ts/test/fixtures/deployment-publication.ts":     "publication.ts",
-		"packages/py/tests/deployment_publication_fixture.py":     "publication.py",
-		"packages/ts/test/fixtures/enrolled-publisher.ts":         "enrolled-publisher.ts",
-		"packages/py/tests/enrolled_publisher_fixture.py":         "enrolled-publisher.py",
-		"packages/ts/test/fixtures/enrolled-publisher-traffic.ts": "enrolled-publisher-traffic.ts",
-		"packages/py/tests/enrolled_publisher_traffic_fixture.py": "enrolled-publisher-traffic.py",
+		"packages/ts/test/fixtures/deployment-publication.ts":   "publication.ts",
+		"packages/py/tests/deployment_publication_fixture.py":   "publication.py",
+		"packages/ts/test/fixtures/paired-publisher.ts":         "paired-publisher.ts",
+		"packages/py/tests/paired_publisher_fixture.py":         "paired-publisher.py",
+		"packages/ts/test/fixtures/paired-publisher-traffic.ts": "paired-publisher-traffic.ts",
+		"packages/py/tests/paired_publisher_traffic_fixture.py": "paired-publisher-traffic.py",
 	} {
 		data, err := os.ReadFile(filepath.Join(repo, source))
 		if err != nil {

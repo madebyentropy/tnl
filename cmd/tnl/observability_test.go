@@ -12,7 +12,7 @@ func TestObservabilityRoleFollowsOwningCommand(t *testing.T) {
 	for _, test := range []struct {
 		command string
 		role    observability.Role
-	}{{"version", observability.RoleClient}, {"status", observability.RoleClient}, {"publisher enroll", observability.RoleClient}, {"connect start <name>", observability.RoleClient}, {"publish <service-or-target>", observability.RolePublisher}, {"publisher serve", observability.RolePublisher}, {"runtime serve", observability.RolePublisher}, {"service serve", observability.RolePublisher}} {
+	}{{"version", observability.RoleClient}, {"status", observability.RoleClient}, {"publisher pair <name>", observability.RoleClient}, {"connect start <name>", observability.RoleClient}, {"publish <service-or-target>", observability.RolePublisher}, {"publisher serve", observability.RolePublisher}, {"runtime serve", observability.RolePublisher}, {"service serve", observability.RolePublisher}} {
 		if role := commandObservabilityRole(test.command, cli{}); role != test.role {
 			t.Fatalf("%s: %s", test.command, role)
 		}

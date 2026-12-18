@@ -18,11 +18,6 @@ securitySchemes:
     scheme: bearer
     bearerFormat: tnl grant-scoped publisher access token
     description: "Short-lived pta_ token for one publisher grant. Obtain it from the authority API using a signed assertion."
-  deploymentPublisherLeaseAuth:
-    type: http
-    scheme: bearer
-    bearerFormat: tnl deployment lease
-    description: "A dpl_lease_ lease for one deployment-publisher member. Use it to read assignments and acknowledge configuration."
   guestAuth:
     type: http
     scheme: bearer

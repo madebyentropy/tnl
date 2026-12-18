@@ -397,7 +397,8 @@ func TestIntegrationConnectorPeerPairRetirementConcurrentWorkloadRevocation(t *t
 			r := appliedProjectRequest(t, d, now)
 			r.Configuration = workloadConfiguration()
 			r = selectedProjectRequest(r, "production")
-			applied, err := d.ApplyProjectConfiguration(t.Context(), r)
+			host := pairPublicationHost(t, d, &r)
+			applied, err := d.PushEnvironment(t.Context(), r)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -406,7 +407,7 @@ func TestIntegrationConnectorPeerPairRetirementConcurrentWorkloadRevocation(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
-			request := workloadPairRenewalRequest(t, d, r, applied.Services[0].ServiceID, session, key, leases, now)
+			request := workloadPairRenewalRequest(t, d, host, r, applied.Services[0].ServiceID, session, key, leases, now)
 			request.Action, request.PreviousPairID, request.PreviousGeneration = "create", "", 0
 			f := connectorPairFixture{d: d, now: now, key: key, visitor: t.Context(), request: request}
 			f.sign(t, &f.request)

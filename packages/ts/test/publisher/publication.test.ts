@@ -314,7 +314,8 @@ test.each([undefined, true, false])(
           service = payload.invocation_id;
           owner = payload.owner;
           target = payload.target;
-          expect(payload.publisher_identity_id).toBe(`pub_${"A".repeat(22)}`);
+          expect(payload).not.toHaveProperty("publisher_identity_id");
+          expect(payload).not.toHaveProperty("publisher_credential_file");
           expect(payload.require_post_quantum).toBe(requirePostQuantum);
           expect(payload.telemetry_disabled).toBe(true);
           expect(payload.limits).toEqual({
@@ -360,7 +361,6 @@ test.each([undefined, true, false])(
       const handle = await publishServer(
         app,
         {
-          publisherIdentityID: `pub_${"A".repeat(22)}`,
           ...(requirePostQuantum === undefined ? {} : { requirePostQuantum }),
           telemetry: false,
           limits: { requests: 7, concurrency: 2, rate: { requests: 3, per: "1s" } },
@@ -510,7 +510,7 @@ test("close interrupts status polling and joins unregister without waiting for i
   let unregistered = false;
   const handle = await publishFetch(
     () => new Response("app"),
-    { publisherIdentityID: `pub_${"A".repeat(22)}` },
+    {},
     {
       start: async (_directory, _binary, selection): Promise<RuntimeEndpoint> => {
         service = selection?.invocationID ?? "";
@@ -617,83 +617,29 @@ test.each(["canceled", "independent"] as const)(
   },
 );
 
-test("explicit publisher file is passed only to native and never enters status", async () => {
-  let service = "";
-  let target = "";
-  const handle = await publishFetch(
-    () => new Response("app"),
-    { publisherCredentialFile: "/private/publisher.json" },
-    {
-      start: async (_directory, _binary, selection): Promise<RuntimeEndpoint> => {
-        service = selection?.invocationID ?? "";
-        return {
-          version: 1,
-          url: "http://127.0.0.1:12345",
-          capability: "b".repeat(64),
-          owner_id: "a".repeat(32),
-          scope: "invocation",
-          invocation_id: invocationIDSchema.parse(service),
-        };
-      },
-      request: async (_endpoint, operation, body) => {
-        if (operation === "publications/register") {
-          const payload = invocationSchema.parse(body);
-          target = payload.target;
-          expect(payload.publisher_credential_file).toBe("/private/publisher.json");
-          expect(payload.publisher_identity_id).toBeUndefined();
-          return { version: 1, registration_id: id, owner: payload.owner, target };
-        }
-        if (operation === "status") return snapshot(service, target);
-        return undefined;
-      },
-      pause: () => new Promise<void>(() => {}),
-    },
-  );
-  expect(JSON.stringify(handle)).not.toContain("publisher.json");
-  await handle.close();
-});
-
-test("publisher file configured after the owner starts reaches the native invocation", async () => {
-  const prior = process.env.TNL_PUBLISHER_CREDENTIAL_FILE;
-  process.env.TNL_PUBLISHER_CREDENTIAL_FILE = "/private/production-publisher.json";
-  let service = "";
-  let target = "";
-  try {
-    const handle = await publishFetch(
-      () => new Response("app"),
-      {},
-      {
-        start: async (_directory, _binary, selection): Promise<RuntimeEndpoint> => {
-          service = selection?.invocationID ?? "";
-          return {
-            version: 1,
-            url: "http://127.0.0.1:12345",
-            capability: "b".repeat(64),
-            owner_id: "a".repeat(32),
-            scope: "invocation",
-            invocation_id: invocationIDSchema.parse(service),
-          };
-        },
-        request: async (_endpoint, operation, body) => {
-          if (operation === "publications/register") {
-            const payload = invocationSchema.parse(body);
-            target = payload.target;
-            expect(payload.publisher_credential_file).toBe("/private/production-publisher.json");
-            return { version: 1, registration_id: id, owner: payload.owner, target };
-          }
-          if (operation === "status") return snapshot(service, target);
-          return undefined;
-        },
-        pause: () => new Promise<void>(() => {}),
-      },
-    );
-    expect(JSON.stringify(handle)).not.toContain("production-publisher.json");
-    await handle.close();
-  } finally {
-    if (prior === undefined) delete process.env.TNL_PUBLISHER_CREDENTIAL_FILE;
-    else process.env.TNL_PUBLISHER_CREDENTIAL_FILE = prior;
-  }
-});
+test.each(["TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"])(
+  "temporary publication rejects %s before using the developer session",
+  async (key) => {
+    await withProcessEnvironment({ [key]: "private-detail" }, async () => {
+      await expect(
+        publishFetch(
+          () => new Response("app"),
+          {},
+          {
+            start: async () => {
+              throw new Error("native should not be called");
+            },
+            request: async () => undefined,
+            pause: async () => {},
+          },
+        ),
+      ).rejects.toMatchObject({
+        code: "sdk.publisher_credentials_retired",
+        message: expect.not.stringContaining("private-detail"),
+      });
+    });
+  },
+);
 
 test("invalid explicit publisher selection fails before contacting native", async () => {
   const app = createServer();
@@ -705,7 +651,8 @@ test("invalid explicit publisher selection fails before contacting native", asyn
     await expect(
       publishServer(
         app,
-        { publisherCredentialFile: "relative/file" },
+        // @ts-expect-error retired options must also fail at runtime for JS callers.
+        { publisherCredentialFile: "/private/file" },
         { start, request: async () => undefined, pause: async () => {} },
       ),
     ).rejects.toMatchObject({ code: "sdk.configuration_invalid" });
@@ -713,9 +660,9 @@ test("invalid explicit publisher selection fails before contacting native", asyn
       publishServer(
         app,
         {
-          publisherCredentialFile: "/private/file",
+          // @ts-expect-error a saved publisher ID cannot select another namespace.
           publisherIdentityID: `pub_${"A".repeat(22)}`,
-        } as never,
+        },
         { start, request: async () => undefined, pause: async () => {} },
       ),
     ).rejects.toMatchObject({ code: "sdk.configuration_invalid" });

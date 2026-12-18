@@ -4,11 +4,6 @@ import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { serviceNameSchema, httpsOriginSchema } from "../values.js";
 import { publicationRunSchema, publisherURLSchema } from "../publication_run.js";
 import { exportedCertificateSchema, type ExportedCertificate } from "../publication_certificate.js";
-import {
-  bindEnrollment,
-  enrollmentSourceSchema,
-  type PublisherEnrollment,
-} from "../enrollment_source.js";
 
 const targetName = z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/);
 export const workerTarget = z.union([
@@ -35,11 +30,7 @@ export type WorkerPublication = Readonly<z.output<typeof resultSchema>> & {
 };
 
 export interface WorkerPublisherRPC {
-  open(
-    controlUrl?: string,
-    enrollment?: () => Promise<string>,
-    pathSelection?: PathSelection,
-  ): Promise<unknown>;
+  open(pathSelection?: PathSelection): Promise<unknown>;
   start(service: string, target: WorkerPublicationTarget): Promise<unknown>;
   exportCertificate(service: string, id: string): Promise<unknown>;
   stop(service: string, id: string): Promise<void>;
@@ -47,25 +38,21 @@ export interface WorkerPublisherRPC {
 
 export interface WorkerPublisher {
   readonly publisherIdentityID: string;
-  readonly deploymentID: string;
+  readonly environmentID: string;
 }
 
 export interface WorkerPublisherOptions {
   readonly pathSelection?: PathSelection;
-  readonly controlUrl?: string;
   readonly instance?: string;
-  readonly enrollment?: PublisherEnrollment;
 }
 
 const optionsSchema = z.strictObject({
   pathSelection: pathSelectionSchema.exactOptional(),
-  controlUrl: httpsOriginSchema.exactOptional(),
   instance: serviceNameSchema.exactOptional(),
-  enrollment: enrollmentSourceSchema.exactOptional(),
 });
 const ownerSchema = z.strictObject({
   publisherIdentityID: z.string().regex(/^pub_[A-Za-z0-9]{22}$/),
-  deploymentID: z.string().regex(/^dpl_[A-Za-z0-9]{22}$/),
+  environmentID: z.string().regex(/^dpl_[A-Za-z0-9]{22}$/),
 });
 const owners = new WeakMap<WorkerPublisher, WorkerPublisherRPC>();
 
@@ -85,23 +72,11 @@ export async function publisher(
   const getByName: unknown = Reflect.get(namespace, "getByName");
   if (typeof getByName !== "function") throw new TnlError("sdk.configuration_invalid");
   const stub: WorkerPublisherRPC = getByName.call(namespace, selected.data.instance ?? "default");
-  const lifetime = new AbortController();
-  try {
-    const result = await stub.open(
-      selected.data.controlUrl,
-      selected.data.enrollment === undefined
-        ? undefined
-        : bindEnrollment(selected.data.enrollment, lifetime.signal),
-      selected.data.pathSelection,
-    );
-    const identity = ownerSchema.safeParse(result);
-    if (!identity.success) throw new TnlError("sdk.response_invalid");
-    const handle = Object.freeze(identity.data);
-    owners.set(handle, stub);
-    return handle;
-  } finally {
-    lifetime.abort();
-  }
+  const identity = ownerSchema.safeParse(await stub.open(selected.data.pathSelection));
+  if (!identity.success) throw new TnlError("sdk.response_invalid");
+  const handle = Object.freeze(identity.data);
+  owners.set(handle, stub);
+  return handle;
 }
 
 export async function publish(

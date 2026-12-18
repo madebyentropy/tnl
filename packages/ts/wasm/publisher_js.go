@@ -4,59 +4,32 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
-	"net/http"
 	"strconv"
 	"sync"
 	"syscall/js"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/client/auth"
-	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
-	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/failure"
-	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type publisherOptions struct {
-	PathSelection pathselection.Mode              `json:"path_selection,omitempty"`
-	Resources     publisherservice.ResourceLimits `json:"resources,omitempty"`
-	Credential    string                          `json:"credential"`
-	Project       string                          `json:"project"`
-	Deployment    string                          `json:"deployment"`
-	Service       string                          `json:"service,omitempty"`
-	Temporary     *struct {
-		Public             *bool                                   `json:"public,omitempty"`
-		RequirePostQuantum bool                                    `json:"require_post_quantum,omitempty"`
-		AccessMode         controlv1.VisitorAccessMode             `json:"access_mode,omitempty"`
-		IP                 []string                                `json:"ip,omitempty"`
-		Limits             *controlv1.ProjectHTTPApplicationLimits `json:"limits,omitempty"`
-	} `json:"temporary,omitempty"`
+	Resources publisherservice.ResourceLimits `json:"resources,omitempty"`
+	Service   string                          `json:"service"`
 }
-
-func (publisherOptions) String() string   { return "private publisher options" }
-func (publisherOptions) GoString() string { return "private publisher options" }
 
 func registerPublisher(api js.Value) {
 	var functions methodSet
-	bind(api, "publish", &functions, func(args []js.Value) (any, error) {
+	bind(api, "openPublisher", &functions, func(args []js.Value) (any, error) {
 		if len(args) != 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeObject || args[1].IsNull() {
 			return nil, errArguments
 		}
-		return startPublisher(args[0].String(), args[1])
-	})
-	bind(api, "enrollPublisher", &functions, func(args []js.Value) (any, error) {
-		if len(args) != 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeObject || args[1].IsNull() {
-			return nil, errArguments
-		}
-		return openEnrolledPublisher(args[0].String(), args[1])
+		return openAppPublisher(args[0].String(), args[1])
 	})
 }
 
@@ -118,8 +91,7 @@ func newPublisherOwner(ctx context.Context, cancel context.CancelFunc) *publishe
 	return p
 }
 
-// the first stop fixes one budget for drain, exact-run closure, and allocation
-// cleanup. a deployment credential's original expiry can only shorten it.
+// the first stop fixes one budget for drain and exact-run closure.
 func (p *publisherOwner) deadline() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -143,77 +115,37 @@ func (p *publisherOwner) close() error {
 	return p.err
 }
 
-func startPublisher(encoded string, host js.Value) (js.Value, error) {
-	return startPublisherUsing(encoded, host, nil)
-}
-
-func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublisher) (_ js.Value, result error) {
-	transferred := false
-	if enrolled != nil {
-		if !enrolled.begin() {
-			return js.Undefined(), errArguments
-		}
-		defer func() {
-			if !transferred {
-				enrolled.work.Done()
-			}
-		}()
+func (session *publisherSession) publish(encoded string, host js.Value) (_ js.Value, result error) {
+	if !session.begin() {
+		return js.Undefined(), errArguments
 	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			session.work.Done()
+		}
+	}()
 	var options publisherOptions
-	if len(encoded) > 64<<10 || json.Unmarshal([]byte(encoded), &options, json.RejectUnknownMembers(true)) != nil {
+	if len(encoded) > 64<<10 || json.Unmarshal([]byte(encoded), &options, json.RejectUnknownMembers(true)) != nil || options.Service == "" {
 		return js.Undefined(), errArguments
 	}
 	resources, resourceErr := options.Resources.Resolve(nil)
 	if resourceErr != nil {
 		return js.Undefined(), errArguments
 	}
-	mode, selectionErr := pathselection.Resolve(options.PathSelection, "", "")
-	if selectionErr != nil {
-		return js.Undefined(), errArguments
-	}
-	if enrolled != nil {
-		if options.PathSelection != "" && mode != enrolled.pathSelection {
-			return js.Undefined(), errArguments
-		}
-		mode = enrolled.pathSelection
-	}
 	relayStreams, resourceErr := resources.RelayStreamCapacity()
 	if resourceErr != nil {
-		return js.Undefined(), errArguments
-	}
-	if enrolled == nil && options.Deployment == "" || options.Service != "" && options.Temporary != nil ||
-		enrolled != nil && (options.Service == "" || options.Temporary != nil || options.Credential != "" || options.Project != "" || options.Deployment != "") {
 		return js.Undefined(), errArguments
 	}
 	certificateSource, err := publisherCertificateSource(host)
 	if err != nil {
 		return js.Undefined(), err
 	}
-	var credential auth.DeploymentCredential
-	server := ""
-	if enrolled == nil {
-		credential, err = auth.ParseDeploymentCredential(options.Credential)
-		if err != nil {
-			return js.Undefined(), err
-		}
-		if err := credential.SelectProject(options.Project); err != nil {
-			return js.Undefined(), err
-		}
-		server = credential.ControlURL
-	} else {
-		server = enrolled.server
-	}
 	handler, err := newPublisherFetchHandler(publisherGet(host, "fetch"))
 	if err != nil {
 		return js.Undefined(), err
 	}
-	var ctx context.Context
-	var cancel context.CancelFunc
-	if enrolled == nil {
-		ctx, cancel = context.WithDeadline(runtimeContext, credential.Approval.ExpiresAt)
-	} else {
-		ctx, cancel = context.WithCancel(enrolled.ctx)
-	}
+	ctx, cancel := context.WithCancel(session.ctx)
 	owner := newPublisherOwner(ctx, cancel)
 	stopHandler := handler.bindStop(ctx)
 	unwatch := func() {}
@@ -227,55 +159,13 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 			owner.joinStop()
 		}
 	}()
-	storage, err := newPublisherHostStore(publisherGet(host, "storage"), server)
-	if err != nil {
-		return js.Undefined(), err
-	}
 	watch, err := publisherSignal(publisherGet(host, "signal"), owner.stop)
 	if err != nil {
 		return js.Undefined(), err
 	}
 	unwatch = watch
-	var prepared *publisherdeployment.PreparedHandler
-	if enrolled == nil {
-		controlFetch := publisherGet(host, "controlFetch")
-		if controlFetch.IsUndefined() {
-			controlFetch = js.Global().Get("fetch")
-		}
-		if controlFetch.Type() != js.TypeFunction {
-			return js.Undefined(), errArguments
-		}
-		httpClient := &http.Client{Transport: &fetchTransport{fetch: controlFetch}}
-		control, err := clientcontrol.New(server, httpClient, "")
-		if err != nil {
-			return js.Undefined(), err
-		}
-		authority, err := clientauthority.New(server, httpClient, "")
-		if err != nil {
-			return js.Undefined(), err
-		}
-		private, decodeErr := base64.RawURLEncoding.DecodeString(credential.PrivateKey)
-		if decodeErr != nil {
-			return js.Undefined(), auth.ErrDeploymentCredential
-		}
-		defer clear(private)
-		preparation := publisherdeployment.HandlerOptions{
-			Control: control, Authority: authority, Approval: credential.Approval, Private: publisherproof.PrivateKey(private),
-			Deployment: options.Deployment, Service: options.Service, Handler: handler,
-		}
-		if temporary := options.Temporary; temporary != nil {
-			preparation.Temporary = &publisherdeployment.TemporaryHandlerOptions{
-				Public: temporary.Public, RequirePostQuantum: temporary.RequirePostQuantum, AccessMode: temporary.AccessMode, IP: temporary.IP, Limits: temporary.Limits,
-			}
-		}
-		prepared, err = publisherdeployment.PrepareHandler(ctx, preparation)
-	} else {
-		prepared, err = publisherdeployment.PrepareEnrolledHandler(ctx, enrolled.deployment, enrolled.apps, options.Service, handler)
-	}
+	prepared, err := session.apps.PrepareHandler(ctx, options.Service, handler)
 	if err != nil {
-		if prepared != nil {
-			err = errors.Join(err, publisherCleanup(ctx, prepared, owner.deadline()))
-		}
 		return js.Undefined(), err
 	}
 	if err := context.Cause(ctx); err != nil {
@@ -290,10 +180,9 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	runtimeWork.Add(1)
 	runtimeMu.Unlock()
 	ready, closed := newPublisherDeferred(), newPublisherDeferred()
-	prepared.Config.CertificateStore = storage
 	prepared.Config.ShutdownDeadline = owner.deadline
 	prepared.Config.Resources = resources
-	prepared.Config.PathSelection = mode
+	prepared.Config.PathSelection = session.pathSelection
 	prepared.Config.SuppliedCertificate = certificateSource
 	certificateExport := new(publisherservice.CertificateExport)
 	prepared.Config.CertificateExport = certificateExport
@@ -347,12 +236,22 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	transferred = true
 	go func() {
 		defer runtimeWork.Done()
-		if enrolled != nil {
-			defer enrolled.work.Done()
-		}
+		defer session.work.Done()
+		fenced := make(chan struct{})
+		stopFence := context.AfterFunc(prepared.Authority, func() {
+			defer close(fenced)
+			owner.stop()
+		})
 		_, err := publisherWork(func() (js.Value, error) {
+			if prepared.Authority.Err() != nil {
+				return js.Undefined(), publisherdeployment.ErrAssignment
+			}
 			return js.Undefined(), publisherservice.Publish(ctx, prepared.Config)
 		})
+		if !stopFence() {
+			<-fenced
+			err = errors.Join(err, publisherdeployment.ErrAssignment)
+		}
 		if ctx.Err() == context.Canceled && failure.Only(err, context.Canceled) {
 			err = nil
 		}
@@ -383,10 +282,10 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	return handle, nil
 }
 
-func publisherCleanup(ctx context.Context, prepared *publisherdeployment.PreparedHandler, until time.Time) error {
+func publisherCleanup(ctx context.Context, prepared publisherdeployment.AppService, until time.Time) error {
 	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
 	defer cancel()
-	return prepared.Cleanup(cleanup)
+	return prepared.Release(cleanup)
 }
 
 func publisherSignal(signal js.Value, cancel context.CancelFunc) (func(), error) {

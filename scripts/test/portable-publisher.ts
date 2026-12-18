@@ -248,7 +248,7 @@ const workerStatus = z.strictObject({
   url: z.url(),
   runtime: z.string().uuid(),
   go_runtimes: z.number().int().nonnegative(),
-  identity_imports: z.number().int().nonnegative(),
+  authorizations: z.number().int().nonnegative(),
 });
 async function startWorker(configuration: string) {
   const worker = await startPortableWorker(root, configuration, lifetime.signal, redact);
@@ -334,7 +334,7 @@ async function workerdSmoke(configuration: PublisherFixture) {
     const privateOrigin = `https://${configuration.private_host}`;
     const first = await worker.call("/start");
     check(
-      first.go_runtimes === 1 && first.identity_imports === 1,
+      first.go_runtimes === 1 && first.authorizations === 1,
       "durable start did not create one actual Go owner",
     );
     // /start's response has ended. no initiating request or waitUntil is held
@@ -354,8 +354,11 @@ async function workerdSmoke(configuration: PublisherFixture) {
     check(
       restored.runtime !== first.runtime &&
         restored.go_runtimes === 1 &&
-        restored.identity_imports === 0,
-      "restart did not reconstruct a fresh Go runtime from durable identity",
+        restored.authorizations === 1 &&
+        before.publisher_identity_id !== "" &&
+        after.publisher_identity_id !== "" &&
+        before.publisher_identity_id !== after.publisher_identity_id,
+      "restart did not authorize a fresh Go runtime and disposable publisher",
     );
     check(
       after.status === 200 &&
@@ -403,7 +406,10 @@ async function workerdSmoke(configuration: PublisherFixture) {
     }
     const stopped = await fixtureCall(configuration, "/state", restored.url, apiFetch);
     check(
-      stopped.active_runs === 0 && !stopped.deleted,
+      stopped.active_runs === 0 &&
+        stopped.latest_run_closed &&
+        !stopped.deleted &&
+        stopped.publisher_identity_id === after.publisher_identity_id,
       "durable stop did not join named publication",
     );
     await worker.close(true);
@@ -411,16 +417,14 @@ async function workerdSmoke(configuration: PublisherFixture) {
     const resumedStop = await worker.call("/status");
     const final = await fixtureCall(configuration, "/state", restored.url, apiFetch);
     check(
-      resumedStop.go_runtimes === 0 &&
-        resumedStop.identity_imports === 0 &&
-        final.active_runs === 0,
+      resumedStop.go_runtimes === 0 && resumedStop.authorizations === 0 && final.active_runs === 0,
       "restart resurrected persisted stopped intent",
     );
     const privateRun = z
       .object({
         runtime: z.string().min(1),
         go_runtimes: z.literal(1),
-        identity_imports: z.literal(1),
+        authorizations: z.literal(1),
       })
       .parse(await (await worker.request("/private-start")).json());
     check(
@@ -433,16 +437,16 @@ async function workerdSmoke(configuration: PublisherFixture) {
     await worker.request("/private-stop");
     const privateStopped = await fixtureCall(configuration, "/state", privateOrigin, apiFetch);
     check(
-      privateStopped.active_runs === 0 && !privateStopped.deleted,
+      privateStopped.active_runs === 0 &&
+        privateStopped.latest_run_closed &&
+        !privateStopped.deleted,
       "private durable stop did not join the saved service run",
     );
-    const managed = z.strictObject({ publisher: z.string(), calls: z.number().int() });
+    const managed = z.strictObject({ publisher: z.string(), run: z.string().min(1) });
     const managedFirst = managed.parse(await (await worker.request("/managed-start")).json());
     const managedAgain = managed.parse(await (await worker.request("/managed-reopen")).json());
     check(
-      managedFirst.calls === 1 &&
-        managedAgain.calls === 0 &&
-        managedFirst.publisher === managedAgain.publisher,
+      managedFirst.run === managedAgain.run && managedFirst.publisher === managedAgain.publisher,
       "managed publisher did not lazily reuse its identity",
     );
     z.object({ private: z.literal(true) }).parse(
@@ -451,7 +455,9 @@ async function workerdSmoke(configuration: PublisherFixture) {
     await worker.request("/managed-stop");
     const managedStopped = await fixtureCall(configuration, "/state", privateOrigin, apiFetch);
     check(
-      managedStopped.active_runs === 0,
+      managedStopped.active_runs === 0 &&
+        managedStopped.latest_run_closed &&
+        managedStopped.publisher_identity_id === managedFirst.publisher,
       "managed publisher did not join its private service run",
     );
     return {
@@ -461,12 +467,12 @@ async function workerdSmoke(configuration: PublisherFixture) {
       sqliteDurableObject: true,
       survivedInitiatingRequest: true,
       freshRuntimeAfterProcessRestart: true,
-      identityReused: true,
+      identityRotated: true,
       certificateReused: true,
       stopPersisted: true,
       plannedDrain: true,
       connectorOnlyPublication: true,
-      sdkManagedEnrollmentAndPublication: true,
+      sdkManagedAppPublication: true,
     };
   } finally {
     await worker.close();
@@ -474,13 +480,10 @@ async function workerdSmoke(configuration: PublisherFixture) {
 }
 
 function redact(message: string): string {
-  return [
-    fixture.token,
-    fixture.enrollment,
-    fixture.sibling_token,
-    fixture.api_token,
-    fixture.runner_private_key_pem,
-  ].reduce((output, secret) => output.replaceAll(secret, "[redacted]"), message);
+  return [fixture.token, fixture.api_token, fixture.runner_private_key_pem].reduce(
+    (output, secret) => output.replaceAll(secret, "[redacted]"),
+    message,
+  );
 }
 
 // the source declaration keeps fixture typechecking independent of disposable

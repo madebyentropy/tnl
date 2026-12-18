@@ -111,7 +111,7 @@ func TestAppWorkflowLocalRealizationSurvivesGitChanges(t *testing.T) {
 	root := t.TempDir()
 	state := statusTestDatabase(t)
 	configuration := filepath.Join(root, "tnl.json")
-	if err := os.WriteFile(configuration, []byte(`{"version":1,"tnl":{"services":{"web":{}}}}`), 0600); err != nil {
+	if err := os.WriteFile(configuration, []byte(`{"version":1,"tnl":{"environments":{"local":{"services":{"web":{"http":{"app":true}}}}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for step := range 4 {

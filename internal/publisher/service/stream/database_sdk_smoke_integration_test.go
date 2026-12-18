@@ -65,9 +65,10 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 			const hostname = "orders.production.storefront.example.test"
 			deadline := time.Now().Add(4 * time.Minute)
 			server := servicestream.Stream{Protocol: setting.protocol, Hostname: hostname, Target: *setting.address,
-				TargetSecurity: config.TargetSecurity{AllowClassicalTLS: true},
-				TLS:            &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
-				TargetTLS:      &tls.Config{RootCAs: roots, ServerName: *setting.hostname, MinVersion: tls.VersionTLS12},
+				ConnectorHostname: "127-" + hostname,
+				TargetSecurity:    config.TargetSecurity{AllowClassicalTLS: true},
+				TLS:               &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
+				TargetTLS:         &tls.Config{RootCAs: roots, ServerName: *setting.hostname, MinVersion: tls.VersionTLS12},
 				Visitor: servicestream.ConnectorVisitor{Admission: servicestream.AdmissionFixture{Check: func(context.Context) (servicestream.Decision, error) {
 					return servicestream.Decision{Allowed: true, ValidUntil: deadline}, nil
 				}}},
@@ -85,6 +86,22 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 						SSL: &connectorruntime.TLSOptions{ServerName: hostname, RejectUnauthorized: true, CA: string(certificates.ca)}},
 				},
 			}
+			// the same service and TLS name can have simultaneous unpinned and
+			// pinned listeners. a missing pin has no entry in this owner.
+			const pin = "p-abcdefghijkl"
+			pinnedAddress := managedIngressListener(t, server, func() servicestream.Authentication { return server.Visitor })
+			_, pinnedPort, err := net.SplitHostPort(pinnedAddress)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pinned := backend.connections["database"]
+			pinned.Publisher = pin
+			pinned.Port, err = strconv.Atoi(pinnedPort)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pinned.TransportID = "ctg_pppppppppppppppppppppp"
+			backend.connections["database@"+pin] = pinned
 			directory, err := connectorruntime.NewDirectory(root)
 			if err != nil {
 				t.Fatal(err)
@@ -108,6 +125,9 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = reader.Close()
+			t.Run("go", func(t *testing.T) {
+				runGoDatabaseSmoke(t, state.ConnectionHandle, backend, string(setting.protocol))
+			})
 			for _, runtime := range []string{"node", "bun", "python"} {
 				if runtime == "python" && setting.protocol != config.ProtocolPostgres {
 					continue
@@ -130,6 +150,7 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 type databaseSmokeBackend struct {
 	mu          sync.RWMutex
 	transport   string
+	handoff     *connectorruntime.Handoff
 	deadline    time.Time
 	metadata    meta.PublicMetadata
 	connections map[string]connectorruntime.Connection
@@ -162,8 +183,11 @@ func (b *databaseSmokeBackend) Connect(_ context.Context, name string) (connecto
 	if !ok {
 		return connectorruntime.Connection{}, connectorruntime.ErrUnauthorized
 	}
-	if b.transport != "" {
+	if b.transport != "" && connection.Publisher == "" {
 		connection.TransportID = "ctg_" + strings.Repeat(b.transport, 22)
+	}
+	if connection.Publisher == "" {
+		connection.Handoff = b.handoff
 	}
 	// every read has a new permission deadline without changing its binding.
 	connection.ExpiresAt = minTimeForDatabaseSmoke(b.deadline, time.Now().Add(time.Minute))
@@ -183,6 +207,7 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 	t.Helper()
 	backend.mu.Lock()
 	backend.transport = "a"
+	backend.handoff = nil
 	backend.mu.Unlock()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -231,7 +256,15 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 		}
 	}()
 	scanner := bufio.NewScanner(output)
-	for _, step := range []struct{ event, transport string }{{"binding-a", "b"}, {"binding-b", "a"}, {"closed", ""}} {
+	type step struct{ event, transport string }
+	steps := []step{{"binding-a", "b"}, {"binding-b", "a"}, {"withdraw", "a"}}
+	if protocol == "postgres" && runtime != "python" {
+		// both pg and Postgres.js hold a transaction across a withdrawal.
+		steps = append(steps, step{"withdraw", "a"})
+	}
+	var sequence int64
+	steps = append(steps, step{"closed", ""})
+	for _, step := range steps {
 		if !scanner.Scan() || scanner.Text() != step.event {
 			cancel()
 			err := command.Wait()
@@ -243,6 +276,10 @@ func runDatabaseSDKSmoke(t *testing.T, root, binary string, state connectorrunti
 		}
 		backend.mu.Lock()
 		backend.transport = step.transport
+		if step.event == "withdraw" {
+			sequence++
+			backend.handoff = &connectorruntime.Handoff{Sequence: sequence, DrainUntil: time.Now().UTC().Add(time.Hour)}
+		}
 		backend.mu.Unlock()
 		if _, err := io.WriteString(input, "next\n"); err != nil {
 			t.Fatal(err)

@@ -24,3 +24,4 @@ __pycache__/
 /.tnl/local/
 /deploy/backups/
 /deploy/certs/
+/deploy/aws/regions/hosted.json

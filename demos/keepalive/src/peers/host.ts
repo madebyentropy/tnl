@@ -2,7 +2,7 @@ import * as z from "zod/mini";
 import { fleet } from "../fleet.ts";
 
 export const HOST_PARENT: string = fleet.parent;
-export const SHARED_HOST = `https://site.${HOST_PARENT}`;
+export const SHARED_HOST = `https://${fleet.hostname}`;
 export const PEERS_PATH = "/__keepalive/peers";
 export const releaseIDSchema = z.string().check(z.regex(/^[a-f0-9]{64}$/));
 export const runIDSchema = z.string().check(z.regex(/^srun_[A-Za-z0-9]{22}$/));
@@ -29,7 +29,7 @@ export function hostOrigin(value: unknown, parent = HOST_PARENT): value is strin
   const url = URL.parse(value);
   if (url?.protocol !== "https:" || url.origin !== value || url.port !== "") return false;
   if (!url.hostname.endsWith(`.${parent}`)) return false;
-  return /^p-[a-z2-7]{26}$/.test(url.hostname.slice(0, -(parent.length + 1)));
+  return /^p-(?:[a-z2-7]{12}|[a-z2-7]{26})$/.test(url.hostname.slice(0, -(parent.length + 1)));
 }
 
 export function parseHost(value: unknown, parent = HOST_PARENT): Host | undefined {

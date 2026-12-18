@@ -157,7 +157,8 @@ func newSDKFixture(t *testing.T, workload bool) *sdkFixture {
 			f.owners[status.ConnectionHandle] = &sdkTestOwner{listener: listener, lock: lock, status: status}
 			return accept(status)
 		},
-		prepare: func(ctx context.Context, owner connectorruntime.Status, service, assertion string) (connectorruntime.Prepared, error) {
+		prepare: func(ctx context.Context, owner connectorruntime.Status, request connectorruntime.Request) (connectorruntime.Prepared, error) {
+			service, assertion := request.Service, request.Assertion
 			f.mu.Lock()
 			gate, entered := f.prepareGate, f.preparing
 			if service != f.blockedService {
@@ -188,6 +189,7 @@ func newSDKFixture(t *testing.T, workload bool) *sdkFixture {
 				metadata.Services[name] = endpoint
 			}
 			p := connectorruntime.Prepared{Schema: 1, ProjectRuntime: metadata, Connection: connectorruntime.Connection{Schema: 1, Protocol: "postgres", Host: "127.0.0.1", Port: 12345, SSL: &connectorruntime.TLSOptions{ServerName: service + ".example.test", RejectUnauthorized: true}, ExpiresAt: time.Now().Add(time.Minute), TransportID: "ctg_" + strings.Repeat("a", 22)}}
+			p.Connection.Publisher = request.Publisher
 			if invalid {
 				p.Schema = 2
 			}
@@ -246,6 +248,47 @@ func (f *sdkFixture) prepare(ctx context.Context, assertion, service string) (co
 	options.Service = service
 	data, _ := json.Marshal(map[string]any{"schema": 1, "assertion": assertion})
 	return f.operations.prepareSDK(ctx, options, bytes.NewReader(data))
+}
+
+func TestSDKPublisherSelectionSurvivesOwnerRecovery(t *testing.T) {
+	f := newSDKFixture(t, true)
+	const pin = "p-abcdefghijkl"
+	prepare := func(publisher string) (connectorruntime.SDKPrepared, error) {
+		data, err := json.Marshal(map[string]any{"schema": 1, "assertion": "first", "publisher": publisher})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.operations.prepareSDK(t.Context(), f.options, bytes.NewReader(data))
+	}
+	if _, err := prepare("pub_not_a_display_id"); !errors.Is(err, connectorruntime.ErrInvalid) || f.identified != 0 || f.started != 0 {
+		t.Fatal("invalid publisher reached authority or started an owner", err)
+	}
+	first, err := prepare(pin)
+	if err != nil || first.Prepared.Connection.Publisher != pin {
+		t.Fatal("cold selection lost its publisher", err)
+	}
+	for _, publisher := range []string{"", "p-abcdefghijkm", pin} {
+		warm, err := prepare(publisher)
+		if err != nil || warm.Owner.ConnectionHandle != first.Owner.ConnectionHandle || warm.Prepared.Connection.Publisher != publisher {
+			t.Fatal("warm request changed authority or reused the wrong selection", err)
+		}
+	}
+	if err := f.operations.stop(t.Context(), first.Owner.ConnectionHandle); err != nil {
+		t.Fatal(err)
+	}
+	f.options.RecoverHandle = first.Owner.ConnectionHandle
+	next, err := prepare(pin)
+	if err != nil || next.Owner.ConnectionHandle == first.Owner.ConnectionHandle || next.Prepared.Connection.Publisher != pin || f.started != 2 || f.identified != 1 {
+		t.Fatal("replacement lost its publisher or duplicated authority", err)
+	}
+	original := f.operations.prepare
+	f.operations.prepare = func(ctx context.Context, owner connectorruntime.Status, request connectorruntime.Request) (connectorruntime.Prepared, error) {
+		request.Publisher = ""
+		return original(ctx, owner, request)
+	}
+	if _, err := prepare(pin); !errors.Is(err, connectorruntime.ErrInvalid) || f.stopped != 1 {
+		t.Fatal("accepted a substituted response or retired the shared owner", err)
+	}
 }
 
 func TestConnectionSDKVerifiedSelectionBudgetAndIsolation(t *testing.T) {
@@ -720,7 +763,8 @@ func TestConnectionSDKMalformedCreatorCannotRetireAdoptedSibling(t *testing.T) {
 	var releaseOnce sync.Once
 	finished := make(chan struct{})
 	defer func() { releaseOnce.Do(func() { close(release) }); <-finished }()
-	f.operations.prepare = func(ctx context.Context, owner connectorruntime.Status, service, assertion string) (connectorruntime.Prepared, error) {
+	f.operations.prepare = func(ctx context.Context, owner connectorruntime.Status, request connectorruntime.Request) (connectorruntime.Prepared, error) {
+		service := request.Service
 		if service == "db" {
 			close(entered)
 			select {
@@ -729,7 +773,7 @@ func TestConnectionSDKMalformedCreatorCannotRetireAdoptedSibling(t *testing.T) {
 				return connectorruntime.Prepared{}, ctx.Err()
 			}
 		}
-		prepared, err := prepare(ctx, owner, service, assertion)
+		prepared, err := prepare(ctx, owner, request)
 		if service == "db" {
 			prepared.Schema = 2
 		}
@@ -774,8 +818,8 @@ func TestConnectionSDKNativeValidationOwnsCreationRollback(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newSDKFixture(t, false)
 			prepare := f.operations.prepare
-			f.operations.prepare = func(ctx context.Context, owner connectorruntime.Status, service, assertion string) (connectorruntime.Prepared, error) {
-				p, err := prepare(ctx, owner, service, assertion)
+			f.operations.prepare = func(ctx context.Context, owner connectorruntime.Status, request connectorruntime.Request) (connectorruntime.Prepared, error) {
+				p, err := prepare(ctx, owner, request)
 				corrupt(&p)
 				return p, err
 			}

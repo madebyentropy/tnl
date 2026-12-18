@@ -32,7 +32,6 @@ class AssignmentRuntime(NativeRuntime):
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         return self.endpoint
@@ -158,7 +157,6 @@ def test_close_joins_full_rediscovery_and_compensates_late_reservation(
                 service: str | None = None,
                 invocation_id: str | None = None,
                 state_dir: str | None = None,
-                publications: bool = False,
                 environment: Mapping[str, str] | None = None,
             ) -> Endpoint:
                 self.starts += 1

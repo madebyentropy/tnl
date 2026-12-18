@@ -13,10 +13,10 @@ schemas:
     properties:
       publisher_identity_id:
         type: string
-        description: The enrolled publisher identity ID.
+        description: The publisher identity ID.
       scope_id:
         type: string
-        description: Immutable deployment ID for a deployment replica, or an exact live grant ID for an installed publisher.
+        description: The ID of a current grant held by this publisher.
       process_run_id:
         type: string
         pattern: "^[a-f0-9]{32}$"
@@ -46,100 +46,8 @@ schemas:
       assertion:
         type: string
         maxLength: 16384
-        description: An ML-DSA-65 assertion signed by the enrolled publisher key.
-      deployment:
-        $ref: "../openapi.yaml#/components/schemas/PublisherDeploymentReport"
+        description: An ML-DSA-65 assertion signed by the publisher key.
     title: Publisher Runtime Request
-  PublisherDeploymentReport:
-    type: object
-    additionalProperties: false
-    description: |-
-      Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
-
-      Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
-    required:
-      - deployment_id
-      - provider
-      - replica_key
-      - instance
-      - image
-      - software_version
-      - template_version
-      - template_sha256
-    properties:
-      deployment_id:
-        type: string
-        pattern: "^[a-z0-9][a-z0-9-]{0,47}$"
-        maxLength: 48
-        description: The stable ID of the deployment.
-      provider:
-        type: string
-        x-go-type: PublisherDeploymentReportProvider
-        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
-        minLength: 1
-        maxLength: 32
-        description: A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.
-      replica_key:
-        type: string
-        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
-        maxLength: 32
-        description: The publisher-reported stable key for this deployment replica.
-      instance:
-        type: string
-        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
-        maxLength: 32
-        description: The cloud instance identifier reported by the publisher.
-      image:
-        type: string
-        maxLength: 512
-        pattern: "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$"
-        description: Reported digest-pinned image reference, without a tag, scheme or credentials. Control does not inspect the running image.
-      software_version:
-        type: string
-        maxLength: 64
-        pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$"
-        description: The software version reported by the publisher.
-      template_version:
-        type: string
-        maxLength: 32
-        pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$"
-        description: The deployment template version reported by the publisher.
-      template_sha256:
-        type: string
-        pattern: "^[a-f0-9]{64}$"
-        maxLength: 64
-        description: SHA-256 digest of the deployment template reported by the publisher.
-    title: Publisher Deployment Report
-  PublisherDeploymentObservation:
-    type: object
-    additionalProperties: false
-    description: A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
-    required:
-      - report
-      - deployment_id
-      - evidence
-      - first_observed_at
-      - observed_at
-    properties:
-      report:
-        $ref: "../openapi.yaml#/components/schemas/PublisherDeploymentReport"
-      deployment_id:
-        type: string
-        description: The stable ID of the deployment.
-      evidence:
-        type: string
-        enum:
-          - publisher_reported
-        description: "These details are reported by the publisher, not verified against cloud state."
-      first_observed_at:
-        type: string
-        format: date-time
-        description: When control first received this observation.
-      observed_at:
-        type: string
-        format: date-time
-        description: When the server observed this state.
-    title: Publisher Deployment Observation
   PublisherRuntimeResponse:
     type: object
     required:
@@ -158,9 +66,7 @@ schemas:
         type: string
         format: date-time
         description: When the current lease expires unless it is renewed.
-      deployment_lease:
-        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLease"
-    description: The current process epoch, lease expiry, and any deployment lease.
+    description: The current process epoch and observation expiry. This response grants no publication authority.
     title: Publisher Runtime Response
   PublisherRuntimeStatus:
     type: object
@@ -235,8 +141,6 @@ schemas:
       active:
         type: boolean
         description: Whether the process lease is still live. This does not prove target reachability.
-      deployment:
-        $ref: "../openapi.yaml#/components/schemas/PublisherDeploymentObservation"
     title: Publisher Runtime Status
   PublisherServiceProtocols:
     type: array

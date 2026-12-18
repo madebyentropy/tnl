@@ -63,15 +63,16 @@ type storedCertificate struct {
 }
 
 type certificateFile struct {
-	revision   string
-	Assignment string                    `json:"assignment_id,omitempty"`
-	Version    int                       `json:"version"`
-	Server     string                    `json:"server"`
-	Team       string                    `json:"team_id"`
-	Publisher  string                    `json:"publisher_identity_id"`
-	Plan       controlv1.CertificatePlan `json:"plan"`
-	Pending    *storedCertificate        `json:"pending,omitempty"`
-	Current    *storedCertificate        `json:"current,omitempty"`
+	revision         string
+	Assignment       string                    `json:"assignment_id,omitempty"`
+	SuppliedHostname string                    `json:"supplied_hostname,omitempty"`
+	Version          int                       `json:"version"`
+	Server           string                    `json:"server"`
+	Team             string                    `json:"team_id"`
+	Publisher        string                    `json:"publisher_identity_id"`
+	Plan             controlv1.CertificatePlan `json:"plan"`
+	Pending          *storedCertificate        `json:"pending,omitempty"`
+	Current          *storedCertificate        `json:"current,omitempty"`
 }
 
 func (storedCertificate) String() string   { return "private publisher certificate material" }
@@ -144,9 +145,10 @@ func (r *CertificateCache) readWithInventory(ctx context.Context, inventory *pla
 	var data []byte
 	var found bool
 	var err error
-	var assignment string
+	var assignment, suppliedHostname string
 	if r.shared != nil {
 		assignment = r.shared.assignment
+		suppliedHostname = r.shared.suppliedHostname
 		data, value.revision, err = r.shared.Load(ctx, r.shared.key, maxCertificateFileBytes)
 		found = value.revision != ""
 	} else {
@@ -163,14 +165,18 @@ func (r *CertificateCache) readWithInventory(ctx context.Context, inventory *pla
 		return value, err
 	}
 	if !found {
-		return certificateFile{Version: 1, Server: r.server, Team: r.teamID, Publisher: r.publisherIdentityID, Assignment: assignment, Plan: r.plan}, nil
+		return certificateFile{Version: 1, Server: r.server, Team: r.teamID, Publisher: r.publisherIdentityID, Assignment: assignment, SuppliedHostname: suppliedHostname, Plan: r.plan}, nil
 	}
-	if json.Unmarshal(data, &value, json.RejectUnknownMembers(true)) != nil || value.Version != 1 || value.Server != r.server || value.Team != r.teamID || value.Publisher != r.publisherIdentityID || value.Assignment != assignment || !certificateidentity.SamePlan(value.Plan, r.plan) || value.Pending == nil && value.Current == nil {
+	if json.Unmarshal(data, &value, json.RejectUnknownMembers(true)) != nil || value.Version != 1 || value.Server != r.server || value.Team != r.teamID || value.Publisher != r.publisherIdentityID || value.Assignment != assignment || value.SuppliedHostname != suppliedHostname || !certificateidentity.SamePlan(value.Plan, r.plan) || value.Pending == nil && value.Current == nil {
 		value.destroy()
 		return certificateFile{}, identityFileError(ErrPublisherStateConflict)
 	}
 	for _, material := range []*storedCertificate{value.Pending, value.Current} {
 		if material != nil {
+			if r.shared != nil && (material.SuppliedSHA256 != "") != (suppliedHostname != "") {
+				value.destroy()
+				return certificateFile{}, identityFileError(ErrPublisherStateConflict)
+			}
 			if err := validateStoredCertificate(material, r.plan, material == value.Current); err != nil {
 				value.destroy()
 				return certificateFile{}, identityFileError(err)

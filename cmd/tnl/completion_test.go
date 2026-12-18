@@ -39,12 +39,7 @@ func TestServiceCompletionUsesProjectNamesOnlyForNameSelectors(t *testing.T) {
 		{"share", "or", true},
 		{"share create", "or", true},
 		{"share link create", "or", false},
-		{"publisher provision --deployment production", "--service or", true},
-		{"publisher setup --deployment production", "--service or", true},
-		{"publisher setup --deployment production --project-key another-project", "--service or", false},
-		{"publisher setup", "--service or", false},
-		{"publisher enroll", "--service or", false},
-		{"publisher grant add", "--service or", false},
+		{"publisher serve", "--name or", false},
 	} {
 		t.Run(test.command+" "+test.input, func(t *testing.T) {
 			out := completeForTest(t, strings.Fields(test.command+" "+test.input)...)
@@ -146,7 +141,7 @@ func TestProjectCompletionStopsAfterTerminator(t *testing.T) {
 			t.Fatalf("%v completed after --: %q", args, out)
 		}
 	}
-	if out := completeForTest(t, "connect", "start", "--deployment", "--", "or"); out != "orders\tpostgres\n:4\n" {
+	if out := completeForTest(t, "connect", "start", "--env", "--", "or"); out != "orders\tpostgres\n:4\n" {
 		t.Fatalf("treated a flag value as --: %q", out)
 	}
 }
@@ -195,14 +190,14 @@ func TestCompletionRolesMatchShorthandAndExcludeOtherCommands(t *testing.T) {
 		arg     completionRole
 		flags   map[string]completionRole
 	}{
-		{"connect", "project-service", map[string]completionRole{"client": "connect-client", "deployment": "deployment"}},
-		{"connect start", "project-service", map[string]completionRole{"client": "connect-client", "deployment": "deployment"}},
+		{"connect", "project-service", map[string]completionRole{"client": "connect-client", "env": "environment"}},
+		{"connect start", "project-service", map[string]completionRole{"client": "connect-client", "env": "environment"}},
 		{"connect available", "", nil},
 		{"connect kube-credential", "", nil},
 		{"help", "command-path", nil},
 		{"wait", "project-service", map[string]completionRole{"service": "project-service"}},
-		{"publisher provision", "", map[string]completionRole{"service": "project-service", "deployment": "deployment"}},
-		{"publisher grant add", "", nil},
+		{"publisher serve", "", nil},
+		{"integration publishers", "", nil},
 	} {
 		t.Run(test.command, func(t *testing.T) {
 			cmd, rest, err := root.Find(strings.Fields(test.command))

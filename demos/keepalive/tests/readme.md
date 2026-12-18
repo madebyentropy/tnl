@@ -75,13 +75,11 @@ it must avoid retrying the same publisher's alias. The real proxy serves a
 complete verified file from the awake publisher, then serves again after resume.
 Attempt evidence is emitted even when a sample fails.
 The fleet suffix, shared-address selection, and browser-to-fixture network hop
-are adapted; visitor TLS and the publication owners are real. This does not test the hosted enrollment
-endpoint or a complete unattended 15-minute browser turn.
-The fixture uses registered deployment credentials with narrow certificate names,
-not Keepalive's enrolled wildcard scope. Each real publisher therefore obtains
-its own certificate; this check does not qualify cross-publisher installation of
-the copied certificate. Certificate selection and authorization have separate
-unit and state integration coverage.
+are adapted; visitor TLS and the publication owners are real. The fixture uses
+a paired host and separate process keys. It checks the copied certificate bytes,
+control's acknowledgement of the supplied leaf and the certificate served by
+the new publisher without another order. It does not test the
+hosted authorizer or a complete unattended 15-minute browser turn.
 
 The debugger pause is a suspension regression, not iPhone or Android
 device qualification. On real devices, keep another host awake, then switch
@@ -104,9 +102,9 @@ qualification. WSS publisher connections still run in Chrome.
 Run `mise exec -- task js:keepalive:smoke-guards` to check these guards entirely on
 loopback before a live run.
 
-The caller still owns infrastructure observation, credential revocation, and
-endpoint-verified teardown. The harness retains the fresh volunteer profile until
-that owner verifies revocation; it never removes the production seed profile.
+The caller still owns infrastructure observation and endpoint-verified
+teardown. The harness removes its temporary volunteer profile after Chrome
+closes and retains the production seed profile for certificate reuse.
 
 ### bounded failure evidence
 
@@ -150,9 +148,12 @@ failures. If `sourceSummaryReceived` is false, warning evidence is unknown.
 ### publisher runs
 
 `js:keepalive:publishers` replaces the temporary publisher controllers. Copy
-`publisher.example.json` outside the checkout and fill in the existing deployment,
-seed profile, certificate fingerprint, and native CLI path. Pass the pinned
-release manifest separately.
+`publisher.example.json` outside the checkout and fill in the team, integration
+and environment IDs, seed profile and certificate fingerprint. Pass the pinned release manifest
+separately. Set `controlTokenFile` to a private file on the controller containing
+one current team administrator access token for the selected server. Keep it
+refreshed through cleanup. The controller reads the file before each inventory
+request. It sends no token to workers.
 
 Set `browserBuild.releaseID` to that approved manifest's ID and
 `browserBuild.publisherRevision` to the clean source commit embedded in its
@@ -180,11 +181,11 @@ instances when the command exits. The runner creates a fixed set of browser
 contexts on `us-west-1` runners only. East and mixed-region inventories are
 rejected before startup. This does not move control, ingress, or relays.
 Each worker needs an explicit declared browser limit, and the allocation
-must fit before any publisher starts. Each context retains its identity
-across failed and completed turns. Starts alternate workers, with
+must fit before any publisher starts. Each turn registers a fresh publisher,
+including turns in a reused browser context. Starts alternate workers, with
 `startIntervalSeconds` between each navigation attempt, including retries
 (default: three seconds). A volunteer can keep waiting for an invitation.
-There is no cumulative attempt, enrollment, arrival, or HTTP-byte ceiling.
+There is no cumulative attempt, registration, arrival, or HTTP-byte ceiling.
 
 Browser requests travel directly from Chrome in its own region. Each runner also
 executes its reader, presence, and exact-run verification work locally. The
@@ -231,10 +232,10 @@ operator health probes remain local and are not west-runner traffic. Missing
 headers, failed requests without a response, and unrecognized regions stay
 unknown; runner location never fills them in.
 
-Shutdown closes browser contexts, joins workers, closes owned runs, and revokes
-only identities created by this invocation. It verifies the original identities,
-seed directory, and empty public fleet. A private `REPORT.cleanup.json` retains
-outstanding run credentials and identity IDs for recovery. Cleanup has a
+Shutdown closes browser contexts, joins workers and closes owned runs. It
+checks that this invocation's publishers are idle or expired, the seed
+directory exists and the public fleet is empty. A private `REPORT.cleanup.json`
+retains outstanding run credentials and publisher IDs for recovery. Cleanup has an
 80-second grace period inside the worker owner's 90-second cancellation grace;
 an incomplete cleanup exits unsuccessfully and retains that journal.
 
@@ -576,8 +577,8 @@ then roughly one per 50 observed visitor tabs. Peer counts are approximate.
 Two browsers on the same network can hand off. If a volunteer disappears, the
 invitation expires. The donor checks the replacement at its exact publisher
 address before finishing a handoff. The Worker checks the donor's invitation
-before requesting a one-use enrollment key. Returning identities can reuse
-their existing grant.
+before the paired host signs a browser's registration. Renewals use the same
+process key and cannot extend the original turn deadline.
 On departure, the donor sends its final report to the confirmed successor first,
 then peers expected to remain beyond the replacement window. This remains
 best-effort work with at most three recipients and a one-second deadline; older

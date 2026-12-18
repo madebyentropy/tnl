@@ -108,6 +108,41 @@ paths:
           description: Integration removed
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/integrations/{integration_id}/publishers:
+    get:
+      operationId: listIntegrationPublishers
+      summary: List integration publishers
+      description: |-
+        Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+
+        A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: integration_id
+          in: path
+          required: true
+          description: The stable ID returned when the integration was created.
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Omit for the first page. Pass the previous page's `next_cursor` unchanged for the same team, integration and caller.
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Current publisher processes, including publishers waiting for assignments.
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IntegrationPublisherPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/integrations/{integration_id}/use:
     put:
       operationId: setIntegrationUse
@@ -152,7 +187,7 @@ paths:
     post:
       operationId: reportIntegrationInstallation
       summary: Report an installation
-      description: Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+      description: Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup URL immediately. A team administrator must sign in at that URL and approve the installation.
       tags:
         - integrations
       security: []
@@ -176,7 +211,10 @@ paths:
     post:
       operationId: registerIntegrationPublisher
       summary: Register or renew a publisher
-      description: Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+      description: |-
+        Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+
+        A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
       tags:
         - integrations
       security: []
@@ -200,7 +238,7 @@ paths:
     get:
       operationId: getAssignedEnvironment
       summary: Read an assigned environment
-      description: Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+      description: Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets.
       tags:
         - integrations
       security:
@@ -212,20 +250,6 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/AssignedEnvironment"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-  /v1/publisher/activation/finish:
-    post:
-      operationId: finishPublisherActivation
-      summary: Finish a MicroVM activation
-      description: Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
-      tags:
-        - integrations
-      security:
-        - publisherAuth: []
-      responses:
-        "204":
-          description: The publisher has relinquished its assignment.
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/integration-setups/{reference}:
@@ -252,30 +276,5 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/IntegrationSetup"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-    post:
-      operationId: approveIntegration
-      summary: Approve an installation
-      description: A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
-      tags:
-        - integrations
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
-        - name: reference
-          in: path
-          required: true
-          description: The nonsecret reference of the verified installation.
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Paired integration
-          content:
-            application/json:
-              schema:
-                $ref: "../openapi.yaml#/components/schemas/Integration"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"

@@ -7,8 +7,6 @@ import (
 	"sync"
 	"time"
 
-	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
-	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/requestlimit"
@@ -45,20 +43,7 @@ func Prepare(ctx context.Context, options Options) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	var control publisheridentity.NativeControl
-	var authority publisheridentity.EnrollmentAuthority
-	if options.Publisher == nil {
-		client, err := clientcontrol.New(options.ControlURL, options.HTTPClient, "")
-		if err != nil {
-			return nil, err
-		}
-		authority, err = clientauthority.New(options.ControlURL, options.HTTPClient, "")
-		if err != nil {
-			return nil, err
-		}
-		control = publisheridentity.NativeControl{Services: client, Allocations: client}
-	}
-	native, err := publisheridentity.Resolve(ctx, options.State, control, authority, options.EnrollmentKey, options.PublisherIdentityID, options.Publisher)
+	native, err := options.Publisher.Fork()
 	if err != nil {
 		return nil, err
 	}

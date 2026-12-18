@@ -22,12 +22,18 @@ type projectConfiguration struct {
 }
 
 func projectOptions(flags cli) resolve.Options {
-	deployment := flags.Apply.Deployment
+	deployment := flags.Push.Environment
+	if flags.Diff.Environment != "" {
+		deployment = flags.Diff.Environment
+	}
 	if flags.Connect.Start.Deployment != "" {
 		deployment = flags.Connect.Start.Deployment
 	}
 	if flags.Status.Deployment != "" {
 		deployment = flags.Status.Deployment
+	}
+	if flags.Verify.Environment != "" {
+		deployment = flags.Verify.Environment
 	}
 	for _, selection := range []serviceShareSelection{flags.Share.Service.Invite.Create.serviceShareSelection, flags.Share.Service.List.serviceShareSelection, flags.Share.Service.Revoke.serviceShareSelection, flags.Share.Service.Link.Create.serviceShareSelection, flags.Share.Service.Token.Create.serviceShareSelection} {
 		if selection.Deployment != "" {
@@ -63,10 +69,9 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 		flags.AllowPlaintextTarget != nil || flags.AllowClassicalTargetTLS != nil ||
 		flags.TargetTLS != nil || flags.TargetTLSName != "" || flags.TargetCAFile != "" || flags.Requests != nil || flags.Concurrency != nil || flags.RateRequests != nil || flags.RatePer != "" || flags.RateBurst != nil || flags.inspectionModeFromCLI
 	service := ""
-	enrolled := flags.Enrolled || flags.EnrollmentKey != "" || flags.PublisherIdentityID != "" || flags.PublisherCredentialFile != ""
 	if _, found := c.Config.Services[flags.Target]; found && flags.Target != "" {
 		service, flags.Target = flags.Target, ""
-	} else if flags.Target == "" && !enrolled {
+	} else if flags.Target == "" {
 		var err error
 		service, err = resolve.DefaultService(c.Config.Services)
 		if err != nil {
@@ -83,15 +88,11 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 	}
 	flags.Service = service
 	if service != "" && config.SelectedDeployment(c.Config) != "local" {
-		return publisherCLIError("this service belongs to a remote deployment; run tnl apply and tnl publisher serve --deployment NAME")
+		return publisherCLIError("this service belongs to a remote environment; run tnl push NAME")
 	}
 	flags.project = c
 	flags.projectRoot = c.Root
-	credential := flags.AccessToken
-	if enrolled && credential == "" {
-		credential = "publisher selection"
-	}
-	flags.ServerURL, flags.serverFromConfig, err = resolve.Server(flags.ServerURL, effective.Server, credential)
+	flags.ServerURL, _, err = resolve.Server(flags.ServerURL, effective.Server, flags.AccessToken)
 	if err != nil {
 		return err
 	}
@@ -134,19 +135,15 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 	if usingConfiguredTarget && flags.TargetTLSName == "" && local.TargetTLSName != nil {
 		flags.TargetTLSName = *local.TargetTLSName
 	}
-	if !enrolled {
-		applyServiceConfiguration(&flags.tunnelFlags, effective.Service)
-		if service == "" && flags.PublicURL == "" && flags.Name == "" && c.Config.Name != nil {
-			flags.Name = *c.Config.Name
-		}
-	} else if service != "" && effective.HTTP != nil {
-		flags.httpLimits = effective.HTTP.Limits
+	applyServiceConfiguration(&flags.tunnelFlags, effective.Service)
+	if service == "" && flags.PublicURL == "" && flags.Name == "" && c.Config.Name != nil {
+		flags.Name = *c.Config.Name
 	}
 	applyInspection(&flags.tunnelFlags, effective)
 	if !private && effective.HTTP != nil {
 		applyOpenConfiguration(&flags.openOptions, effective.HTTP)
 	}
-	if !private && !enrolled && !config.NonHTTPProtocol(flags.Protocol) {
+	if !private && !config.NonHTTPProtocol(flags.Protocol) {
 		if service == "" {
 			if flags.PublicURL == "" && flags.Name == "" && !flags.Ephemeral {
 				flags.fallbackName = clientproject.ServiceWorktreeLabel("", c.Worktree)
@@ -155,13 +152,9 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 			applyBuiltInHostname(&flags.tunnelFlags, service, c.Worktree)
 		}
 	}
-	if flags.Target == "" && service == "" && !enrolled {
+	if flags.Target == "" && service == "" {
 		return failure.Wrap("select target", failure.MissingTarget,
 			errors.New("pass a target or select a configured service"))
-	}
-	if enrolled && flags.Protocol == "" {
-		// the saved service selects the protocol before its limits are applied.
-		return nil
 	}
 	protocol, err := publishProtocol(flags.Protocol)
 	if err != nil {
@@ -197,16 +190,22 @@ func (c projectConfiguration) applyInstalledService(flags *publishCommand) error
 		flags.InspectionMode = config.InspectionNone
 	}
 	if config.SelectedDeployment(c.Config) != "local" {
-		return publisherCLIError("install the assigned deployment with tnl publisher serve --deployment NAME --install")
+		return publisherCLIError("run tnl push NAME to assign this service to its integration")
 	}
 	flags.service = definition.Public == nil || !*definition.Public
 	flags.ServiceName = service
 	flags.Target = ""
-	selected, _, err := resolve.Server(flags.ServerURL, effective.Server, "")
+	selected, _, err := resolve.Server(flags.ServerURL, effective.Server, flags.AccessToken)
 	if err != nil {
 		return err
 	}
 	flags.ServerURL = selected
+	if flags.Team == "" {
+		flags.selectedTeam, err = resolve.TeamForServer(selected, effective.Server, effective.Team)
+		if err != nil {
+			return err
+		}
+	}
 	local := config.ServicePublish(definition)
 	if err := validateConfiguredTargetTrust(*flags, local); err != nil {
 		return err
@@ -373,11 +372,10 @@ func runCheck(loaded projectConfiguration, stdout io.Writer) error {
 }
 
 func projectSensitiveCommand(command string) bool {
-	return command == "apply" || command == "audit list" || strings.HasPrefix(command, "deployment ") || strings.HasPrefix(command, "auth ") || strings.HasPrefix(command, "admin ") ||
-		command == "connect available" ||
+	return command == "push <environment>" || command == "diff <environment>" || command == "audit list" || strings.HasPrefix(command, "environment ") || strings.HasPrefix(command, "auth ") || strings.HasPrefix(command, "admin ") ||
+		command == "connect available" || command == "verify <service>" ||
 		strings.HasPrefix(command, "endpoint ") ||
-		strings.HasPrefix(command, "integration ") && command != "integration pair <name>" && command != "integration run <name>" ||
-		strings.HasPrefix(command, "publisher ") ||
+		strings.HasPrefix(command, "integration ") ||
 		strings.HasPrefix(command, "team ") || strings.HasPrefix(command, "domain ") || strings.HasPrefix(command, "url ") || command == "share" || strings.HasPrefix(command, "share ") || strings.HasPrefix(command, "feedback ") || strings.HasPrefix(command, "webhook ") || strings.HasPrefix(command, "alias ")
 }
 
@@ -405,6 +403,8 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.Integration.List.remoteFlags, true)
 	case "integration show <name>":
 		apply(&flags.Integration.Show.remoteFlags, true)
+	case "integration publishers <name>":
+		apply(&flags.Integration.Publishers.remoteFlags, true)
 	case "integration rename <name> <new-name>":
 		apply(&flags.Integration.Rename.remoteFlags, true)
 	case "integration remove <name>":
@@ -415,20 +415,18 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.Integration.Revoke.remoteFlags, true)
 	case "auth credential create <name>":
 		apply(&flags.Auth.Credential.Create.remoteFlags, true)
-	case "apply":
-		apply(&flags.Apply.remoteFlags, true)
+	case "diff <environment>":
+		apply(&flags.Diff.remoteFlags, true)
+	case "push <environment>":
+		apply(&flags.Push.remoteFlags, true)
+	case "verify <service>":
+		apply(&flags.Verify.remoteFlags, true)
+	case "environment rename <environment> <name>":
+		apply(&flags.Deployment.Rename.remoteFlags, true)
+	case "environment namespace rename <environment> <label>":
+		apply(&flags.Deployment.Namespace.Rename.remoteFlags, true)
 	case "audit list":
 		apply(&flags.Audit.List.remoteFlags, true)
-	case "publisher serve":
-		serve := &flags.Publisher.Serve
-		credential := serve.AccessToken
-		if credential == "" {
-			credential = serve.EnrollmentKey
-		}
-		serve.ServerURL, _, contextErr = resolve.Server(serve.ServerURL, project.Config.Server, credential)
-		if contextErr == nil {
-			serve.ProjectTeam, contextErr = resolve.TeamForServer(serve.ServerURL, project.Config.Server, project.Config.Team)
-		}
 	case "connect available":
 		apply(&flags.Connect.Available.remoteFlags, false)
 	case "webhook use <endpoint>":
@@ -500,20 +498,6 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.URL.Inventory.remoteFlags, true)
 	case "url available":
 		apply(&flags.URL.Available.remoteFlags, false)
-	case "publisher enroll", "publisher enroll <service-or-address>":
-		apply(&flags.Publisher.Enroll.remoteFlags, true)
-	case "publisher provision":
-		apply(&flags.Publisher.Provision.remoteFlags, true)
-	case "publisher setup":
-		apply(&flags.Publisher.Setup.remoteFlags, true)
-	case "publisher list":
-		apply(&flags.Publisher.List.remoteFlags, true)
-	case "publisher revoke <publisher-identity-id>":
-		apply(&flags.Publisher.Revoke.remoteFlags, true)
-	case "publisher grant add <publisher-identity-id>":
-		apply(&flags.Publisher.Grant.Add.remoteFlags, true)
-	case "publisher grant revoke <publisher-identity-id> <grant-id>":
-		apply(&flags.Publisher.Grant.Revoke.remoteFlags, true)
 	case "auth browser <url>":
 		apply(&flags.Auth.Browser.remoteFlags, false)
 	case "team feedback get":

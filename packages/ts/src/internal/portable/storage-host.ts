@@ -37,35 +37,16 @@ export function createPublisherStorageHost(storage: PublisherStorage): Publisher
     } catch {
       throw new PublisherStorageError("sdk.publisher_storage_invalid");
     }
-    if (typeof scope !== "object" || scope === null || Array.isArray(scope))
-      throw new PublisherStorageError("sdk.publisher_storage_invalid");
-    const count = Object.keys(scope).length;
-    let canonical: string;
     if (
-      count === 1 &&
-      "publisher_slot" in scope &&
-      typeof scope.publisher_slot === "string" &&
-      /^[a-z][a-z0-9-]{0,62}$/.test(scope.publisher_slot)
-    ) {
-      canonical = JSON.stringify(["enrollment", scope.publisher_slot, key]);
-    } else if (
-      count === 3 &&
-      "control_url" in scope &&
-      scopeText(scope.control_url) &&
-      "team_id" in scope &&
-      scopeText(scope.team_id, true) &&
-      "publisher_identity_id" in scope &&
-      scopeText(scope.publisher_identity_id)
-    ) {
-      canonical = JSON.stringify([
-        scope.control_url,
-        scope.team_id,
-        scope.publisher_identity_id,
-        key,
-      ]);
-    } else {
+      typeof scope !== "object" ||
+      scope === null ||
+      Object.keys(scope).length !== 1 ||
+      !("assignment_certificates" in scope) ||
+      scope.assignment_certificates !== 1
+    )
       throw new PublisherStorageError("sdk.publisher_storage_invalid");
-    }
+    // go includes the control origin, team, assignment and certificate plan in key.
+    const canonical = JSON.stringify(["assignment_certificates", 1, key]);
     try {
       const digest = new Uint8Array(
         await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical)),
@@ -177,13 +158,4 @@ function safeStorageError(error: unknown, signal?: AbortSignal): Error {
   return canceled === undefined
     ? failure
     : new AggregateError([failure, canceled], "publisher storage failed during cancellation");
-}
-
-function scopeText(value: unknown, allowEmpty = false): value is string {
-  return (
-    typeof value === "string" &&
-    (allowEmpty || value.length > 0) &&
-    value.length <= 4096 &&
-    !value.includes("\0")
-  );
 }

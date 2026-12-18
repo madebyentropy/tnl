@@ -14,18 +14,15 @@ import type { TnlProjectConfig } from "../../index.js";
 import type {
   TnlProjectFromConfig,
   TnlResolvedConfig,
-  TnlService,
   TnlProtocolRegistry,
 } from "../../project.js";
 export type { PrepareOptions, PreparedService } from "../publisher/app.js";
 
-type Config = TnlProjectConfig extends { config: infer Input }
-  ? TnlResolvedConfig<Input>
-  : { services: Record<string, { protocol: keyof TnlProtocolRegistry }> };
+type Config = TnlProjectConfig extends { config: infer Input } ? TnlResolvedConfig<Input> : never;
 type RegisteredTnlProject = keyof TnlProjectConfig extends never
   ? {
       services: Readonly<
-        Record<string, TnlService<{ protocol: keyof TnlProtocolRegistry }> | undefined>
+        Record<string, Readonly<TnlProtocolRegistry[keyof TnlProtocolRegistry]> | undefined>
       >;
     }
   : TnlProjectFromConfig<Config>;

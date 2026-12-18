@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"time"
@@ -33,9 +34,11 @@ type connectStartCommand struct {
 	telemetryDisabled bool
 	scopedTeamFlags   `embed:""`
 	Name              string `arg:"" name:"name" help:"Configured service name, exact service ID, or saved endpoint address."`
-	Deployment        string `name:"deployment" help:"Select this configured deployment; defaults to local."`
+	Deployment        string `name:"env" help:"Select this configured environment; defaults to local."`
+	Publisher         string `name:"publisher" help:"Connect only to this running publisher ID from tnl status. Never start or switch to another publisher."`
 	PathSelection     string `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto (default) or prefer-direct. Both retain failure recovery."`
 	Listen            string `name:"listen" help:"Loopback IP and port; defaults to 127.0.0.1 and the allocated service port."`
+	LoopbackHost      bool   `name:"loopback-host" help:"Use one verified PostgreSQL or MySQL hostname. Requires a local DNS mapping (experimental)."`
 	Protocol          string `name:"protocol" help:"Require an exact match: http, tcp, mysql, postgres, or kubernetes."`
 	Kubeconfig        string `name:"kubeconfig" type:"path" help:"Kubeconfig to register the owned Kubernetes context; defaults to KUBECONFIG or ~/.kube/config."`
 	Namespace         string `name:"namespace" help:"Default Kubernetes namespace for this context."`
@@ -72,11 +75,15 @@ func connectorOperations() connector.Operations {
 	}}
 }
 
-func (flags connectStartCommand) options() connector.StartOptions {
+func (flags scopedTeamFlags) connectorSession() connector.SessionOptions {
 	remote := flags.selection()
-	return connector.StartOptions{SessionOptions: connector.SessionOptions{ServerURL: remote.ServerURL, StateDir: remote.StateDir, AccessToken: remote.AccessToken, ProjectTeam: remote.ProjectTeam, SelectedTeam: remote.SelectedTeam}, Team: flags.Team, Project: flags.project.Project,
-		Name: flags.Name, Client: flags.Client, ClientArgs: flags.clientArgs, Listen: flags.Listen, Protocol: flags.Protocol, Kubeconfig: flags.Kubeconfig, Namespace: flags.Namespace, KubeUserConfig: flags.KubeUserConfig, KubeUser: flags.KubeUser, KubeTokenFile: flags.KubeTokenFile, PathSelection: pathselection.Mode(flags.PathSelection),
-		Foreground: flags.Foreground, Background: flags.Background, Install: flags.Install, System: flags.System, SystemStateDir: flags.SystemStateDir, Stdio: flags.Stdio, Output: string(flags.Output),
+	return connector.SessionOptions{ServerURL: remote.ServerURL, StateDir: remote.StateDir, AccessToken: remote.AccessToken, ProjectTeam: remote.ProjectTeam, SelectedTeam: remote.SelectedTeam}
+}
+
+func (flags connectStartCommand) options() connector.StartOptions {
+	return connector.StartOptions{SessionOptions: flags.connectorSession(), Team: flags.Team, Project: flags.project.Project,
+		Name: flags.Name, Publisher: flags.Publisher, Client: flags.Client, ClientArgs: flags.clientArgs, Listen: flags.Listen, Protocol: flags.Protocol, Kubeconfig: flags.Kubeconfig, Namespace: flags.Namespace, KubeUserConfig: flags.KubeUserConfig, KubeUser: flags.KubeUser, KubeTokenFile: flags.KubeTokenFile, PathSelection: pathselection.Mode(flags.PathSelection),
+		Foreground: flags.Foreground, Background: flags.Background, Install: flags.Install, LoopbackHost: flags.LoopbackHost, System: flags.System, SystemStateDir: flags.SystemStateDir, Stdio: flags.Stdio, Output: string(flags.Output),
 		Starting: background.Reconnecting,
 		Ready: func(destination io.Writer, profile connector.Profile, listen string) error {
 			return writeConnectorReady(destination, profile, flags.Output, listen, flags.StateDir, flags.Install)
@@ -107,7 +114,19 @@ func runConnectStart(ctx context.Context, flags connectStartCommand, output, dia
 	}
 	operations := connectorOperations()
 	operations.Telemetry = flags.telemetry
-	return operations.Start(ctx, options, os.Stdin, output, diagnostics)
+	operations.ObserveWithdrawal = func(until time.Time) {
+		_ = writeResult(diagnostics, clioutput.Text("Publisher draining. Finish work on existing connections by "+drainDeadline(until, time.Now())+"."))
+	}
+	err := operations.Start(ctx, options, os.Stdin, output, diagnostics)
+	if dns, ok := errors.AsType[*connector.ConnectorDNSRequired](err); ok {
+		return &commandGuidance{error: err, message: "Set local DNS for " + dns.Hostname + " to " + dns.Address + " only, then retry."}
+	}
+	return err
+}
+
+func drainDeadline(until, now time.Time) string {
+	remaining := max(0, until.Sub(now)).Truncate(time.Second)
+	return until.Local().Format("15:04:05 MST") + " (" + remaining.String() + " remaining)"
 }
 
 func validateConnectMode(flags connectStartCommand) error {
@@ -197,7 +216,7 @@ func (a *commandApp) newConnectCommand() *cobra.Command {
 	f := a.flags
 	cConnect := &cobra.Command{
 		Use: "connect", Short: "Connect to a private service from this machine.", GroupID: "start",
-		Long: "Reach a service by its configured name, ID, hostname, host:port, or service URL. Use the saved endpoint address, not the local listener URL. By default, tnl prints local connection settings and runs in this terminal until you stop it. Use your usual database or cluster credentials.",
+		Long: "Reach a service by its configured name, ID, hostname, host:port, or service URL. Use the saved endpoint address, not the local listener URL. By default, tnl prints local connection settings and runs in this terminal until you stop it. Pass a command after -- to run it with PostgreSQL connection settings or an isolated Kubernetes context. Use your usual database or cluster credentials.",
 	}
 	cConnectStart := &cobra.Command{
 		Use: "start", Short: "Start a local connector for one service.",

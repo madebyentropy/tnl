@@ -35,7 +35,8 @@ func TestIntegrationWorkloadAuthorizationAfterLockWait(t *testing.T) {
 				r := appliedProjectRequest(t, d, created)
 				r.Configuration = workloadConfiguration()
 				r = selectedProjectRequest(r, "production")
-				applied, err := d.ApplyProjectConfiguration(t.Context(), r)
+				host := pairPublicationHost(t, d, &r)
+				applied, err := d.PushEnvironment(t.Context(), r)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -46,7 +47,7 @@ func TestIntegrationWorkloadAuthorizationAfterLockWait(t *testing.T) {
 				}
 				var pairRequest ConnectorPeerPairRequest
 				if operation == "pair renewal" {
-					pairRequest = workloadPairRenewalRequest(t, d, r, applied.Services[0].ServiceID, session, key, leases, now)
+					pairRequest = workloadPairRenewalRequest(t, d, host, r, applied.Services[0].ServiceID, session, key, leases, now)
 				}
 				gate, err := d.pool.Begin(t.Context())
 				if err != nil {
@@ -290,21 +291,17 @@ func TestIntegrationWorkloadRenewalSequenceLimit(t *testing.T) {
 	}
 }
 
-func workloadPairRenewalRequest(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, service string, session WorkloadSession, key ed25519.PrivateKey, leases map[string]RelayLease, now time.Time) ConnectorPeerPairRequest {
+func workloadPairRenewalRequest(t *testing.T, d *Database, host publicationHost, r ApplyProjectConfigurationRequest, service string, session WorkloadSession, key ed25519.PrivateKey, leases map[string]RelayLease, now time.Time) ConnectorPeerPairRequest {
 	t.Helper()
 	ctx := t.Context()
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+	r.Now = now
+	access, env := host.assigned(t, d, r, false)
 	var assignment DeploymentPublisherServiceAssignment
-	for _, candidate := range replica.assignments.Services {
+	for _, candidate := range env.Services {
 		if candidate.ServiceID == service {
 			assignment = candidate
 		}
 	}
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
 	prepared, err := d.PrepareServiceRun(ctx, service, access.PublisherIdentity, "renewal-wait", now,
 		ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, PublisherPool: true, TrustRevision: assignment.TrustRevision}})
 	if err != nil {

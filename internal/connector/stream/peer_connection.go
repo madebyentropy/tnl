@@ -722,7 +722,11 @@ func (p *connectorConnection) fillOpenings(ctx context.Context) error {
 		p.mu.Unlock()
 		return nil
 	}
-	if !p.currentLocked() {
+	if err := p.ownerErrorLocked(); err != nil {
+		p.mu.Unlock()
+		return err
+	}
+	if !p.preparedUntil.After(time.Now()) {
 		p.mu.Unlock()
 		return ErrServiceConnection
 	}
@@ -766,10 +770,15 @@ func (p *connectorConnection) prepareOpenings(ctx context.Context, run Run, pair
 	return entries, p.openingContextStop(ctx)
 }
 
+func (p *connectorConnection) authorityDeadlineLocked() time.Time {
+	return earliestConnectorDeadline(p.until, p.run.ValidUntil, p.permission.ExpiresAt)
+}
+
 func (p *connectorConnection) watch() {
 	for {
 		p.mu.Lock()
-		until := earliestConnectorDeadline(p.until, p.run.ValidUntil, p.permission.ExpiresAt)
+		authority := p.authorityDeadlineLocked()
+		until := authority
 		current := p.ownerCurrentLocked()
 		expiredDelivery := current && p.recoveryState != connectorRebinding && !p.preparedUntil.After(time.Now())
 		if p.recoveryState != connectorRebinding {
@@ -786,7 +795,6 @@ func (p *connectorConnection) watch() {
 				}
 			}
 			if cause == nil {
-				authority := earliestConnectorDeadline(p.until, p.run.ValidUntil, p.permission.ExpiresAt)
 				if !authority.After(time.Now()) {
 					cause = &connectorAuthorityExpiry{owner: p, until: authority}
 				} else {
@@ -1122,16 +1130,21 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 	case <-timer.C:
 	}
 	p.mu.Lock()
-	pair, until := p.pair, p.until
+	pair, until, drain := p.pair, p.until, p.drainUntil
+	authority := p.authorityDeadlineLocked()
 	previousReceipt, legUntil := leg.receipt, leg.until
 	p.mu.Unlock()
 	if cause := context.Cause(p.ctx); cause != nil {
 		return retirePath, p.idleLegStop()
 	}
-	// if the receipt covers the rest of the pair's life, a renewal in
-	// its final maintenance interval buys no time. the watch still fences
-	// expiry, and a new pair deadline wakes maintenance through changed.
-	if pair.Relays[slot] == leg.relay && !legUntil.Before(until) && time.Until(until) <= delay {
+	// the visitor permission ends on a whole second, up to a second before
+	// the pair's withdrawal deadline. a receipt covering the watcher's final
+	// interval needs no renewal. changed wakes us if authority is extended.
+	// the relay and connector subtract their own RPC time from the same
+	// withdrawal deadline. a slightly earlier receipt must not start a final
+	// exchange against a retiring peer. neither local fence moves.
+	if pair.Relays[slot] == leg.relay && time.Until(authority) <= delay &&
+		(!legUntil.Before(authority) || !drain.IsZero() && time.Until(drain) <= delay) {
 		return retryAttempt, nil
 	}
 	call, stop := context.WithDeadline(binding, minConnectorCall(earliestConnectorDeadline(until, legUntil)))

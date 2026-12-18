@@ -6,16 +6,11 @@ import {
   getDeployment,
   listDeployments,
   updateDeployment,
-  createPublisherEnrollment,
-  getPublisher,
-  listPublishers,
-  revokePublisher,
 } from "../../control.js";
 import type { Client } from "../management/client/index.js";
 import type {
   CreateDeploymentRequest,
   UpdateDeploymentRequest,
-  CreateDeploymentPublisherEnrollmentRequest,
   Deployment,
 } from "../../control.js";
 import { deploymentAccess } from "./connection.js";
@@ -117,43 +112,6 @@ export function boundManagement(project: string | undefined, token: string | und
           path: { ...selected.path, deployment },
           headers: { "If-Match": request.ifMatch },
         });
-      },
-    }),
-    publishers: Object.freeze({
-      async createEnrollment(
-        deployment: string,
-        body: CreateDeploymentPublisherEnrollmentRequest,
-        request: CreationOptions,
-      ) {
-        const selected = await options();
-        return (
-          await createPublisherEnrollment({
-            ...selected,
-            path: { ...selected.path, deployment },
-            body,
-            headers: { "Idempotency-Key": request.idempotencyKey },
-          })
-        ).data;
-      },
-      async list(deployment: string, page: PageOptions = {}) {
-        const selected = await options();
-        return (
-          await listPublishers({
-            ...selected,
-            path: { ...selected.path, deployment },
-            query: { ...selected.query, ...page },
-          })
-        ).data;
-      },
-      async get(deployment: string, publisher: string) {
-        const selected = await options();
-        return (
-          await getPublisher({ ...selected, path: { ...selected.path, deployment, publisher } })
-        ).data;
-      },
-      async revoke(deployment: string, publisher: string) {
-        const selected = await options();
-        await revokePublisher({ ...selected, path: { ...selected.path, deployment, publisher } });
       },
     }),
   });

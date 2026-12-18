@@ -31,9 +31,6 @@ import (
 
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/observability"
-	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -116,7 +113,8 @@ func TestIntegrationServiceHTTPAuthentication(t *testing.T) {
 	public := true
 	protocol := controlv1.ServiceProtocolHTTP
 	configuration := controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Protocol: &protocol, Public: &public, Target: target.URL, TargetTls: &trust, Http: &controlv1.ProjectServiceHTTP{Limits: &controlv1.ProjectHTTPApplicationLimits{Concurrency: new(1)}}}}, Webhooks: map[string]controlv1.ProjectWebhook{}}
-	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "http-auth", controlv1.ApplyProjectConfigurationRequest{Deployment: group, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: configuration})
+	pair, publisher := pairedRuntime(t, f)
+	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "http-auth", controlv1.ApplyProjectConfigurationRequest{Deployment: group, Via: &pair.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": protocol}, TeamId: f.identity.teamID, Source: &testProjectSource, Configuration: configuration})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,8 +122,13 @@ func TestIntegrationServiceHTTPAuthentication(t *testing.T) {
 		t.Fatal("group HTTP did not use its managed endpoint", applied.Services)
 	}
 	serviceID := *applied.Services[0].ServiceId
-	// a group assignment is the only publisher grant for this service.
-	publisherMetrics := startServiceHTTPDeploymentPublisher(t, f, applied, "http-auth", group, target.Listener.Addr().String())
+	publisherMetrics := observability.New("publisher")
+	f.owner.cleanupResource(t, func() {
+		if err := publisherMetrics.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	serveAssignedPublisher(t, f, publisher, observability.WithMetrics(t.Context(), publisherMetrics))
 	var readyAt time.Time
 	if err := f.inspect.QueryRowContext(t.Context(), `SELECT ready_at FROM control.service_runs WHERE service_id=$1 AND state='ready'`, serviceID).Scan(&readyAt); err != nil {
 		t.Fatal(err)
@@ -469,7 +472,7 @@ func TestIntegrationServiceHTTPAuthentication(t *testing.T) {
 	binding := applied.Configuration.Services["api"]
 	binding.Public = new(false)
 	applied.Configuration.Services["api"] = binding
-	updated, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "http-auth", controlv1.ApplyProjectConfigurationRequest{Deployment: applied.Deployment, ServiceDeclarations: applied.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: applied.Revision, Configuration: applied.Configuration})
+	updated, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), "http-auth", controlv1.ApplyProjectConfigurationRequest{Deployment: applied.Deployment, Via: &pair.Name, ServiceDeclarations: applied.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: applied.Revision, Configuration: applied.Configuration})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +497,7 @@ func TestIntegrationServiceHTTPAuthentication(t *testing.T) {
 	}
 	binding.Public = new(true)
 	updated.Configuration.Services["api"] = binding
-	if _, err = f.identity.routes.ApplyProjectConfiguration(t.Context(), "http-auth", controlv1.ApplyProjectConfigurationRequest{Deployment: updated.Deployment, ServiceDeclarations: updated.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: updated.Revision, Configuration: updated.Configuration}); err != nil {
+	if _, err = f.identity.routes.ApplyProjectConfiguration(t.Context(), "http-auth", controlv1.ApplyProjectConfigurationRequest{Deployment: updated.Deployment, Via: &pair.Name, ServiceDeclarations: updated.ServiceDeclarations, TeamId: f.identity.teamID, Source: &testProjectSource, ExpectedRevision: updated.Revision, Configuration: updated.Configuration}); err != nil {
 		t.Fatal(err)
 	}
 	waitForHTTPRoutingMutation()
@@ -653,77 +656,4 @@ func serviceHTTPCurl(t *testing.T, f *privateSeparatedFixture, dial func(context
 func serviceHTTPTestTargetTrust(hostname, caPEM string) controlv1.ProjectTargetTLS {
 	digest := sha256.Sum256([]byte("tnl-target-tls/v1\x00" + hostname + "\x00" + caPEM))
 	return controlv1.ProjectTargetTLS{Hostname: hostname, CaPem: &caPEM, Digest: hex.EncodeToString(digest[:])}
-}
-
-func startServiceHTTPDeploymentPublisher(t *testing.T, f *privateSeparatedFixture, applied controlv1.AppliedProjectConfiguration, project, group, target string) *observability.Metrics {
-	t.Helper()
-	public, key, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	services := make([]string, 0, len(applied.Services))
-	for _, binding := range applied.Services {
-		services = append(services, binding.Service)
-	}
-	enrollment, err := f.identity.routes.CreateDeploymentPublisherEnrollment(t.Context(), f.identity.teamID, project, group, "http-enrollment", controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: services, MaxMembers: new(1), ExpiresIn: new(600)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := f.identity.routes.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.EnrollmentKey, public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := publisheridentity.NewDeployment(publisheridentity.NativeControl{Services: f.identity.routes, Runtime: f.identity.routes}, f.identity.routes, f.identity.authority, f.identity.routes.ControlURL(), member, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assignments, err := owner.Poll(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	assignment := assignments.Services[0]
-	if assignment.ServiceId != *applied.Services[0].ServiceId {
-		t.Fatal("group selected another service")
-	}
-	native, err := owner.Service(assignment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service, err := native.SavedService(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := authorityv1.PublisherEnrollmentResult{ClientId: member.PublisherIdentityId, KeyId: member.KeyId, TeamId: member.TeamId, GrantId: assignment.GrantId, Kind: authorityv1.Service, ServiceId: &service.Id}
-	quic, tcp := f.connectors()
-	metrics := observability.New("publisher")
-	t.Cleanup(func() {
-		if err := metrics.Shutdown(context.Background()); err != nil {
-			t.Error(err)
-		}
-	})
-	ctx, cancel := context.WithCancel(observability.WithMetrics(t.Context(), metrics))
-	ready, done := make(chan struct{}), make(chan error, 1)
-	go func() {
-		done <- publisherservice.Publish(ctx, publisherservice.RunConfig{Control: native, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: target, Metadata: publisheridentity.ServiceMetadata(service), HeartbeatInterval: 100 * time.Millisecond, Ready: func() error { close(ready); return nil }, RelayQUIC: quic, RelayWebSocket: tcp})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
-			}
-		case <-time.After(15 * time.Second):
-			t.Error("service HTTP publisher did not join")
-		}
-	})
-	select {
-	case <-ready:
-	case err := <-done:
-		done <- err
-		t.Fatal(err)
-	case <-time.After(15 * time.Second):
-		t.Fatal("service HTTP publisher not ready")
-	}
-	return metrics
 }

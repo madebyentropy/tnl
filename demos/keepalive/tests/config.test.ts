@@ -25,15 +25,14 @@ it("persists invocation logs and fetch traces without head-sampling the qualific
   });
 });
 
-it("uses only the production deployment and its exact donors", () => {
-  expect(Object.keys(config.deployments)).toEqual(["prod"]);
-  const deployment = config.deployments.prod;
-  const service = deployment.targets.production;
+it("uses only the production environment and its exact donors", () => {
+  expect(Object.keys(config.environments)).toEqual(["prod"]);
+  const environment = config.environments.prod;
+  const service = environment.services.production;
   const parent = fleet.parent;
-  expect(parent).toBe(`prod.${deployment.domain}`);
-  expect(service.publisherAliasParent).toBe(parent);
-  expect(service.certificateScope).toBe(parent);
-  expect(service.hostname).toBe(`site.${parent}`);
+  expect(parent).toBe(`publishers.${service.hostname}`);
+  expect(service.publisherAddresses).toBe(true);
+  expect(service.hostname).toBe(`site.prod.${environment.domain}`);
   const donor = `https://p-${"a".repeat(26)}.`;
   expect(hostOrigin(donor + parent, parent)).toBe(true);
   expect(hostOrigin(donor + "other.hosts.example.test", parent)).toBe(false);

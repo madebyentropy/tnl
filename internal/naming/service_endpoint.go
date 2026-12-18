@@ -7,6 +7,24 @@ import (
 	"strings"
 )
 
+// DatabaseConnectorHostname is a sibling covered by the same environment
+// wildcard. the numeric prefix cannot be an automatically named service.
+// an empty result means this endpoint cannot have a connector name.
+func DatabaseConnectorHostname(protocol, hostname string) string {
+	if protocol != "postgres" && protocol != "mysql" {
+		return ""
+	}
+	label, _, ok := strings.Cut(hostname, ".")
+	if !ok || !ValidServiceName(label) {
+		return ""
+	}
+	candidate := "127-" + hostname
+	if canonical, err := CanonicalizeHostname(candidate); err != nil || canonical != candidate {
+		return ""
+	}
+	return candidate
+}
+
 // ProjectDNSLabel is the readable source label captured when a project first
 // claims a managed namespace. checkout paths and branches are not identities.
 func ProjectDNSLabel(repository, directory string) string {

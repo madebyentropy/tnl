@@ -60,19 +60,17 @@ func TestGeneratedDeclarationsTypecheckSourceUnionsAndStaticShape(t *testing.T) 
 			configuration := config.Project{}
 			source := `import { defineConfig } from "@madebyentropy/tnl/config";
 export default defineConfig(({worktree}) => ({
-  services: {
-    web: {},
-    api: {},
-    db: worktree.label.id ? {protocol: "postgres"} : {protocol: "mysql"},
-    ...(worktree.label.id ? {worker: {protocol: "tcp" as const}} : {}),
-  },
-  deployments: {
-    local: {targets: {web: {public: true, http: {paths: {"/api": "api"}}}, api: {}}},
-    production: {targets: {db: {address: "db:5432"}}},
+  environments: {
+    local: {services: {
+      web: {http: {app:true, paths: {"/api": "api"}}, public: true},
+      api: {http: {app:true}},
+      ...(worktree.label.checkout ? {worker:{tcp: 8080}} : {}),
+    }},
+    production: {via:"office", services:{db:{postgres:"db:5432"}}},
   },
   aliases: { review: { service: "web" } },
   webhooks: { stripe: { service: "web", path: "/hooks/stripe", provider: "stripe", methods: ["POST"] } },
-  workloads: { deploy: { deployment: "production", github: { workflow: ".github/workflows/deploy.yml", branch: "main", events: ["push"] }, services: ["db"] } },
+  workloads: { deploy: { environment: "production", github: { workflow: ".github/workflows/deploy.yml", branch: "main", events: ["push"] }, services: ["db"] } }
 }));`
 			usage := `import { connect, deployment, tnl } from "@madebyentropy/tnl/node";
 tnl.services.db.protocol satisfies "postgres" | "mysql";
@@ -99,16 +97,38 @@ tnl.services.worker.protocol;
 `
 			if format == "yaml" {
 				path = filepath.Join(root, "tnl.yml")
-				protocol := "postgres"
 				address := config.Target("db.internal:5432")
-				configuration.Services = map[string]config.ServiceDeclaration{"db": {Protocol: &protocol}, "api": {}, "web": {}}
-				configuration.Deployments = map[string]config.Deployment{"local": {Targets: map[string]config.DeploymentBinding{
-					"db": {ServiceTarget: config.ServiceTarget{Address: &address}}, "api": {}, "web": {Public: new(true), HTTP: &config.HTTPService{Paths: map[string]config.PathMount{"/api": {Service: "api"}}}},
+				configuration.Environments = map[string]config.Environment{"local": {Services: map[string]config.Binding{
+					"db":  {Postgres: &config.ProtocolTarget{Address: &address}},
+					"api": {HTTP: &config.ProtocolTarget{App: new(true)}},
+					"web": {Public: new(true), HTTP: &config.ProtocolTarget{App: new(true), HTTPService: &config.HTTPService{Paths: map[string]config.PathMount{"/api": {Service: "api"}}}}},
 				}}}
+				configuration.Environments["production"] = config.Environment{Via: new("office"), Services: map[string]config.Binding{
+					"db": {Postgres: &config.ProtocolTarget{Address: &address}},
+				}}
 				if err := config.ValidateProject(configuration); err != nil {
 					t.Fatal(err)
 				}
-				usage = `import { tnl } from "@madebyentropy/tnl/node";
+				usage = `import { tnl, connect, client } from "@madebyentropy/tnl/node";
+import { environment } from "./.tnl/generated/environment.js";
+const prod = environment("production");
+const options = { publisher: "p-abcdefghijkl" };
+(await connect(prod, "db", options)).ssl.servername satisfies string;
+const get = client(prod, "db", {create: db => db.port, close() {}}, options);
+(await get()) satisfies number;
+// @ts-expect-error web is only configured locally.
+connect(prod, "web");
+// @ts-expect-error unknown environment.
+environment("other");
+const local = environment("local");
+(await connect(local, "db")).ssl satisfies false | object;
+import { environment as unbound } from "./.tnl/generated/unbound.js";
+(await connect(unbound("local"), "db")).ssl satisfies false | object;
+(await connect(unbound("production", { project: "team/project" }), "db")).ssl.servername satisfies string;
+// @ts-expect-error a remote environment needs an explicit project here.
+unbound("production");
+// @ts-expect-error a possibly remote selection needs a project, too.
+unbound(Math.random() ? "local" : "production");
 tnl.services.db.protocol satisfies "postgres";
 tnl.services.web.paths["/api"].service satisfies "api";
 // @ts-expect-error no HTTP URL on database metadata.
@@ -116,9 +136,19 @@ tnl.services.db.url;
 // @ts-expect-error no unknown service.
 tnl.services.unknown;
 `
+				protocols, err := configuration.ServiceProtocols()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, "environment.ts"), environmentFacade(configuration, protocols, "team/project"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, "unbound.ts"), environmentFacade(configuration, protocols, ""), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if format == "dynamic" {
-				source = `export default {services: {} as Record<string, {protocol: "http"}>};`
+				source = `export default {environments:{local:{services: {} as Record<string, {http: number}>}}};`
 				usage = ""
 			}
 			declarations, err := Declarations(configuration, path, directory)

@@ -10,13 +10,12 @@
   "holdMinutes": 5,
   "startIntervalSeconds": 3,
   "audienceRampSeconds": 600,
-  "cli": "/path/to/tnl",
+  "controlTokenFile": "/private/control-token",
   "controlURL": "https://control.tnl.dev",
   "serviceID": "svc_REPLACE",
-  "deploymentID": "dpl_REPLACE",
-  "projectKey": "REPLACE",
+  "integrationID": "int_REPLACE",
+  "environmentID": "dpl_REPLACE",
   "teamID": "tm_REPLACE",
   "seedProfile": "/path/to/existing/seed/profile",
-  "seedPublisherID": "pub_REPLACE",
   "certificateFingerprint": "REPLACE_WITH_EXISTING_CERTIFICATE_SHA256"
 }

@@ -117,6 +117,12 @@ func newManagedPrepared(preparation controlv1.ServiceRunPreparation, approved co
 		prepared.httpCacheSettings.MaxEntries = new(entries)
 	}
 	prepared.runHostname = runHostname
+	// only an approved wildcard for the service's own parent can cover
+	// the extra name. exact certificates never acquire sibling authority.
+	if alias := naming.DatabaseConnectorHostname(string(approved.Protocol), preparation.Hostname); alias != "" &&
+		len(plan.Identifiers) == 1 && certificateidentity.Covers(plan.Identifiers, alias) {
+		prepared.connectorHostname = alias
+	}
 	prepared.managedTargetSecurity = targetSecurity(approved.TargetSecurity)
 	prepared.visitorTLS = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return prepared.currentCertificate() }}
 	if preparation.RequirePostQuantum {

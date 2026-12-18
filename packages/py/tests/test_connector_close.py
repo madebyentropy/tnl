@@ -92,6 +92,8 @@ def test_known_owner_is_retained_if_opening_its_ipc_client_fails(
     closed: list[str] = []
 
     class IPC:
+        publisher = None
+
         def __init__(self, path: str) -> None:
             raise failure
 

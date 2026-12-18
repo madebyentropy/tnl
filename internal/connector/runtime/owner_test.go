@@ -18,16 +18,18 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/client/project/meta"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
 
 type fixtureBackend struct {
-	startError error
-	closed     atomic.Bool
-	credential atomic.Int32
-	failed     chan error
-	deadline   time.Time
-	started    chan struct{}
-	finished   chan struct{}
+	startError          error
+	closed              atomic.Bool
+	credential          atomic.Int32
+	failed              chan error
+	deadline            time.Time
+	started             chan struct{}
+	finished            chan struct{}
+	preparationDeadline time.Time
 }
 
 func (b *fixtureBackend) Start(context.Context) (meta.PublicMetadata, time.Time, error) {
@@ -47,6 +49,7 @@ func (b *fixtureBackend) SnapshotFor(name, assertion string) (Prepared, error) {
 }
 func (b *fixtureBackend) Connect(ctx context.Context, name string) (Connection, error) {
 	if b.started != nil {
+		b.preparationDeadline, _ = ctx.Deadline()
 		close(b.started)
 		<-ctx.Done()
 		close(b.finished)
@@ -168,8 +171,12 @@ func TestConnectionPreparedReadDoesNotWaitForSiblingNetwork(t *testing.T) {
 	}
 	request := Request{Schema: 1, Directory: scope.Directory, ConfigDigest: scope.ConfigDigest, Service: "sibling"}
 	stalled := make(chan error, 1)
+	start := time.Now()
 	go func() { stalled <- Call(ctx, status.ConnectionHandle, "prepare", request, new(Prepared)) }()
 	<-b.started
+	if b.preparationDeadline.Before(start.Add(trafficlimits.ActivationTimeout)) || b.preparationDeadline.After(time.Now().Add(trafficlimits.ActivationTimeout)) {
+		t.Fatal("owner did not allow exactly one activation window", b.preparationDeadline.Sub(start))
+	}
 	request.Service = "database"
 	bounded, stop := context.WithTimeout(t.Context(), time.Second)
 	defer stop()

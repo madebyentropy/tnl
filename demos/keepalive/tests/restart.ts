@@ -159,7 +159,8 @@ export async function verifyRestart(options: {
   try {
     const second = await join(reopened, 2);
     assert.notEqual(second.host.runID, original.host.runID);
-    assert.equal(second.host.publisherID, original.host.publisherID);
+    assert.notEqual(second.host.publisherID, original.host.publisherID);
+    assert.notEqual(second.host.origin, original.host.origin);
     assert.equal(second.certificate.fingerprint, original.certificate.fingerprint);
     const volunteer = await options.openVolunteer();
     try {

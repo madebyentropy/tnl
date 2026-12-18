@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"reflect"
@@ -12,7 +11,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 type mixedAuditReport struct {
@@ -96,7 +94,7 @@ func (a *mixedPublisherActivity) awaitReport(ctx context.Context) error {
 	}
 }
 
-func reportMixedAudits(t *testing.T, d *Database, activities [][]*mixedPublisherActivity, workflows []mixedWorkflowResult, members []DeploymentPublisherIdentity, team string) {
+func reportMixedAudits(t *testing.T, d *Database, activities [][]*mixedPublisherActivity, workflows []mixedWorkflowResult, members []IntegrationPublisher, team string) {
 	t.Helper()
 	var calls []mixedWorkflowResult
 	var offered, accepted, duplicates, uncertain, overlap int
@@ -112,7 +110,7 @@ func reportMixedAudits(t *testing.T, d *Database, activities [][]*mixedPublisher
 					if sibling == publisher {
 						continue
 					}
-					start := workflow.stages["enrollment-create"]
+					start := workflow.stages["register"]
 					if stage.attempted && start.attempted && stage.started.Before(start.started.Add(start.elapsed)) &&
 						start.started.Before(stage.started.Add(stage.elapsed)) {
 						overlap++
@@ -131,13 +129,13 @@ func reportMixedAudits(t *testing.T, d *Database, activities [][]*mixedPublisher
 					continue
 				}
 				ctx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
-				verifyMixedAuditReport(t, ctx, d, report.batch, team, members[publisher].PublisherIdentityID, &previous)
+				verifyMixedAuditReport(t, ctx, d, report.batch, team, members[publisher].ID, &previous)
 				stop()
 			}
 		}
 	}
 	logMixedStage(t, "continuous-audit", summarizeMixedStage(calls, "audit"))
-	t.Logf("audit_events_offered=%d accepted=%d duplicates=%d uncertain=%d reports_overlapping_new_enrollment=%d",
+	t.Logf("audit_events_offered=%d accepted=%d duplicates=%d uncertain=%d reports_overlapping_registration=%d",
 		offered, accepted, duplicates, uncertain, overlap)
 	if len(calls) == 0 {
 		t.Error("reporting workload completed without an audit attempt")
@@ -174,8 +172,8 @@ func verifyMixedAuditReport(t *testing.T, ctx context.Context, d *Database, batc
 }
 
 // history uses the real lifecycle outside the measured traffic window. keep the
-// closed runs, memberships, keys, and enrollment records; revoke all live grants.
-func seedMixedPublisherHistory(t *testing.T, d *Database, scope DeploymentScope, selector, service string, count int) {
+// closed runs, registrations and keys; revoke all live grants.
+func seedMixedPublisherHistory(t *testing.T, d *Database, host publicationHost, r ApplyProjectConfigurationRequest, service string, count int) {
 	t.Helper()
 	if count == 0 {
 		return
@@ -186,35 +184,8 @@ func seedMixedPublisherHistory(t *testing.T, d *Database, scope DeploymentScope,
 	}
 	for index := range count {
 		now := time.Now()
-		enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), CreateDeploymentPublisherEnrollmentRequest{
-			DeploymentScope: scope, Selector: selector, Services: []string{"web"},
-			IdempotencyKey: fmt.Sprintf("history-%d", index), MaxMembers: 1, Lifetime: time.Hour, Now: now,
-		})
-		if err != nil {
-			t.Fatal("create historical enrollment", index, err)
-		}
-		public, private, err := publisherproof.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		member, err := d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, now)
-		if err != nil {
-			t.Fatal("redeem historical enrollment", index, err)
-		}
-		var grant string
-		if err := d.pool.QueryRow(t.Context(), `SELECT grant_id FROM control.deployment_publisher_service_grants
-			WHERE publisher_identity_id=$1 AND team_id=$2 AND project_key=$3 AND service='web'`,
-			member.PublisherIdentityID, scope.TeamID, scope.ProjectKey).Scan(&grant); err != nil {
-			t.Fatal(err)
-		}
-		assertion, err := publisherproof.Sign(member.PublisherIdentityID, member.KeyID, grant, publisherTestAudience, private, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		access, err := d.ExchangePublisherAssertion(t.Context(), member.PublisherIdentityID, grant, publisherTestAudience, assertion, "", now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		r.Now = now
+		access := host.access(t, d, r, false)
 		prepared, err := d.PrepareServiceRun(t.Context(), service, access.PublisherIdentity, fmt.Sprintf("history-%d", index), now,
 			ServiceRunRequest{Metadata: ServiceMetadata{Protocol: "http", PublisherPool: true, TrustRevision: trust}})
 		if err != nil {
@@ -227,7 +198,7 @@ func seedMixedPublisherHistory(t *testing.T, d *Database, scope DeploymentScope,
 		if err := d.CloseServiceRun(t.Context(), service, run.RunID, run.Token, now); err != nil {
 			t.Fatal("close historical run", index, err)
 		}
-		if err := d.RevokeDeploymentPublisher(t.Context(), scope, selector, member.PublisherIdentityID, now); err != nil {
+		if err := d.RevokePublisherIdentity(t.Context(), r.TeamID, access.ID, r.ActorID, now); err != nil {
 			t.Fatal("revoke historical publisher", index, err)
 		}
 	}

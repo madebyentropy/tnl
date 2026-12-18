@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 )
@@ -91,13 +92,27 @@ func (d *Database) configureServiceRunAliasParent(ctx context.Context, tx pgx.Tx
 	if err != nil || parent == "" {
 		return err
 	}
+	if config.ValidPublisherCertificateScope(row.CertificateHostname, parent, row.CertificateScope) {
+		return requirePublisherAliasWildcardBinding(ctx, tx, service, parent, now)
+	}
 	return queuePublisherAliasWildcard(ctx, tx, service, parent, now)
 }
 
 // the service lock serializes allocation and replacement for each publisher.
 func servicePublisherHostname(ctx context.Context, tx pgx.Tx, service controlstatedb.ControlService, publisher string) (string, error) {
+	var display string
+	err := tx.QueryRow(ctx, `SELECT display_id FROM control.integration_publishers WHERE publisher_identity_id=$1`, publisher).Scan(&display)
+	if err == nil {
+		if !config.ValidPublisherCertificateScope(service.CertificateHostname, service.RunAliasParent, service.CertificateScope) || !naming.ValidPublisherDisplayID(display) {
+			return "", ErrServiceAccess
+		}
+		return display + "." + service.RunAliasParent, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
 	var hostname string
-	err := tx.QueryRow(ctx, `SELECT hostname FROM control.service_endpoints
+	err = tx.QueryRow(ctx, `SELECT hostname FROM control.service_endpoints
 	    WHERE service_id=$1 AND publisher_identity_id=$2 AND publisher_alias_parent=$3`,
 		service.ID, publisher, service.RunAliasParent).Scan(&hostname)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -137,10 +152,7 @@ func bindServicePublisherAlias(ctx context.Context, tx pgx.Tx, service controlst
 	    RETURNING alias.wildcard_dns`,
 		service.ID, run, hostname, publisher, service.RunAliasParent, now, service.CertificateHostname).Scan(&wildcard)
 	if err == nil {
-		if wildcard {
-			return requirePublisherAliasWildcardBinding(ctx, tx, service.ID, service.RunAliasParent, now)
-		}
-		return nil
+		return checkPublisherAliasBinding(ctx, tx, service, wildcard, now)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -189,8 +201,15 @@ func bindServicePublisherAlias(ctx context.Context, tx pgx.Tx, service controlst
 	if err != nil {
 		return projectConstraintError(publisherLookupError(err, ErrServiceConflict))
 	}
+	return checkPublisherAliasBinding(ctx, tx, service, wildcard, now)
+}
+
+func checkPublisherAliasBinding(ctx context.Context, tx pgx.Tx, service controlstatedb.ControlService, wildcard bool, now time.Time) error {
 	if wildcard {
 		return requirePublisherAliasWildcardBinding(ctx, tx, service.ID, service.RunAliasParent, now)
+	}
+	if config.ValidPublisherCertificateScope(service.CertificateHostname, service.RunAliasParent, service.CertificateScope) {
+		return ErrPublisherAliasWildcardBinding
 	}
 	return nil
 }

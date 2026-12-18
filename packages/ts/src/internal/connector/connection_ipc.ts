@@ -4,6 +4,7 @@ import { Agent, request } from "node:http";
 import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { TnlError } from "../../errors.js";
+import { activationReplyTimeout } from "./cancellation.js";
 import { connectionHandleSchema } from "./contract.js";
 import { operation, traceHeaders } from "../tracing.js";
 import type { SelectionOptions, WorkloadRequest } from "./workload/contract.js";
@@ -11,12 +12,14 @@ import type { PathSelection } from "../path_selection.js";
 
 export interface OwnerIPC {
   readonly expiresAt: number;
+  readonly publisher?: string;
   prepare(
     service: string,
     assertion?: string,
     selection?: SelectionOptions,
     expected?: ProjectDeploymentSelection,
     pathSelection?: PathSelection,
+    publisher?: string,
   ): Promise<unknown>;
   workload(service: string, request: WorkloadRequest): Promise<unknown>;
   close(reason?: TnlError): void;
@@ -203,7 +206,10 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
                 });
               },
             );
-            const timer = setTimeout(() => req.destroy(new Error("owner IPC deadline")), 35_000);
+            const timer = setTimeout(
+              () => req.destroy(new Error("owner IPC deadline")),
+              operationName === "sdk-workload" ? 35_000 : activationReplyTimeout,
+            );
             req.once("close", () => clearTimeout(timer));
             req.once("error", () =>
               reject(closed ? closeReason : new TnlError("sdk.connection_unavailable")),
@@ -218,6 +224,7 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
       });
     };
     return Object.freeze({
+      ...(handle.publisher === undefined ? {} : { publisher: handle.publisher }),
       get expiresAt() {
         return expires;
       },
@@ -227,12 +234,17 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
         selection?: SelectionOptions,
         expected?: ProjectDeploymentSelection,
         pathSelection?: PathSelection,
+        publisher?: string,
       ) =>
         send(
           selection === undefined ? "prepare" : "sdk-prepare",
           service,
           assertion,
-          pathSelection === undefined ? selection : { ...selection, path_selection: pathSelection },
+          {
+            ...selection,
+            ...(pathSelection === undefined ? {} : { path_selection: pathSelection }),
+            ...(publisher === undefined ? {} : { publisher }),
+          },
           expected,
         ),
       workload: (service: string, request: WorkloadRequest) =>

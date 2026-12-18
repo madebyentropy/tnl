@@ -16,7 +16,6 @@ import (
 type DeploymentManagementRequest struct {
 	Operation      string          `json:"operation"`
 	Deployment     string          `json:"deployment,omitempty"`
-	Publisher      string          `json:"publisher,omitempty"`
 	IdempotencyKey string          `json:"idempotency_key,omitempty"`
 	IfMatch        string          `json:"if_match,omitempty"`
 	After          string          `json:"after,omitempty"`
@@ -88,18 +87,6 @@ func (c *Client) ManageDeployment(ctx context.Context, team, project string, r D
 		deployment = &value
 	case "deployments.delete":
 		err = c.DeleteDeployment(ctx, team, project, r.Deployment, revision)
-	case "publishers.create_enrollment":
-		var body controlv1.CreateDeploymentPublisherEnrollmentRequest
-		if jsonv2.Unmarshal(r.Body, &body, jsonv2.RejectUnknownMembers(true)) != nil || r.IdempotencyKey == "" {
-			return result, ErrDeploymentManagementRequest
-		}
-		result.Data, err = c.CreateDeploymentPublisherEnrollment(ctx, team, project, r.Deployment, r.IdempotencyKey, body)
-	case "publishers.list":
-		result.Data, err = c.ListDeploymentPublishers(ctx, team, project, r.Deployment, r.After, r.Limit)
-	case "publishers.get":
-		result.Data, err = c.GetDeploymentPublisher(ctx, team, project, r.Deployment, r.Publisher)
-	case "publishers.revoke":
-		err = c.RevokeDeploymentPublisher(ctx, team, project, r.Deployment, r.Publisher)
 	default:
 		return result, ErrDeploymentManagementRequest
 	}

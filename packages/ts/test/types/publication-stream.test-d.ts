@@ -1,4 +1,10 @@
-import { deployment, publish, response, type Publication } from "@madebyentropy/tnl/browser";
+import {
+  environment,
+  publish,
+  publisher as browserPublisher,
+  response,
+  type Publication,
+} from "@madebyentropy/tnl/browser";
 import {
   publisher,
   publish as publishWorker,
@@ -6,31 +12,37 @@ import {
 } from "@madebyentropy/tnl/cloudflare";
 import { expectTypeOf, test } from "vitest";
 
-test("browser publications retain the existing handle and exact HTTP service names", async () => {
-  const selectedDeployment = deployment("production", {
+test("browser publication requires an authorized publisher and a named app", async () => {
+  const connector = environment("production", {
     project: "acme/shop",
     token: "private",
     services: { web: { protocol: "http" }, database: { protocol: "postgres" } },
   });
   const handler = (request: Request) => response(request.url);
-  expectTypeOf(await publish(selectedDeployment, "web", handler)).toEqualTypeOf<Publication>();
-  expectTypeOf(
-    await publish(selectedDeployment, handler, {
-      access: "anonymous",
-      limits: { concurrency: 3 },
-    }),
-  ).toEqualTypeOf<Publication>();
-  // @ts-expect-error a fetch handler cannot publish a postgres declaration.
-  publish(selectedDeployment, "database", handler);
-  // @ts-expect-error service facts still constrain named publication selections.
-  publish(selectedDeployment, "missing", handler);
-  // @ts-expect-error a temporary visitor policy cannot replace a named policy.
-  publish(selectedDeployment, "web", handler, { access: "anonymous" });
-  await selectedDeployment.close();
+  const owner = await browserPublisher({
+    project: "acme/shop",
+    environment: "production",
+    controlUrl: "https://control.example.test",
+    reference: `setup_${"A".repeat(22)}`,
+    authorize: async () => "evidence",
+  });
+  expectTypeOf(await publish(owner, "web", handler)).toEqualTypeOf<Publication>();
+  // @ts-expect-error a declared HTTP connector cannot publish.
+  publish(connector, "web", handler);
+  // @ts-expect-error a connector cannot allocate a temporary URL.
+  publish(connector, handler);
+  // @ts-expect-error a paired publisher needs a named app.
+  publish(owner, handler);
+  // @ts-expect-error a named app retains its saved policy.
+  publish(owner, "web", handler, { access: "anonymous" });
+  await owner.close();
+  await connector.close();
 });
 
 test("worker publication selects a named target without a custom runtime factory", async () => {
-  const owner = await publisher({ exports: {} }, { enrollment: () => "enrollment" });
+  const owner = await publisher({ exports: {} });
+  // @ts-expect-error requests cannot supply credentials to the durable object.
+  publisher({ exports: {} }, { enrollment: () => "enrollment" });
   expectTypeOf(await publishWorker(owner, "web")).toEqualTypeOf<WorkerPublication>();
   expectTypeOf(
     await publishWorker(owner, "admin", { entrypoint: "Admin" }),

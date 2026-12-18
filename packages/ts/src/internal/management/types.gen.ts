@@ -19,9 +19,9 @@ export type IntegrationSpec = {
    */
   provider: "aws" | "host";
   /**
-   * Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+   * Use ecs for AWS Fargate or host for a self-managed host.
    */
-  compute: "microvm" | "ecs" | "host";
+  compute: "ecs" | "host";
   /**
    * AWS account that owns the infrastructure. Required for AWS. Omit for a host.
    */
@@ -52,6 +52,10 @@ export type Integration = {
    */
   paired: boolean;
   /**
+   * The approved CloudFormation stack ARN for a paired AWS integration. Use this exact stack to inspect configuration, even after an integration rename. Omitted for hosts and pending installations.
+   */
+  resource_id?: string;
+  /**
    * Whether the caller's current membership can assign this integration when pushing an environment.
    */
   can_use: boolean;
@@ -74,6 +78,48 @@ export type IntegrationPage = {
 };
 
 /**
+ * Integration publishers
+ *
+ * Up to 100 current publisher processes in display ID order.
+ */
+export type IntegrationPublisherPage = {
+  /**
+   * One observation per publisher process, across all assigned projects.
+   */
+  publishers: Array<IntegrationPublisherObservation>;
+  /**
+   * Pass this value unchanged to read the next page. Omitted on the last page.
+   */
+  next_cursor?: string;
+};
+
+/**
+ * Publisher process
+ *
+ * The most recent state known to control for a publisher with a current lease.
+ */
+export type IntegrationPublisherObservation = {
+  /**
+   * Display ID of this process. Use it to select this publisher for a connection.
+   */
+  publisher: string;
+  /**
+   * `idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
+   *
+   * `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+   */
+  state: "idle" | "preparing" | "ready" | "draining" | "unavailable";
+  /**
+   * Number of assigned targets across environments. For an app publisher, count only the services this process has started and not yet closed.
+   */
+  services: number;
+  /**
+   * Number of ready publisher connections to current relays, excluding visitor streams.
+   */
+  connections: number;
+};
+
+/**
  * Verified installation
  *
  * Infrastructure details verified by control for a team administrator to review before approval.
@@ -93,15 +139,19 @@ export type IntegrationSetup = {
    */
   runtime_identity: string;
   /**
-   * The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.
+   * The customer-owned Lambda function approved for this AWS installation. Its identity stays the same when capacity settings change.
    */
   launcher_arn?: string;
+  /**
+   * Whether visitors can start a publisher from zero. Present for AWS installations.
+   */
+  on_demand?: boolean;
   /**
    * Approval must finish before this time. After expiry the installation must verify again.
    */
   approve_before: string;
   /**
-   * AWS ECS service or MicroVM image ARN. Omitted for a host.
+   * AWS ECS service ARN. Omitted for a host.
    */
   compute_resource?: string;
   /**
@@ -126,145 +176,6 @@ export type DeploymentTargetTls = {
    * The hostname to verify in the target's TLS certificate. Omit to use the address's hostname.
    */
   hostname?: string;
-};
-
-/**
- * Create Deployment Publisher Enrollment Request
- *
- * The services, enrollment capacity, and lifetime approved for new publishers.
- */
-export type CreateDeploymentPublisherEnrollmentRequest = {
-  /**
-   * Existing services to approve. Control saves their IDs and protocols. Later name reuse, new services, or protocol changes do not expand the enrollment.
-   */
-  services: Array<string>;
-  /**
-   * Maximum number of publishers that may redeem this enrollment.
-   */
-  max_members?: number;
-  /**
-   * Requested or returned lifetime in seconds.
-   */
-  expires_in?: number;
-};
-
-/**
- * Deployment Publisher Enrollment
- *
- * The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
- */
-export type DeploymentPublisherEnrollment = {
-  /**
-   * The ID of the approved publisher enrollment.
-   */
-  enrollment_id: string;
-  /**
-   * Private secret used to enroll a publisher signing key.
-   */
-  enrollment_key: string;
-  /**
-   * The stable ID of the deployment.
-   */
-  deployment_id: string;
-  /**
-   * The time after which this value or permission is no longer valid.
-   */
-  expires_at: string;
-  /**
-   * Maximum number of publishers that may redeem this enrollment.
-   */
-  max_members: number;
-  /**
-   * The services included in this request or response.
-   */
-  services: {
-    [key: string]: ServiceProtocol;
-  };
-};
-
-/**
- * Deployment Publisher
- *
- * A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
- *
- * Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
- */
-export type DeploymentPublisher = {
-  /**
-   * The stable ID of the team.
-   */
-  team_id: string;
-  /**
-   * The portable project key derived from its Git origin and configuration path.
-   */
-  project_key: string;
-  /**
-   * The stable ID of the deployment.
-   */
-  deployment_id: string;
-  /**
-   * The deployment's current configuration key.
-   */
-  deployment_name: string;
-  /**
-   * The enrolled publisher identity ID.
-   */
-  publisher_identity_id: string;
-  /**
-   * The identifier of the signing or verification key.
-   */
-  key_id: string;
-  /**
-   * The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-   */
-  observed_revision: string;
-  /**
-   * The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-   */
-  current_revision: string;
-  /**
-   * When this publisher configuration snapshot was recorded.
-   */
-  snapshot_at: string;
-  /**
-   * When the publisher last confirmed its installed configuration.
-   */
-  acknowledged_at?: string;
-  /**
-   * Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
-   */
-  healthy: boolean;
-  /**
-   * When the current lease expires unless it is renewed.
-   */
-  lease_expires_at?: string;
-  runtime?: PublisherRuntimeStatus;
-  /**
-   * Captured service/protocol approval, not a claim of current reachability. Services added later are not approved.
-   */
-  services: {
-    [key: string]: ServiceProtocol;
-  };
-  /**
-   * When this credential or grant was revoked. Omitted if it has not been revoked.
-   */
-  revoked_at?: string;
-};
-
-/**
- * Deployment Publisher Page
- *
- * A page of publishers belonging to a deployment.
- */
-export type DeploymentPublisherPage = {
-  /**
-   * Publishers included in this page.
-   */
-  publishers: Array<DeploymentPublisher>;
-  /**
-   * Pass this value as the cursor for the next page. Omitted when there are no more results.
-   */
-  next_cursor?: string;
 };
 
 /**
@@ -312,7 +223,7 @@ export type DeploymentTargetStatus = {
 /**
  * Create Deployment Request
  *
- * A deployment name and targets for existing project service declarations.
+ * A deployment name and targets for existing project service declarations. Creation saves an unassigned environment. Push the environment with `via` to assign infrastructure.
  */
 export type CreateDeploymentRequest = {
   /**
@@ -355,6 +266,10 @@ export type DeploymentService = {
  * A saved deployment with its target settings and service bindings.
  */
 export type Deployment = {
+  /**
+   * Current integration name for this environment. Omitted when unassigned.
+   */
+  via?: string;
   /**
    * The stable identifier of this record. Treat it as opaque.
    */
@@ -428,132 +343,6 @@ export type ProjectTargetDiscovery = {
    * Select the database writer or reader endpoint.
    */
   endpoint?: "writer" | "reader";
-};
-
-/**
- * Publisher Deployment Report
- *
- * Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
- *
- * Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
- */
-export type PublisherDeploymentReport = {
-  /**
-   * The stable ID of the deployment.
-   */
-  deployment_id: string;
-  /**
-   * A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.
-   */
-  provider: string;
-  /**
-   * The publisher-reported stable key for this deployment replica.
-   */
-  replica_key: string;
-  /**
-   * The cloud instance identifier reported by the publisher.
-   */
-  instance: string;
-  /**
-   * Reported digest-pinned image reference, without a tag, scheme or credentials. Control does not inspect the running image.
-   */
-  image: string;
-  /**
-   * The software version reported by the publisher.
-   */
-  software_version: string;
-  /**
-   * The deployment template version reported by the publisher.
-   */
-  template_version: string;
-  /**
-   * SHA-256 digest of the deployment template reported by the publisher.
-   */
-  template_sha256: string;
-};
-
-/**
- * Publisher Deployment Observation
- *
- * A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
- */
-export type PublisherDeploymentObservation = {
-  report: PublisherDeploymentReport;
-  /**
-   * The stable ID of the deployment.
-   */
-  deployment_id: string;
-  /**
-   * These details are reported by the publisher, not verified against cloud state.
-   */
-  evidence: "publisher_reported";
-  /**
-   * When control first received this observation.
-   */
-  first_observed_at: string;
-  /**
-   * When the server observed this state.
-   */
-  observed_at: string;
-};
-
-/**
- * Publisher Runtime Status
- *
- * The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
- *
- * This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
- */
-export type PublisherRuntimeStatus = {
-  /**
-   * The enrolled publisher identity ID.
-   */
-  publisher_identity_id: string;
-  /**
-   * The stable ID of the team.
-   */
-  team_id: string;
-  /**
-   * A unique ID for this start of the publisher process.
-   */
-  process_run_id: string;
-  /**
-   * The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-   */
-  epoch: string;
-  /**
-   * The process state was observed by control.
-   */
-  evidence: "control_observed";
-  /**
-   * The IP address family observed for this publisher process.
-   */
-  address_family: "ipv4" | "ipv6" | "unknown";
-  /**
-   * When this process or publication started.
-   */
-  started_at: string;
-  /**
-   * When the server observed this state.
-   */
-  observed_at: string;
-  /**
-   * When control most recently heard from this publisher process.
-   */
-  last_seen_at: string;
-  /**
-   * When the current lease expires unless it is renewed.
-   */
-  lease_expires_at: string;
-  /**
-   * When the publisher explicitly stopped this process run.
-   */
-  stopped_at?: string;
-  /**
-   * Whether the process lease is still live. This does not prove target reachability.
-   */
-  active: boolean;
-  deployment?: PublisherDeploymentObservation;
 };
 
 /**
@@ -730,42 +519,6 @@ export type GetIntegrationSetupResponses = {
 export type GetIntegrationSetupResponse =
   GetIntegrationSetupResponses[keyof GetIntegrationSetupResponses];
 
-export type ApproveIntegrationData = {
-  body?: never;
-  path: {
-    /**
-     * The nonsecret reference of the verified installation.
-     */
-    reference: string;
-  };
-  query: {
-    /**
-     * The stable ID of the team.
-     */
-    team_id: ResourceId;
-  };
-  url: "/v1/integration-setups/{reference}";
-};
-
-export type ApproveIntegrationErrors = {
-  /**
-   * Request failed
-   */
-  default: Problem;
-};
-
-export type ApproveIntegrationError = ApproveIntegrationErrors[keyof ApproveIntegrationErrors];
-
-export type ApproveIntegrationResponses = {
-  /**
-   * Paired integration
-   */
-  200: Integration;
-};
-
-export type ApproveIntegrationResponse =
-  ApproveIntegrationResponses[keyof ApproveIntegrationResponses];
-
 export type ListIntegrationsData = {
   body?: never;
   path?: never;
@@ -910,6 +663,47 @@ export type RenameIntegrationResponses = {
 
 export type RenameIntegrationResponse =
   RenameIntegrationResponses[keyof RenameIntegrationResponses];
+
+export type ListIntegrationPublishersData = {
+  body?: never;
+  path: {
+    /**
+     * The stable ID returned when the integration was created.
+     */
+    integration_id: string;
+  };
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+    /**
+     * Omit for the first page. Pass the previous page's `next_cursor` unchanged for the same team, integration and caller.
+     */
+    cursor?: string;
+  };
+  url: "/v1/integrations/{integration_id}/publishers";
+};
+
+export type ListIntegrationPublishersErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type ListIntegrationPublishersError =
+  ListIntegrationPublishersErrors[keyof ListIntegrationPublishersErrors];
+
+export type ListIntegrationPublishersResponses = {
+  /**
+   * Current publisher processes, including publishers waiting for assignments.
+   */
+  200: IntegrationPublisherPage;
+};
+
+export type ListIntegrationPublishersResponse =
+  ListIntegrationPublishersResponses[keyof ListIntegrationPublishersResponses];
 
 export type SetIntegrationUseData = {
   /**
@@ -1171,189 +965,3 @@ export type UpdateDeploymentResponses = {
 };
 
 export type UpdateDeploymentResponse = UpdateDeploymentResponses[keyof UpdateDeploymentResponses];
-
-export type CreateDeploymentPublisherEnrollmentData = {
-  body: CreateDeploymentPublisherEnrollmentRequest;
-  headers: {
-    /**
-     * A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
-     */
-    "Idempotency-Key": string;
-  };
-  path: {
-    /**
-     * The portable project key derived from its Git origin and configuration path.
-     */
-    project_key: string;
-    /**
-     * Deployment name or ID within the selected project.
-     */
-    deployment: string;
-  };
-  query: {
-    /**
-     * The stable ID of the team.
-     */
-    team_id: ResourceId;
-  };
-  url: "/v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments";
-};
-
-export type CreateDeploymentPublisherEnrollmentErrors = {
-  /**
-   * Request failed
-   */
-  default: Problem;
-};
-
-export type CreateDeploymentPublisherEnrollmentError =
-  CreateDeploymentPublisherEnrollmentErrors[keyof CreateDeploymentPublisherEnrollmentErrors];
-
-export type CreateDeploymentPublisherEnrollmentResponses = {
-  /**
-   * New or recovered bounded enrollment
-   */
-  201: DeploymentPublisherEnrollment;
-};
-
-export type CreateDeploymentPublisherEnrollmentResponse =
-  CreateDeploymentPublisherEnrollmentResponses[keyof CreateDeploymentPublisherEnrollmentResponses];
-
-export type ListDeploymentPublishersData = {
-  body?: never;
-  path: {
-    /**
-     * The portable project key derived from its Git origin and configuration path.
-     */
-    project_key: string;
-    /**
-     * The deployment key selected in project configuration.
-     */
-    deployment: string;
-  };
-  query: {
-    /**
-     * The stable ID of the team.
-     */
-    team_id: ResourceId;
-    /**
-     * Return entries after this cursor. Use the value from the previous page.
-     */
-    after?: string;
-    /**
-     * Maximum number of entries to return in this page.
-     */
-    limit?: number;
-  };
-  url: "/v1/projects/{project_key}/deployments/{deployment}/publishers";
-};
-
-export type ListDeploymentPublishersErrors = {
-  /**
-   * Request failed
-   */
-  default: Problem;
-};
-
-export type ListDeploymentPublishersError =
-  ListDeploymentPublishersErrors[keyof ListDeploymentPublishersErrors];
-
-export type ListDeploymentPublishersResponses = {
-  /**
-   * Deployment publisher page in bytewise publisher ID order
-   */
-  200: DeploymentPublisherPage;
-};
-
-export type ListDeploymentPublishersResponse =
-  ListDeploymentPublishersResponses[keyof ListDeploymentPublishersResponses];
-
-export type RevokeDeploymentPublisherData = {
-  body?: never;
-  path: {
-    /**
-     * The portable project key derived from its Git origin and configuration path.
-     */
-    project_key: string;
-    /**
-     * The deployment key selected in project configuration.
-     */
-    deployment: string;
-    /**
-     * The publisher identity ID within the selected deployment.
-     */
-    publisher: string;
-  };
-  query: {
-    /**
-     * The stable ID of the team.
-     */
-    team_id: ResourceId;
-  };
-  url: "/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}";
-};
-
-export type RevokeDeploymentPublisherErrors = {
-  /**
-   * Request failed
-   */
-  default: Problem;
-};
-
-export type RevokeDeploymentPublisherError =
-  RevokeDeploymentPublisherErrors[keyof RevokeDeploymentPublisherErrors];
-
-export type RevokeDeploymentPublisherResponses = {
-  /**
-   * Publisher revoked
-   */
-  204: void;
-};
-
-export type RevokeDeploymentPublisherResponse =
-  RevokeDeploymentPublisherResponses[keyof RevokeDeploymentPublisherResponses];
-
-export type GetDeploymentPublisherData = {
-  body?: never;
-  path: {
-    /**
-     * The portable project key derived from its Git origin and configuration path.
-     */
-    project_key: string;
-    /**
-     * The deployment key selected in project configuration.
-     */
-    deployment: string;
-    /**
-     * The publisher identity ID within the selected deployment.
-     */
-    publisher: string;
-  };
-  query: {
-    /**
-     * The stable ID of the team.
-     */
-    team_id: ResourceId;
-  };
-  url: "/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}";
-};
-
-export type GetDeploymentPublisherErrors = {
-  /**
-   * Request failed
-   */
-  default: Problem;
-};
-
-export type GetDeploymentPublisherError =
-  GetDeploymentPublisherErrors[keyof GetDeploymentPublisherErrors];
-
-export type GetDeploymentPublisherResponses = {
-  /**
-   * Publisher observation without credentials or targets
-   */
-  200: DeploymentPublisher;
-};
-
-export type GetDeploymentPublisherResponse =
-  GetDeploymentPublisherResponses[keyof GetDeploymentPublisherResponses];

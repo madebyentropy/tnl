@@ -1,7 +1,8 @@
-import type { ServiceFacts, TnlClientOptions, TnlConnectionRegistry } from "../../project.js";
+import type { ServiceFacts, TnlConnectionRegistry } from "../../project.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type {
   NamedPublicationOptions,
+  Publication,
   TemporaryPublicationOptions,
 } from "../publisher/publication.js";
 import type { LocalHTTPServer } from "../publisher/register.js";
@@ -12,19 +13,26 @@ import {
   type Deployment as NativeOwner,
   type LocalConnectionRegistry,
 } from "./client.js";
-import type { Deployment, DeploymentOptions, Publish, ServiceNames } from "./deployment_types.js";
+import type {
+  Deployment,
+  DeploymentOptions,
+  Publish,
+  ServiceDriver,
+  ServiceNames,
+} from "./deployment_types.js";
 import { deploymentHandles } from "./operation_handles.js";
+import type { ConnectOptions } from "./selection.js";
 
 type NativeRegistry = TnlConnectionRegistry | LocalConnectionRegistry;
 const owners = deploymentHandles<NativeOwner<ServiceFacts, boolean>>();
 
-export interface NativePublish<Server> extends Publish<NativeRegistry, Server> {
+export interface NativePublish<Server> extends Publish<LocalConnectionRegistry, Server, true> {
   (
     owner: Publisher,
     name: string,
     target: FetchHandler | Server,
     options?: NamedPublicationOptions,
-  ): ReturnType<Publish<NativeRegistry, Server>>;
+  ): Promise<Publication>;
 }
 
 export function deployment<
@@ -34,7 +42,8 @@ export function deployment<
   const owner = createClient(options).deployment(name);
   return owners.handle<
     Services,
-    Name extends "local" ? LocalConnectionRegistry : TnlConnectionRegistry
+    Name extends "local" ? LocalConnectionRegistry : TnlConnectionRegistry,
+    Name extends "local" ? true : false
   >(owner as NativeOwner<ServiceFacts, boolean>);
 }
 
@@ -45,8 +54,9 @@ export async function connect<
 >(
   owner: Deployment<Services, Registry>,
   name: Name,
+  options?: ConnectOptions,
 ): Promise<Registry[Services[Name]["protocol"]]> {
-  return owners.get(owner).connect(name) as Promise<Registry[Services[Name]["protocol"]]>;
+  return owners.get(owner).connect(name, options) as Promise<Registry[Services[Name]["protocol"]]>;
 }
 
 export function client<
@@ -57,12 +67,19 @@ export function client<
 >(
   owner: Deployment<Services, Registry>,
   name: Name,
-  driver: TnlClientOptions<Registry[Services[Name]["protocol"]], Client>,
+  driver: ServiceDriver<Services[Name]["protocol"], Registry[Services[Name]["protocol"]], Client>,
+  options?: ConnectOptions,
 ) {
-  return owners.get(owner).client(name, {
-    create: (connection) => driver.create(connection as Registry[Services[Name]["protocol"]]),
-    close: driver.close,
-  });
+  return owners.get(owner).client(
+    name,
+    {
+      ...(driver.protocol === undefined ? {} : { protocol: driver.protocol }),
+      create: (connection) => driver.create(connection as Registry[Services[Name]["protocol"]]),
+      close: driver.close,
+      ...(driver.drain === undefined ? {} : { drain: driver.drain }),
+    },
+    options,
+  );
 }
 
 export async function publishNative(

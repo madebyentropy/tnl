@@ -23,14 +23,8 @@ func TestPortableCORSExactOperationAllowlist(t *testing.T) {
 		{"GET", "/v1/projects/shop/deployments/staging", "authorization"},
 		{"PATCH", "/v1/projects/shop/deployments/staging", "authorization, content-type, if-match"},
 		{"DELETE", "/v1/projects/shop/deployments/staging", "authorization, if-match"},
-		{"POST", "/v1/projects/shop/deployments/staging/publisher-enrollments", "authorization, content-type, idempotency-key"},
-		{"GET", "/v1/projects/shop/deployments/staging/publishers", "authorization"},
-		{"GET", "/v1/projects/shop/deployments/staging/publishers/pub_1234567890123456789012", "authorization"},
-		{"DELETE", "/v1/projects/shop/deployments/staging/publishers/pub_1234567890123456789012", "authorization"},
-		{"POST", "/v1/publisher/deployments/enroll", "content-type"},
-		{"POST", "/v1/publisher/deployments/verify", "content-type"},
-		{"POST", "/v1/publisher/deployments/lease", "content-type"},
-		{"GET", "/v1/publisher/deployments/assignments", "authorization"},
+		{"POST", "/v1/publisher/integrations", "content-type"},
+		{"GET", "/v1/publisher/environment", "authorization"},
 		{"POST", "/v1/projects/shop/deployments/staging/services/db/select", "content-type"},
 		{"POST", "/v1/visitor-tokens", "authorization, content-type"},
 		{"POST", "/v1/services/svc_1234567890123456789012/connector-peer-pairs", "authorization, content-type"},
@@ -59,9 +53,20 @@ func TestPortableCORSExactOperationAllowlist(t *testing.T) {
 		{"PUT", "/v1/projects/shop/deployments/staging", "authorization, content-type"},
 		{"GET", "/v1/projects/shop/deployments", "authorization, if-match"},
 		{"POST", "/v1/projects/shop/deployment-credentials", "authorization, content-type"},
+		{"POST", "/v1/projects/shop/deployments/staging/publisher-enrollments", "authorization, content-type, idempotency-key"},
+		{"GET", "/v1/projects/shop/deployments/staging/publishers", "authorization"},
+		{"GET", "/v1/projects/shop/deployments/staging/publishers/pub_1234567890123456789012", "authorization"},
+		{"DELETE", "/v1/projects/shop/deployments/staging/publishers/pub_1234567890123456789012", "authorization"},
+		{"POST", "/v1/publisher/deployments/enroll", "content-type"},
+		{"POST", "/v1/publisher/deployments/verify", "content-type"},
+		{"POST", "/v1/publisher/deployments/lease", "content-type"},
+		{"GET", "/v1/publisher/deployments/assignments", "authorization"},
 		{"POST", "/v1/services/svc_1234567890123456789012/connector-peer-pairs/cpp_1234567890123456789012/retire", "authorization, content-type"},
 		{"POST", "/v1/guest-demo", "content-type"},
 		{"POST", "/v1/publisher/deployments/enroll", "authorization, content-type"},
+		{"POST", "/v1/publisher/integrations", "authorization, content-type"},
+		{"POST", "/v1/integration-setups", "content-type"},
+		{"GET", "/v1/publisher/environment", "authorization, content-type"},
 		{"GET", "/v1/publisher/deployments/lease", "content-type"},
 		{"POST", "/v1/publisher/deployments/configuration-acknowledgements", "authorization, content-type"},
 		{"POST", "/v1/browser/challenge/attempt", "content-type"},
@@ -253,13 +258,13 @@ type corsDeploymentConnectStore struct {
 	err    error
 }
 
-func (s *corsDeploymentConnectStore) SelectDeploymentServiceRun(_ context.Context, team, project, deployment, service string, source controlstate.VisitorTokenSource, _ time.Time) (controlstate.ServiceSelection, error) {
+func (s *corsDeploymentConnectStore) SelectDeploymentServiceRun(_ context.Context, team, project, deployment, service, publisher string, source controlstate.VisitorTokenSource, _ time.Time) (controlstate.ServiceSelection, error) {
 	if team != "team_1" || project != "shop" || deployment != "staging" || service != "db" {
 		panic("CORS changed deployment selection")
 	}
 	s.calls++
 	s.source = source
-	return controlstate.ServiceSelection{}, s.err
+	return controlstate.ServiceSelection{Publisher: publisher}, s.err
 }
 
 func TestPortableCORSBodyCredentialKeepsSourceBoundary(t *testing.T) {

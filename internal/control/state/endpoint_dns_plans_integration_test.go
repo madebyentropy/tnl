@@ -20,26 +20,23 @@ func TestIntegrationEndpointDNSPlansUseCurrentWildcardProof(t *testing.T) {
 	}
 	request := appliedProjectRequest(t, d, now)
 	domain := deploymentCustomDomain(t, d, request, now)
-	parent := "publishers." + domain.CanonicalDomain
+	canonical := "production." + domain.CanonicalDomain
+	parent := "publishers." + canonical
 	request.Configuration = ProjectConfiguration{
 		Settings: &DeploymentSettings{DomainID: domain.ID},
 		Services: map[string]ProjectServiceConfiguration{"api": {
-			Target: "localhost:3000", Public: new(true), Hostname: "production." + parent,
+			Target: "localhost:3000", Public: new(true), Hostname: canonical,
 			RunAliasParent: parent, CertificateScope: parent,
 		}},
 	}
 	request.DNSAutomation = true
 	request = selectedProjectRequest(request, "production")
-	if _, err := d.ApplyProjectConfiguration(ctx, request); err != nil {
+	host := pairPublicationHost(t, d, &request)
+	if _, err := d.PushEnvironment(ctx, request); err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, request.TeamID, request.ProjectKey, "production", request.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, request, enrollment, now)
-	assignment := replica.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
+	access, env := host.assigned(t, d, request, false)
+	assignment := env.Services[0]
 	service, err := d.GetService(ctx, assignment.ServiceID, request.ActorID)
 	if err != nil {
 		t.Fatal(err)

@@ -120,12 +120,15 @@ func (d *Deployment) CheckService(name string) error {
 	return nil
 }
 
-func (d *Deployment) SelectRun(ctx context.Context, name string) (controlv1.ServiceSelection, error) {
+func (d *Deployment) SelectRun(ctx context.Context, name, publisher string) (controlv1.ServiceSelection, error) {
+	if publisher != "" && !naming.ValidPublisherDisplayID(publisher) {
+		return controlv1.ServiceSelection{}, connectorstream.ErrServiceConnection
+	}
 	if d.workload != nil {
 		if err := d.CheckService(name); err != nil {
 			return controlv1.ServiceSelection{}, err
 		}
-		run, err := d.workload.SelectDeploymentServiceRun(ctx, d.request.Deployment, name)
+		run, err := d.workload.SelectDeploymentServiceRun(ctx, d.request.Deployment, name, publisher)
 		if err == nil && !validRun(run) {
 			err = connectorstream.ErrServiceConnection
 		}
@@ -140,7 +143,7 @@ func (d *Deployment) SelectRun(ctx context.Context, name string) (controlv1.Serv
 		return controlv1.ServiceSelection{}, err
 	}
 	a := d.source.Credential.Approval
-	run, err := d.api.SelectDeploymentServiceRun(ctx, a.TeamId, a.ProjectKey, d.request.Deployment, name, source)
+	run, err := d.api.SelectDeploymentServiceRun(ctx, a.TeamId, a.ProjectKey, d.request.Deployment, name, publisher, source)
 	if err != nil {
 		return run, err
 	}
@@ -160,8 +163,8 @@ func validRun(run controlv1.ServiceSelection) bool {
 		run.ExpiresAt.After(time.Now()) && run.Protocol.Valid()
 }
 
-func (d *Deployment) SelectService(ctx context.Context, name string) (controlv1.ServiceSummary, error) {
-	run, err := d.SelectRun(ctx, name)
+func (d *Deployment) SelectService(ctx context.Context, name, publisher string) (controlv1.ServiceSummary, error) {
+	run, err := d.SelectRun(ctx, name, publisher)
 	if err != nil {
 		return controlv1.ServiceSummary{}, err
 	}
@@ -178,9 +181,9 @@ func (d *Deployment) SelectService(ctx context.Context, name string) (controlv1.
 	return controlv1.ServiceSummary{Id: run.ServiceId, Name: name, TeamId: team, Protocol: run.Protocol, TrustRevision: run.TrustRevision, Enabled: true, Endpoint: run.Endpoint, KubernetesAuth: run.KubernetesAuth}, nil
 }
 
-func (d *Deployment) ControlFor(name, service string) (connectorstream.Control, error) {
+func (d *Deployment) ControlFor(name, service, publisher string) (connectorstream.Control, error) {
 	if d.workload != nil {
-		return connectorstream.NewWorkloadControl(d.workload)
+		return connectorstream.NewWorkloadPublisherControl(d.workload, d.request.Deployment, name, publisher)
 	}
 	credential := d.source.Credential
 	captured, err := credential.CaptureSigner()
@@ -200,14 +203,14 @@ func (d *Deployment) ControlFor(name, service string) (connectorstream.Control, 
 		if name == "" {
 			return connectorstream.Run{}, connectorstream.ErrServiceConnection
 		}
-		r, err := d.SelectRun(ctx, name)
+		r, err := d.SelectRun(ctx, name, publisher)
 		if err != nil {
 			return connectorstream.Run{}, err
 		}
 		if r.ServiceId != service {
 			return connectorstream.Run{}, connectorstream.ErrServiceConnection
 		}
-		return connectorstream.Run{ServiceID: r.ServiceId, ServiceRunID: r.ServiceRunId, RunNumber: uint64(r.RunNumber), ValidUntil: r.ExpiresAt, Protocol: string(r.Protocol), TrustRevision: r.TrustRevision, Endpoint: r.Endpoint, PairReady: r.PairReady}, nil
+		return connectorstream.Run{ServiceID: r.ServiceId, ServiceRunID: r.ServiceRunId, RunNumber: uint64(r.RunNumber), ValidUntil: r.ExpiresAt, Protocol: string(r.Protocol), TrustRevision: r.TrustRevision, Endpoint: r.Endpoint, PairReady: r.PairReady, Pinned: publisher != ""}, nil
 	}
 	validate := func(id string, subject controlv1.VisitorSubject) error {
 		if id != service || !visitorsubject.Equal(subject, credential.Subject()) {

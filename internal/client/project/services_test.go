@@ -9,8 +9,8 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 )
 
-func typeScriptServiceCase(name, protocol, binding string) string {
-	return fmt.Sprintf(`{services:{%q:{protocol:%q}},deployments:{local:{targets:{%q:%s}}}}`, name, protocol, name, binding)
+func typeScriptServiceCase(name, binding string) string {
+	return fmt.Sprintf(`{environments:{local:{services:{%q:%s}}}}`, name, binding)
 }
 
 func TestTypeScriptServiceDiscoveryAndPlacementValidation(t *testing.T) {
@@ -18,39 +18,39 @@ func TestTypeScriptServiceDiscoveryAndPlacementValidation(t *testing.T) {
 		name, source string
 		valid        bool
 	}{
-		{"app default", typeScriptServiceCase("web", "http", `{}`), true},
-		{"removed HTTP publisher pool", typeScriptServiceCase("web", "http", `{publisherPool:true}`), false},
-		{"removed private publisher pool", typeScriptServiceCase("db", "tcp", `{publisherPool:true,address:5432}`), false},
-		{"remote deployment", `{services:{db:{protocol:"postgres"}},deployments:{cloud:{description:"database",targets:{db:{address:"db.internal:5432",access:{team:true}}}}}}`, true},
-		{"no deployment exposure default", `{services:{db:{protocol:"postgres"}},deployments:{cloud:{public:true,targets:{db:{address:"db.internal:5432"}}}}}`, false},
-		{"no false deployment exposure default", `{services:{db:{protocol:"postgres"}},deployments:{cloud:{public:false,targets:{db:{address:"db.internal:5432"}}}}}`, false},
-		{"no root pool default", `{publisherPool:true,services:{web:{}}}`, false},
-		{"no public URL pool", typeScriptServiceCase("web", "http", `{publicURL:{publisherPool:true,access:"anonymous"}}`), false},
-		{"no duplicated public URL name", typeScriptServiceCase("web", "http", `{name:"site",publicURL:{name:"other",access:"anonymous"}}`), false},
-		{"removed directory", typeScriptServiceCase("web", "http", `{directory:"apps/web"}`), false},
-		{"removed publisher placement", `{publisher:{type:"compose",service:"publisher"},services:{web:{target:{type:"app"}}}}`, false},
-		{"removed public defaults", `{publicURL:{access:"anonymous"},services:{web:{},db:{protocol:"tcp"}},deployments:{local:{targets:{web:{},db:{address:5432}}}}}`, false},
-		{"private TLS", typeScriptServiceCase("db", "mysql", `{address:"db.internal:3306",tls:{hostname:"db.internal",ca:"system"}}`), true},
-		{"Postgres pass-through", typeScriptServiceCase("db", "postgres", `{address:"db.internal:5432"}`), true},
-		{"bad CA URL", typeScriptServiceCase("db", "postgres", `{address:5432,tls:{ca:"http://certs.example.com/ca.pem"}}`), false},
-		{"compose", typeScriptServiceCase("web", "http", `{type:"compose",project:"shop",file:"compose.yml",service:"web",port:3000}`), true},
-		{"docker", typeScriptServiceCase("cache", "tcp", `{type:"docker",container:"shop-cache",port:6379}`), true},
-		{"explicit private name", typeScriptServiceCase("orders", "tcp", `{name:"database",address:5432}`), true},
-		{"conflicting private names", `{services:{orders:{protocol:"tcp"},database:{protocol:"tcp"}},deployments:{local:{targets:{orders:{address:5432},database:{name:"orders",address:3306}}}}}`, false},
-		{"service public URL", typeScriptServiceCase("db", "tcp", `{publicURL:{hostname:"db.example"},address:5432}`), false},
+		{"app default", typeScriptServiceCase("web", `{http:{app:true}}`), true},
+		{"removed HTTP publisher pool", typeScriptServiceCase("web", `{http:{app:true},publisherPool:true}`), false},
+		{"removed private publisher pool", typeScriptServiceCase("db", `{tcp:{address:5432},publisherPool:true}`), false},
+		{"remote deployment", `{environments:{cloud:{via:"office",description:"database",services:{db:{postgres:{address:"db.internal:5432"},access:"team"}}}}}`, true},
+		{"no deployment exposure default", `{environments:{cloud:{via:"office",public:true,services:{db:{postgres:{address:"db.internal:5432"}}}}}}`, false},
+		{"no false deployment exposure default", `{environments:{cloud:{via:"office",public:false,services:{db:{postgres:{address:"db.internal:5432"}}}}}}`, false},
+		{"no root pool default", `{publisherPool:true,environments:{local:{services:{web:{http:3000}}}}}`, false},
+		{"no public URL pool", typeScriptServiceCase("web", `{http:{app:true},publicURL:{publisherPool:true,access:"anonymous"}}`), false},
+		{"no duplicated public URL name", typeScriptServiceCase("web", `{http:{app:true},name:"site",publicURL:{name:"other",access:"anonymous"}}`), false},
+		{"removed directory", typeScriptServiceCase("web", `{http:{app:true},directory:"apps/web"}`), false},
+		{"removed publisher placement", `{publisher:{type:"compose",service:"publisher"},environments:{local:{services:{web:{http:{app:true}}}}}}`, false},
+		{"removed public defaults", `{publicURL:{access:"anonymous"},environments:{local:{services:{web:{http:{app:true}},db:{tcp:{address:5432}}}}}}`, false},
+		{"private TLS", typeScriptServiceCase("db", `{mysql:{address:"db.internal:3306",tls:{hostname:"db.internal",ca:"system"}}}`), true},
+		{"Postgres pass-through", typeScriptServiceCase("db", `{postgres:{address:"db.internal:5432"}}`), true},
+		{"bad CA URL", typeScriptServiceCase("db", `{postgres:{address:5432,tls:{ca:"http://certs.example.com/ca.pem"}}}`), false},
+		{"compose", typeScriptServiceCase("web", `{http:{project:"shop",file:"compose.yml",compose:"web",port:3000}}`), true},
+		{"docker", typeScriptServiceCase("cache", `{tcp:{docker:"shop-cache",port:6379}}`), true},
+		{"explicit private name", typeScriptServiceCase("orders", `{tcp:{address:5432},name:"database"}`), true},
+		{"conflicting private names", `{environments:{local:{services:{orders:{tcp:{address:5432}},database:{tcp:{address:3306},name:"orders"}}}}}`, false},
+		{"service public URL", typeScriptServiceCase("db", `{tcp:{address:5432},publicURL:{hostname:"db.example"}}`), false},
 		{"inspection", `{inspection:{mode:"summary",retention:"24h",maxBytes:"64MiB"}}`, true},
-		{"traffic", typeScriptServiceCase("web", "http", `{traffic:{connections:8,rate:5,ratePer:"1s",burst:10,uploadBytes:1048576,downloadBytes:2097152,totalUploadBytes:4194304}}`), true},
+		{"traffic", typeScriptServiceCase("web", `{http:{app:true},traffic:{connections:8,rate:5,ratePer:"1s",burst:10,uploadBytes:1048576,downloadBytes:2097152,totalUploadBytes:4194304}}`), true},
 		{"old root", `{publish:{target:3000}}`, false},
 		{"old readiness", `{readiness:{path:"/"}}`, false},
-		{"old service", typeScriptServiceCase("web", "http", `{publish:{target:3000}}`), false},
+		{"old service", typeScriptServiceCase("web", `{http:{app:true},publish:{target:3000}}`), false},
 		{"old limits", `{publicURL:{limits:{requests:3}}}`, false},
-		{"visitor TLS", typeScriptServiceCase("web", "http", `{address:3000,tls:{passthrough:true}}`), false},
-		{"target variant", typeScriptServiceCase("web", "http", `{type:"app",address:3000}`), false},
-		{"Docker filter", typeScriptServiceCase("db", "tcp", `{type:"docker",container:"label=app",port:5432}`), false},
-		{"Compose path", typeScriptServiceCase("web", "http", `{type:"compose",project:"shop",file:"../compose.yml",service:"web",port:3000}`), false},
+		{"visitor TLS", typeScriptServiceCase("web", `{http:{address:3000,tls:{passthrough:true}}}`), false},
+		{"target variant", typeScriptServiceCase("web", `{http:{app:true,address:3000}}`), false},
+		{"Docker filter", typeScriptServiceCase("db", `{tcp:{docker:"label=app",port:5432}}`), false},
+		{"Compose path", typeScriptServiceCase("web", `{http:{project:"shop",file:"../compose.yml",compose:"web",port:3000}}`), false},
 		{"retention bound", `{inspection:{retention:"721h"}}`, false},
 		{"storage bound", `{inspection:{maxBytes:"2GiB"}}`, false},
-		{"integer bound", typeScriptServiceCase("web", "http", `{http:{limits:{total:9007199254740992}}}`), false},
+		{"integer bound", typeScriptServiceCase("web", `{http:{app:true,limits:{total:9007199254740992}}}`), false},
 		{"removed publisher port", `{publisher:{type:"compose",service:"publisher",port:8765}}`, false},
 		{"removed publisher root", `{publisher:{type:"compose",service:"publisher",projectRoot:"/project"}}`, false},
 		{"removed publisher descriptors", `{publisher:{type:"compose",service:"publisher",appEndpoints:{web:"/run/web.json"}}}`, false},
@@ -140,7 +140,7 @@ func TestResolveFillsComposeTargetDefaultsPerProject(t *testing.T) {
 			t.Fatal(err)
 		}
 		path := filepath.Join(root, "tnl.json")
-		if err := os.WriteFile(path, []byte(`{"version":1,"tnl":{"services":{"db":{"protocol":"tcp"}},"deployments":{"local":{"targets":{"db":{"type":"compose","service":"db","port":5432}}}}}}`), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(`{"version":1,"tnl":{"environments":{"local":{"services":{"db":{"tcp":{"compose":"db","port":5432}}}}}}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		project, err := Resolve(t.Context(), Selection{Path: path}, root, [32]byte{})
@@ -155,7 +155,7 @@ func TestResolveFillsComposeTargetDefaultsPerProject(t *testing.T) {
 			t.Fatalf("Compose target defaults = %+v", target)
 		}
 		names = append(names, *target.Project)
-		declaration := project.Declared.Deployments["local"].Targets["db"]
+		declaration := project.Declared.Environments["local"].Services["db"].TCP
 		if declaration.Project != nil {
 			t.Fatal("static API shape contains a worktree Compose project")
 		}
@@ -242,8 +242,8 @@ func TestResolvePublishNormalizesDiscoveryAndPreservesPortableTrust(t *testing.T
 
 func TestPublicHTTPSUpstreamTLSNameSurvivesConfigurationResolution(t *testing.T) {
 	for _, source := range []string{
-		`{services:{web:{protocol:"http"}},deployments:{local:{targets:{web:{public:true,address:"https://127.0.0.1:3000",tls:{hostname:"web.internal",ca:"system"}}}}}}`,
-		`{services:{web:{}},deployments:{local:{targets:{web:{public:true,type:"compose",project:"shop",file:"compose.yml",service:"web",port:3000,tls:{hostname:"web.internal",ca:"system"}}}}}}`,
+		`{environments:{local:{services:{web:{http:{address:"https://127.0.0.1:3000",tls:{hostname:"web.internal",ca:"system"}},public:true}}}}}`,
+		`{environments:{local:{services:{web:{http:{project:"shop",file:"compose.yml",compose:"web",port:3000,tls:{hostname:"web.internal",ca:"system"}},public:true}}}}}`,
 	} {
 		root := t.TempDir()
 		file := filepath.Join(root, "tnl.config.ts")

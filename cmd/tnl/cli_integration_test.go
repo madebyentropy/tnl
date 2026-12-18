@@ -47,18 +47,23 @@ func TestBackgroundDispatchDoesNotOpenForegroundState(t *testing.T) {
 	}
 }
 
-func TestEnrolledDispatchRejectsMixedAuthorityBeforeSignIn(t *testing.T) {
-	var output, diagnostics bytes.Buffer
-	root := filepath.Join(t.TempDir(), "state")
-	err := runPublish(t.Context(), publishCommand{EnrollmentKey: "-", PublisherIdentityID: "pub_example", Output: publishOutputHuman, remoteFlags: remoteFlags{StateDir: root}}, &output, &diagnostics)
-	if reason, ok := failure.ReasonOf(err); !ok || reason != failure.PublisherSelectionInvalid {
-		t.Fatalf("mixed enrollment selection = %v", err)
-	}
-	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("mixed enrollment selection opened state: %v", err)
-	}
-	if strings.Contains(diagnostics.String(), "sign in") || strings.Contains(diagnostics.String(), "login token") {
-		t.Fatalf("mixed enrollment selection prompted: %s", diagnostics.String())
+func TestPublishRejectsRetiredCredentialsBeforeSignIn(t *testing.T) {
+	for _, key := range []string{"TNL_ENROLL_KEY", "TNL_PUBLISHER_CREDENTIAL_FILE", "TNL_PUBLISHER_IDENTITY_ID"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "obsolete-secret")
+			root := filepath.Join(t.TempDir(), "state")
+			for _, mode := range []string{"--foreground", "--install", "--bg"} {
+				var output, diagnostics bytes.Buffer
+				err := run(t.Context(), []string{"--no-config", "publish", "3000", mode, "--state-dir", root}, &output, &diagnostics)
+				var guidance *commandGuidance
+				if !errors.As(err, &guidance) || !strings.Contains(guidance.message, key) || strings.Contains(err.Error(), "obsolete-secret") {
+					t.Fatalf("missing safe migration guidance: %v", err)
+				}
+				if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) || output.Len() != 0 || diagnostics.Len() != 0 {
+					t.Fatal("retired credentials prompted or opened state")
+				}
+			}
+		})
 	}
 }
 

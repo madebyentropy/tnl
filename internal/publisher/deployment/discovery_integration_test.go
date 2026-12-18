@@ -2,15 +2,10 @@ package deployment_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
-	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
-	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/observability"
-	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
-	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
 	"github.com/madebyentropy/tnl/internal/testutil/deploymentdiscovery"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -30,51 +25,16 @@ func TestSignedCloudAssignmentProductionCallbackAndTargetTLS(t *testing.T) {
 			defer metrics.Shutdown(context.Background())
 			ctx, cancel := context.WithCancel(observability.WithMetrics(t.Context(), metrics))
 			defer cancel()
-			client, err := installedjobs.DeploymentClient(fixture.Job)
-			if err != nil {
-				t.Fatal(err)
-			}
-			control, authority, err := installedjobs.Clients(fixture.Job)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resolver, err := publisherdiscovery.New(fixture, publisherdiscovery.Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resolver.Close()
-			publication := publisherdeployment.AssignmentPublisher{Member: *fixture.Job.DeploymentMember, Private: fixture.Key, State: fixture.Profile, Control: control.NativeControl, Authority: authority, Discovery: resolver}
-			runtime := func(ctx context.Context, job installedjobs.Job, observe func(int64, bool) error) error {
-				return (publisherdeployment.Runtime{Control: client, Member: *job.DeploymentMember, Private: fixture.Key, PollInterval: 5 * time.Millisecond, Observe: observe, Publish: publication.Publish}).Serve(ctx)
-			}
 			done := make(chan struct{})
 			var result error
+			var serve func(context.Context) error
 			if installed {
-				parent, err := filepath.EvalSymlinks(t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
-				registry, err := installedjobs.Open(t.Context(), installedjobs.OpenOptions{Root: filepath.Join(parent, "registry"), User: true})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer registry.Close()
-				if _, err := registry.InstallDeployment(t.Context(), fixture.Job, *fixture.Job.DeploymentMember, fixture.Key); err != nil {
-					t.Fatal(err)
-				}
-				engine := installedjobs.Engine{Registry: registry, PollInterval: 5 * time.Millisecond, Deployment: func(ctx context.Context, job installedjobs.Job, telemetry *clienttelemetry.Collector, observe func(int64, bool) error, _ func() time.Time, _ context.Context) error {
-					member, key, profile, err := registry.DeploymentIdentity(ctx, job)
-					if err != nil {
-						return err
-					}
-					publication.Member, publication.Private, publication.State = member, key, profile
-					publication.Telemetry = telemetry
-					return runtime(ctx, job, observe)
-				}}
-				go func() { defer close(done); result = engine.Serve(ctx) }()
+				engine := fixture.Installed(t)
+				serve = engine.Serve
 			} else {
-				go func() { defer close(done); result = runtime(ctx, fixture.Job, nil) }()
+				serve = fixture.Runtime(t).Serve
 			}
+			go func() { defer close(done); result = serve(ctx) }()
 			defer func() { cancel(); <-done }()
 			deadline := time.NewTimer(5 * time.Second)
 			defer deadline.Stop()
@@ -107,8 +67,8 @@ func TestSignedCloudAssignmentProductionCallbackAndTargetTLS(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("deployment workers did not join")
 			}
-			if fixture.Requests.Load() != 1 || fixture.Stops.Load() != 1 || fixture.Closes.Load() != 1 {
-				t.Fatalf("wrong shared discovery or lifecycle boundary: discovery=%d stop=%d close=%d", fixture.Requests.Load(), fixture.Stops.Load(), fixture.Closes.Load())
+			if fixture.Requests.Load() != 1 || fixture.Registrations.Load() != 1 || fixture.Closes.Load() != 1 {
+				t.Fatalf("wrong shared discovery or lifecycle boundary: discovery=%d registration=%d close=%d", fixture.Requests.Load(), fixture.Registrations.Load(), fixture.Closes.Load())
 			}
 			families, err := metrics.Gather()
 			if err != nil {
@@ -164,18 +124,17 @@ func TestCloudAssignmentRejectsSavedServiceDriftBeforeAWS(t *testing.T) {
 			case "wrong-provider-protocol":
 				assignment.Configuration.TargetDiscovery.Type = controlv1.Rds
 			}
-			control, authority, err := installedjobs.Clients(fixture.Job)
-			if err != nil {
-				t.Fatal(err)
+			fixture.SetAssignment(assignment)
+			r := fixture.Runtime(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var rejected error
+			r.PublicationFailed = func(_ string, err error) {
+				rejected = err
+				cancel()
 			}
-			resolver, err := publisherdiscovery.New(fixture, publisherdiscovery.Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resolver.Close()
-			publication := publisherdeployment.AssignmentPublisher{Member: *fixture.Job.DeploymentMember, Private: fixture.Key, State: fixture.Profile, Control: control.NativeControl, Authority: authority, Discovery: resolver}
-			if err := publication.Publish(t.Context(), assignment, nil, nil); err == nil {
-				t.Fatal("mismatched assignment was accepted")
+			if err := r.Serve(ctx); err != nil || rejected == nil {
+				t.Fatal("expected a failed assignment on a live publisher", err, rejected)
 			}
 			if fixture.Requests.Load() != 0 || fixture.TargetHandshakes.Load() != 0 {
 				t.Fatal("mismatched assignment consulted AWS or the target")
@@ -185,49 +144,36 @@ func TestCloudAssignmentRejectsSavedServiceDriftBeforeAWS(t *testing.T) {
 }
 
 func TestCloudAssignmentChangedDescriptorPreparesIndependentPin(t *testing.T) {
-	fixture := deploymentdiscovery.New(t)
-	client, err := installedjobs.DeploymentClient(fixture.Job)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease, err := client.Lease(t.Context(), *fixture.Job.DeploymentMember, fixture.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	control, authority, err := installedjobs.Clients(fixture.Job)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolver, err := publisherdiscovery.New(fixture, publisherdiscovery.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resolver.Close()
-	publication := publisherdeployment.AssignmentPublisher{Member: *fixture.Job.DeploymentMember, Private: fixture.Key, State: fixture.Profile, Control: control.NativeControl, Authority: authority, Discovery: resolver}
-	for _, cluster := range []string{"production", "replacement"} {
-		assignment := fixture.Assignment()
-		assignment.Configuration.TargetDiscovery.Cluster = new(cluster)
-		fixture.SetAssignment(assignment)
-		current, err := client.Assignments(t.Context(), lease.AccessToken)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// the fixture ends at the first heartbeat after successful native target
-		// TLS. the same resolver must allow the new declared selector its own pin.
-		publicationErr := publication.Publish(t.Context(), current.Services[0], nil, nil)
-		if publicationErr == nil {
-			t.Fatal("fixture heartbeat did not bound the publication")
-		}
+	deploymentdiscovery.RunSimulated(t, testCloudAssignmentChangedDescriptor)
+}
+
+func testCloudAssignmentChangedDescriptor(t *testing.T, fixture *deploymentdiscovery.Fixture) {
+	fixture.HoldCertificate.Store(true)
+	r := fixture.Runtime(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// let the real assignment watch pick up the new selector. both workers
+	// use the same process and resolver, with independent target pins.
+	attempts := 0
+	r.PublicationFailed = func(_ string, err error) {
+		attempts++
 		select {
 		case health := <-fixture.Heartbeat:
 			if !health.Healthy {
-				t.Fatal("new assignment inherited the previous target's pin")
+				t.Error("new assignment inherited the previous target's pin")
 			}
 		default:
-			t.Fatal("new assignment failed before target preflight", publicationErr)
+			t.Error("new assignment failed before target preflight", err)
+		}
+		if attempts == 1 {
+			assignment := fixture.Assignment()
+			assignment.Configuration.TargetDiscovery.Cluster = new("replacement")
+			fixture.SetAssignment(assignment)
+		} else {
+			cancel()
 		}
 	}
-	if fixture.Requests.Load() != 2 || fixture.Closes.Load() != 2 {
-		t.Fatal("a replaced descriptor silently reused the previous preparation")
+	if err := r.Serve(ctx); err != nil || attempts != 2 || fixture.Registrations.Load() != 1 || fixture.Requests.Load() != 2 || fixture.Closes.Load() != 2 {
+		t.Fatal("a replaced descriptor silently reused the previous preparation", attempts, err)
 	}
 }

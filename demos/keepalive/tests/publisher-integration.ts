@@ -1,10 +1,11 @@
 import {
-  deployment,
+  publisher,
   publish,
   type Publication,
   type PublicationDiagnostic,
 } from "@madebyentropy/tnl/browser";
 import {
+  appAuthorization,
   check,
   fixtureCall,
   fixtureSchema,
@@ -101,14 +102,11 @@ export async function smoke(input: unknown) {
   const bytes = new TextEncoder().encode("verified peer copy");
   const asset = { path: "/payload", size: bytes.length, sha256: await digest(bytes) };
   const releaseID = await digest(new TextEncoder().encode(JSON.stringify([asset])));
-  const selection = {
-    project: fixture.project,
-    services: { exact: { protocol: "http" } },
-  } as const;
-  const donorOwner = deployment(fixture.deployment, { ...selection, token: fixture.token });
-  const successorOwner = deployment(fixture.deployment, {
-    ...selection,
-    token: fixture.sibling_token,
+  const selection = appAuthorization(fixture);
+  const donorOwner = await publisher(selection);
+  const successorOwner = await publisher(selection).catch(async (error: unknown) => {
+    await donorOwner.close();
+    throw error;
   });
   let donor: Publication | undefined;
   let successor: Publication | undefined;
@@ -171,7 +169,7 @@ export async function smoke(input: unknown) {
     check(donor.publisherURL !== undefined, "donor omitted its exact address");
     const donorHost = parseHost({
       origin: donor.publisherURL,
-      publisherID: fixture.publisher_identity_id,
+      publisherID: donorOwner.publisherIdentityID,
       runID: donor.run?.serviceRunID,
       runNumber: donor.run?.runNumber,
     });
@@ -268,10 +266,8 @@ export async function smoke(input: unknown) {
     );
     releaseCopy.resolve();
     check((await digest(await copying)) === asset.sha256, "peer copy did not match the release");
-    check(
-      chooseCertificate(inherited, false, Date.now(), () => 1) !== undefined,
-      "fixture certificate cannot cover the replacement turn",
-    );
+    const supplied = chooseCertificate(inherited, false, Date.now(), () => 1);
+    check(supplied !== undefined, "fixture certificate cannot cover the replacement turn");
     console.info("publisher fixture phase: keepalive-successor");
     successor = await publish(
       successorOwner,
@@ -287,14 +283,11 @@ export async function smoke(input: unknown) {
         }
         return successorPeers.fetch(request);
       },
-      // this fixture's registered credential has an exact-name certificate
-      // plan, not production Keepalive's enrolled wildcard scope. do not widen
-      // that grant or bypass chain validation to install the transferred leaf.
-      { signal: successorLife.signal },
+      { signal: successorLife.signal, certificate: async () => supplied.certificate },
     );
     const successorHost = parseHost({
       origin: successor.publisherURL,
-      publisherID: fixture.sibling_publisher_identity_id,
+      publisherID: successorOwner.publisherIdentityID,
       runID: successor.run?.serviceRunID,
       runNumber: successor.run?.runNumber,
     });
@@ -340,7 +333,17 @@ export async function smoke(input: unknown) {
       donorPeers.replacementReady && donorPeers.confirmingHandoff,
       "donor did not retain the confirmed handoff receipt",
     );
-    check(successorProof.status === 200, "successor did not serve verified visitor TLS");
+    check(
+      successorProof.status === 200 &&
+        proof.supplied_sha256 === "" &&
+        proof.certificate_sha256 !== "" &&
+        successorProof.supplied_sha256 === proof.certificate_sha256 &&
+        successorProof.certificate_sha256 === proof.certificate_sha256 &&
+        successorProof.orders === proof.orders &&
+        successorHost.publisherID !== donorHost.publisherID &&
+        successorHost.origin !== donorHost.origin,
+      "successor did not serve the same leaf under its own publisher identity",
+    );
     console.info("publisher fixture phase: keepalive-drain");
     const response = await fetch(donorHost.origin + "/drain");
     check(response.body !== null, "donor drain response has no body");

@@ -7,19 +7,21 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
 	clientproject "github.com/madebyentropy/tnl/internal/client/project"
-	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -27,7 +29,8 @@ type StartOptions struct {
 	TelemetryDisabled bool
 	SessionOptions
 	Team                                                           string
-	Name, Listen, Protocol                                         string
+	Name, Listen, Protocol, Publisher                              string
+	LoopbackHost                                                   bool
 	Client                                                         string
 	ClientArgs                                                     []string
 	Kubeconfig, Namespace, KubeUserConfig, KubeUser, KubeTokenFile string
@@ -36,6 +39,7 @@ type StartOptions struct {
 	Project                                                        clientproject.Project
 	PathSelection                                                  pathselection.Mode
 	project                                                        projectConfiguration
+	childKube                                                      *childKubeContext
 	Ready                                                          func(io.Writer, Profile, string) error
 	Starting                                                       func(context.Context)
 	PublicationReady                                               func(context.Context)
@@ -43,8 +47,17 @@ type StartOptions struct {
 	ServiceOptions                                                 installedjobs.ServiceOptions
 }
 
+func (flags StartOptions) hasClient() bool { return flags.Client != "" || len(flags.ClientArgs) > 0 }
+
+func (flags StartOptions) singleDatabaseHost() bool {
+	return flags.LoopbackHost || flags.Client == "mysql"
+}
+
 func ValidateMode(flags StartOptions) error {
-	if flags.Client != "" || len(flags.ClientArgs) > 0 {
+	if flags.Publisher != "" && !naming.ValidPublisherDisplayID(flags.Publisher) {
+		return publisherCLIError("use a publisher ID from tnl status --env NAME")
+	}
+	if flags.hasClient() {
 		if flags.Install || flags.Background || flags.Stdio || flags.Output == "json" {
 			return connectModeError(failure.ConnectModeInvalid)
 		}
@@ -81,6 +94,12 @@ func ValidateServiceMode(flags StartOptions, service controlv1.ServiceSummary) e
 	if err := ValidateService(service); err != nil {
 		return err
 	}
+	if flags.Client != "" && !slices.Contains(ClientNames(string(service.Protocol)), flags.Client) {
+		return publisherCLIError("this client does not support the selected protocol")
+	}
+	if flags.singleDatabaseHost() && naming.DatabaseConnectorHostname(string(service.Protocol), service.Endpoint.Hostname) == "" {
+		return connectModeError(failure.ConnectProtocolMismatch)
+	}
 	if config.ProtocolName(service.Protocol) != config.ProtocolKubernetes && (flags.Kubeconfig != "" || flags.Namespace != "" || flags.KubeUserConfig != "" || flags.KubeUser != "" || flags.KubeTokenFile != "") {
 		return publisherCLIError("kubeconfig and namespace options require protocol kubernetes")
 	}
@@ -115,7 +134,9 @@ func (o Operations) Start(ctx context.Context, flags StartOptions, input *os.Fil
 	if err := ValidateMode(flags); err != nil {
 		return err
 	}
-	if flags.Client != "" || len(flags.ClientArgs) > 0 {
+	if flags.hasClient() {
+		flags.childKube = &childKubeContext{}
+		defer func() { result = errors.Join(result, flags.childKube.close()) }()
 		return foregroundClient(ctx, flags.Client, flags.ClientArgs, input, output, diagnostics, func(ctx context.Context, ready func(Profile) error) error {
 			flags.Ready = func(_ io.Writer, p Profile, _ string) error { return ready(p) }
 			return o.start(ctx, flags, input, output, diagnostics)
@@ -137,7 +158,6 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 			result = failure.Wrap("authorize service connection", failure.ConnectAccessRequired, result)
 		}
 	}()
-	requestedProtocol := flags.Protocol
 	options := flags.ServiceOptions
 	var err error
 	if flags.Listen != "" {
@@ -154,7 +174,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		return err
 	}
 	defer session.Close()
-	service, err := selectSessionConnectService(ctx, session, flags.project, flags.Name, flags)
+	service, err := selectSessionConnectService(ctx, session, &flags)
 	if err != nil {
 		return err
 	}
@@ -163,9 +183,8 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 	}
 	if flags.Stdio {
 		finishStartup(nil)
-		return runConnectStdio(observability.Independent(ctx), session, service, input, output, o.Telemetry, flags.PathSelection)
+		return o.runConnectStdio(observability.Independent(ctx), session, service, input, output, flags.PathSelection, flags.Publisher)
 	}
-	flags.Protocol = string(service.Protocol)
 	identity := session.identity.Identity.Id
 	var registry *installedjobs.Registry
 	listenAddress := ""
@@ -189,7 +208,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		if override == "" {
 			override = listenAddress
 		}
-		listenAddress, err = session.store.ServiceListenAddress(ctx, identity, service.Id, flags.Protocol, override)
+		listenAddress, err = session.store.ServiceListenAddress(ctx, identity, service.Id, string(service.Protocol), override)
 		if err != nil {
 			return err
 		}
@@ -201,15 +220,25 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		defer listener.Close()
 		listenAddress = listener.Addr().String()
 	}
-	job := installedjobs.Job{Kind: installedjobs.KindConnector, Name: service.Name,
+	job := installedjobs.Job{Kind: installedjobs.KindConnector, Name: service.Name, Publisher: flags.Publisher,
 		Server: session.authenticated.ServerEndpoint, ServiceID: service.Id, IdentityID: identity, StateDir: session.database.Root(),
-		Protocol: config.ProtocolName(flags.Protocol), Target: listenAddress, TrustRevision: service.TrustRevision}
+		Protocol: config.ProtocolName(service.Protocol), ProtocolPinned: flags.Protocol != "" || flags.hasClient(), Target: listenAddress, TrustRevision: service.TrustRevision}
 	job.Endpoint = service.Endpoint
+	if flags.singleDatabaseHost() {
+		job.ProtocolPinned = true
+		job.ConnectorHostname = naming.DatabaseConnectorHostname(string(job.Protocol), job.Endpoint.Hostname)
+		if err := checkDatabaseHostname(ctx, string(job.Protocol), job.Endpoint.Hostname, job.ConnectorHostname, job.Target, net.DefaultResolver.LookupNetIP); err != nil {
+			return err
+		}
+	}
 	job.TelemetryDisabled = flags.TelemetryDisabled
 	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.PathSelection = flags.PathSelection
 	writeReady := func(job installedjobs.Job, destination io.Writer) error {
-		profile, err := serviceConnectionProfile(controlv1.ServiceSummary{Id: job.ServiceID, Protocol: controlv1.ServiceProtocol(job.Protocol), Enabled: true, Endpoint: job.Endpoint}, job.Target)
+		if flags.hasClient() && (job.TrustRevision != service.TrustRevision || job.Endpoint.Hostname != service.Endpoint.Hostname) {
+			return failure.Wrap("refresh client connection", failure.ConnectionUnavailable, errors.New("service trust or hostname changed; restart the client"))
+		}
+		profile, err := serviceConnectionProfile(controlv1.ServiceSummary{Id: job.ServiceID, Protocol: controlv1.ServiceProtocol(job.Protocol), Enabled: true, Endpoint: job.Endpoint}, job.Target, job.ConnectorHostname)
 		if err != nil {
 			return err
 		}
@@ -238,7 +267,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		}
 		return writeReady(job, output)
 	}
-	return runConnectorLifecycle(observability.Independent(ctx), listener, job, requestedProtocol, connectorLifecycle{
+	return runConnectorLifecycle(observability.Independent(ctx), listener, job, connectorLifecycle{
 		starting:         flags.Starting,
 		publicationReady: flags.PublicationReady,
 		services:         session.authenticated.Control,
@@ -246,7 +275,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 			return session.store.ListenServiceAt(ctx, job.IdentityID, job.ServiceID, job.Target)
 		},
 		serve: func(ctx context.Context, listener net.Listener, job installedjobs.Job, ready func() error) error {
-			return serveConnector(ctx, session, listener, job, ready, o.Telemetry, o.ShutdownDeadline, o.ShutdownContext)
+			return o.serveConnector(ctx, session, listener, job, ready)
 		},
 		ready: func(job installedjobs.Job) error {
 			finishStartup(nil)
@@ -258,10 +287,14 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 	})
 }
 
-func selectSessionConnectService(ctx context.Context, session *Session, project projectConfiguration, name string, flags StartOptions) (controlv1.ServiceSummary, error) {
-	key, err := ConfiguredService(project.Project, name)
+func selectSessionConnectService(ctx context.Context, session *Session, flags *StartOptions) (controlv1.ServiceSummary, error) {
+	key, err := ConfiguredService(flags.Project, flags.Name)
 	if err != nil {
 		return controlv1.ServiceSummary{}, err
+	}
+	// keep the configured protocol constraint across metadata reloads.
+	if key != "" && flags.Protocol == "" {
+		flags.Protocol = config.Protocol(flags.Project.Config.Services[key])
 	}
 	team := ""
 	if flags.Team != "" || flags.ProjectTeam != "" || key != "" {
@@ -271,7 +304,7 @@ func selectSessionConnectService(ctx context.Context, session *Session, project 
 		}
 		team = membership.TeamId
 	}
-	return Select(ctx, session.authenticated.Control, project.Project, name, team)
+	return Select(ctx, session.authenticated.Control, flags.Project, flags.Name, team)
 }
 
 type connectorLifecycle struct {
@@ -286,7 +319,7 @@ type connectorLifecycle struct {
 // Serve joins its streams, paths and assignment owner before returning. only its
 // metadata boundary can reopen this exact reserved port in the same process.
 // installed connectors already refresh through the supervisor's job attempts.
-func runConnectorLifecycle(ctx context.Context, listener net.Listener, job installedjobs.Job, requestedProtocol string, lifecycle connectorLifecycle) error {
+func runConnectorLifecycle(ctx context.Context, listener net.Listener, job installedjobs.Job, lifecycle connectorLifecycle) error {
 	for {
 		if lifecycle.starting != nil {
 			lifecycle.starting(ctx)
@@ -310,20 +343,9 @@ func runConnectorLifecycle(ctx context.Context, listener net.Listener, job insta
 		if ctx.Err() != nil {
 			return nil
 		}
-		services, err := lifecycle.services.ListAvailableServices(ctx, controlv1.ServiceAccessPathConnector)
-		if err != nil {
+		if err := refreshConnectorJob(ctx, lifecycle.services, &job); err != nil {
 			return err
 		}
-		service, err := serviceIDSelection(services, job.ServiceID, "")
-		if err != nil {
-			return err
-		}
-		if requestedProtocol != "" && requestedProtocol != string(service.Protocol) {
-			return connectModeError(failure.ConnectProtocolMismatch)
-		}
-		job.Trust = nil
-		job.Name, job.Protocol, job.TrustRevision = service.Name, config.ProtocolName(service.Protocol), service.TrustRevision
-		job.Endpoint = service.Endpoint
 		listener, err = lifecycle.listen(ctx, job)
 		if err != nil {
 			return err
@@ -331,13 +353,15 @@ func runConnectorLifecycle(ctx context.Context, listener net.Listener, job insta
 	}
 }
 
-func serveConnector(ctx context.Context, session *Session, listener net.Listener, job installedjobs.Job, ready func() error, telemetry *clienttelemetry.Collector, deadline func() time.Time, shutdown context.Context) error {
+func (o Operations) serveConnector(ctx context.Context, session *Session, listener net.Listener, job installedjobs.Job, ready func() error) error {
 	configuration, err := connectConfiguration(ctx, session, job)
 	if err != nil {
 		return err
 	}
 	configuration.Ready = ready
-	configuration.Telemetry = telemetry
+	configuration.Telemetry = o.Telemetry
+	configuration.ObserveWithdrawal = o.ObserveWithdrawal
+	deadline, shutdown := o.ShutdownDeadline, o.ShutdownContext
 	var bounded context.Context
 	if deadline != nil {
 		// the stream owner retains its narrower authority and transport fences.
@@ -407,20 +431,23 @@ func connectorShutdownHandoff(parent context.Context) (context.Context, func(err
 }
 
 func connectConfiguration(ctx context.Context, session *Session, job installedjobs.Job) (connectorstream.Config, error) {
-	control, err := connectorstream.NewControl(session.authenticated.Control, session.store, job.IdentityID)
+	control, err := connectorstream.NewPublisherControl(session.authenticated.Control, session.store, job.IdentityID, job.Publisher)
 	if err != nil {
 		return connectorstream.Config{}, err
 	}
 	var serviceTLS *tls.Config
 	if job.Endpoint != nil {
 		serviceTLS = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: job.Endpoint.Hostname}
+		if job.ConnectorHostname != "" {
+			serviceTLS.VerifyConnection = verifyDatabaseHostname(job.ConnectorHostname)
+		}
 	}
 	return connectorstream.Config{Control: control, ControlURL: session.authenticated.ServerEndpoint, ServiceID: job.ServiceID,
 		IdentityID: job.IdentityID, Protocol: string(job.Protocol), TrustRevision: job.TrustRevision, Endpoint: job.Endpoint, ServiceTLS: serviceTLS, PathSelection: job.PathSelection}, nil
 }
 
 func waitInstalledConnectorReady(ctx context.Context, registry *installedjobs.Registry, id string) error {
-	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, trafficlimits.ActivationTimeout)
 	defer cancel()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
@@ -455,7 +482,21 @@ func (o Operations) RunInstalled(ctx context.Context, job installedjobs.Job, rea
 	if session.identity.Identity.Id != job.IdentityID {
 		return publisherCLIError("connector sign-in identity changed; remove and install it for the current identity")
 	}
-	services, err := session.authenticated.Control.ListAvailableServices(ctx, controlv1.ServiceAccessPathConnector)
+	if err := refreshConnectorJob(ctx, session.authenticated.Control, &job); err != nil {
+		return err
+	}
+	listener, err := session.store.ListenServiceAt(ctx, job.IdentityID, job.ServiceID, job.Target)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	return o.serveConnector(ctx, session, listener, job, ready)
+}
+
+// a configured service or --protocol constrains every restart. a direct
+// selection without either follows the current protocol for the same ID.
+func refreshConnectorJob(ctx context.Context, inventory connectInventoryReader, job *installedjobs.Job) error {
+	services, err := inventory.ListAvailableServices(ctx, controlv1.ServiceAccessPathConnector)
 	if err != nil {
 		return err
 	}
@@ -463,17 +504,20 @@ func (o Operations) RunInstalled(ctx context.Context, job installedjobs.Job, rea
 	if err != nil {
 		return err
 	}
-	if err := ValidateServiceMode(StartOptions{Install: true}, service); err != nil {
+	var flags StartOptions
+	if job.ProtocolPinned {
+		flags.Protocol = string(job.Protocol)
+	}
+	if err := ValidateServiceMode(flags, service); err != nil {
 		return err
 	}
-	job.Protocol = config.ProtocolName(service.Protocol)
+	if job.ConnectorHostname != "" {
+		if err := checkDatabaseHostname(ctx, string(service.Protocol), service.Endpoint.Hostname, job.ConnectorHostname, job.Target, net.DefaultResolver.LookupNetIP); err != nil {
+			return err
+		}
+	}
 	job.Trust = nil
-	job.TrustRevision = service.TrustRevision
+	job.Name, job.Protocol, job.TrustRevision = service.Name, config.ProtocolName(service.Protocol), service.TrustRevision
 	job.Endpoint = service.Endpoint
-	listener, err := session.store.ListenServiceAt(ctx, job.IdentityID, job.ServiceID, job.Target)
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
-	return serveConnector(ctx, session, listener, job, ready, o.Telemetry, o.ShutdownDeadline, o.ShutdownContext)
+	return nil
 }

@@ -1,12 +1,19 @@
 package ingress
 
-import "time"
+import (
+	"context"
+	"time"
+
+	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+)
 
 type DirectConfig struct {
-	Store         Store
-	LeaseDuration time.Duration
-	Now           func() time.Time
-	Report        func(error)
+	DispatchPublisher func(context.Context, controlstate.PublisherDemand) error
+	AcceptingNewWork  func() bool
+	Store             Store
+	LeaseDuration     time.Duration
+	Now               func() time.Time
+	Report            func(error)
 }
 
 // DirectClient executes private ingress operations in-process for standalone.

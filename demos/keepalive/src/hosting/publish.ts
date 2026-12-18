@@ -10,16 +10,18 @@ import type { hostingConfig } from "../enrollment.ts";
 
 export async function startPublisher(
   config: z.infer<typeof hostingConfig>,
-  enrollment: (signal: AbortSignal) => Promise<string>,
+  authorize: (registration: string, signal: AbortSignal) => Promise<string>,
   handler: (request: Request) => Promise<Response>,
   signal: AbortSignal,
   certificate?: ServiceCertificateSource,
   onDiagnostic?: PublicationDiagnosticObserver,
 ) {
   const owner = await publisher({
-    instance: "keepalive-prod",
+    project: config.project,
+    environment: "prod",
+    reference: config.reference,
     controlUrl: config.controlURL,
-    enrollment,
+    authorize,
     signal,
   });
   try {

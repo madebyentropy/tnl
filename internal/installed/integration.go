@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -29,10 +30,7 @@ func validHostJob(j Job) bool {
 	return s.Validate() == nil && (s.Directory == "" || filepath.IsAbs(s.Directory) && filepath.Clean(s.Directory) == s.Directory)
 }
 
-func (r *Registry) InstallHost(ctx context.Context, h deployment.Host, storage deployment.HostCertificates) (Job, error) {
-	if r.fixedDeployments {
-		return Job{}, ErrScope
-	}
+func (r *Registry) InstallHost(ctx context.Context, h deployment.Host, storage deployment.HostCertificates, telemetryDisabled bool) (Job, error) {
 	root, err := filepath.Abs(h.StateDir)
 	if err != nil || h.StateDir == "" {
 		return Job{}, ErrScope
@@ -48,10 +46,15 @@ func (r *Registry) InstallHost(ctx context.Context, h deployment.Host, storage d
 		return Job{}, err
 	}
 	job := Job{Kind: KindIntegration, Server: runtime.Control.ControlURL(), Name: h.Name, StateDir: root,
+		TelemetryDisabled:        telemetryDisabled,
 		AllowClassicalControlTLS: httpclient.ClassicalControlTLSAllowed(ctx),
 		Integration:              &HostInstallation{Reference: runtime.Reference, Certificates: storage}}
-	if err := validateJob(&job); err != nil {
-		return Job{}, err
+	return r.installHost(ctx, job)
+}
+
+func (r *Registry) installHost(ctx context.Context, job Job) (Job, error) {
+	if job.Kind != KindIntegration || job.ID != "" || validateJob(&job) != nil {
+		return Job{}, ErrScope
 	}
 	return r.install(ctx, job, func(old *Job, next Job) error {
 		if old != nil && (old.StateDir != next.StateDir || old.Name != next.Name) {
@@ -64,16 +67,15 @@ func (r *Registry) InstallHost(ctx context.Context, h deployment.Host, storage d
 func (e Engine) serveHost(ctx context.Context, job Job, attempts uint64) (bool, error) {
 	h := deployment.Host{Name: job.Name, StateDir: job.StateDir}
 	r, err := h.Runtime(ctx, job.Integration.Certificates)
-	if errors.Is(err, deployment.ErrHostMissing) || errors.Is(err, deployment.ErrHostConflict) {
-		return false, ErrUnsafeState
-	}
 	if err != nil {
-		return false, err
+		return false, hostJobError(err)
 	}
 	if r.Reference != job.Integration.Reference || r.Control.ControlURL() != job.Server {
 		return false, ErrUnsafeState
 	}
 	r.ShutdownContext, r.ShutdownDeadline = e.ShutdownContext, e.ShutdownDeadline
+	r.Telemetry = e.Telemetry
+	r.TargetDiscovery = e.TargetDiscovery
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var last JobState
@@ -99,5 +101,14 @@ func (e Engine) serveHost(ctx context.Context, job Job, attempts uint64) (bool, 
 		}
 	}
 	err = r.Serve(work)
-	return last == JobReady, errors.Join(statusErr, err)
+	return last == JobReady, errors.Join(statusErr, hostJobError(err))
+}
+
+// the installation can be removed between reading the job and acquiring
+// its process lock. block the saved job in either case.
+func hostJobError(err error) error {
+	if failure.OnlyAny(err, deployment.ErrHostMissing, deployment.ErrHostConflict) {
+		return ErrUnsafeState
+	}
+	return err
 }

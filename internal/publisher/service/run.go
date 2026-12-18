@@ -64,6 +64,7 @@ type Prepared struct {
 	prepareRequest         func(*http.Request) (func(context.Context) error, error)
 	targetResolver         TargetResolver
 	managedHostname        string
+	connectorHostname      string
 	runHostname            string
 	managedProtocol        config.ProtocolName
 	managedTargetTLS       *tls.Config
@@ -963,6 +964,7 @@ func (b *Bound) forwardManaged(ctx context.Context, stream net.Conn, visitor ser
 	}
 	managed := servicestream.Stream{Protocol: b.prepared.managedProtocol, Public: b.prepared.managedPublic, Hostname: b.prepared.managedHostname, Target: target, Handler: b.prepared.handler, HTTPRequests: b.prepared.serviceHTTPRequests,
 		RunHostname:            b.prepared.runHostname,
+		ConnectorHostname:      b.prepared.connectorHostname,
 		RequestBodyIdleTimeout: b.prepared.requestBodyIdleTimeout,
 		Mounts:                 b.prepared.mounts, ResolveHTTPTarget: b.prepared.resolveHTTPTarget,
 		InspectionMode: b.prepared.inspectionMode, ObserveSummary: b.prepared.observeSummary,
@@ -1045,7 +1047,7 @@ func (b *Bound) fenceDrain(until time.Time) func() error {
 		for _, admission := range pending {
 			// an unused opening has no response to drain. keep its permit
 			// until this physical close and its actual owner have joined.
-			admission.cancel()
+			admission.Stop()
 			result = errors.Join(result, admission.closeStream())
 		}
 		return result

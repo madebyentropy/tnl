@@ -3,73 +3,56 @@ package state
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationDeploymentPublisherHealthRuntimeReplacement(t *testing.T) {
-	for _, ordering := range []string{"equal", "reversed", "ack-first", "start-first"} {
+	for _, ordering := range []string{"equal", "reversed", "heartbeat-first", "push-first"} {
 		t.Run(ordering, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "deployment_health_"+ordering)
 			r := appliedProjectRequest(t, d, now)
 			r.Configuration.Settings = &DeploymentSettings{}
 			r.Configuration.Services["web"] = ProjectServiceConfiguration{Target: "http://localhost:3000"}
 			r = selectedProjectRequest(r, "remote")
-			_, err := d.ApplyProjectConfiguration(t.Context(), r)
+			host := pairPublicationHost(t, d, &r)
+			project, err := d.PushEnvironment(t.Context(), r)
 			if err != nil {
 				t.Fatal(err)
 			}
-			e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "remote", r.ActorID, 1, time.Hour, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			replica := enrollAppliedDeployment(t, d, r, e, now)
-			request := func(run string, epoch int64, at time.Time) PublisherRuntimeRequest {
-				t.Helper()
-				v := PublisherRuntimeRequest{PublisherIdentityID: replica.member.PublisherIdentityID, ScopeID: replica.member.DeploymentID, ProcessRunID: run, ExpectedEpoch: epoch, Action: "start", Audience: "https://control.example/v1/publisher-runtime", Now: at}
-				v.Assertion, err = publisherproof.Sign(v.PublisherIdentityID, replica.member.KeyID, publisherproof.RuntimeScope(v.ScopeID, v.Action, run, epoch, ""), v.Audience, replica.private, at)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return v
-			}
-			first, err := d.PublisherRuntime(t.Context(), request(strings.Repeat("a", 32), 0, now))
-			if err != nil {
-				t.Fatal(err)
-			}
-			ackAt := now
+			leases := registerCertificatePlanRelays(t, d, now)
+			f := deploymentPublicationFixture{d: d, now: now}
+			access := host.access(t, d, r, false)
+			id := project.Services[0].ServiceID
+			first := startDeploymentServiceRun(t, f, access, id, "first")
+			readyDeploymentServiceRun(t, d, first, leases, now)
+			heartbeatAt := now
 			if ordering == "reversed" {
-				ackAt = now.Add(time.Second)
+				heartbeatAt = now.Add(time.Second)
 			}
-			ack := func(ctx context.Context) error {
-				return d.AcknowledgeDeploymentPublisherConfiguration(ctx, first.DeploymentLease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, ackAt)
+			heartbeat := func(ctx context.Context) error {
+				_, err := d.HeartbeatServiceRun(ctx, id, first.run.RunID, first.run.Token, heartbeatAt, ServiceRunHealth{Healthy: true, StreamCapacity: 64})
+				return err
 			}
-			if err := ack(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			status := func(want bool) {
+			status := func(want string) {
 				t.Helper()
 				s, err := d.GetProjectConfiguration(t.Context(), r.TeamID, r.ProjectKey, r.ActorID, "remote")
-				if err != nil || len(s.Members) != 1 || s.Members[0].Healthy != want {
-					t.Fatalf("health want %t: %+v %v", want, s.Members, err)
-				}
-				if (s.Members[0].AcknowledgedAt != nil) != want {
-					t.Fatalf("acknowledgement survived its runtime: %+v", s.Members[0])
+				if err != nil || s.AssignmentID != project.AssignmentID || len(s.Publishers) != 1 || s.Publishers[0].State != want {
+					t.Fatalf("health want %s: %+v %v", want, s.Publishers, err)
 				}
 			}
-			status(true)
-			startRequest := request(strings.Repeat("b", 32), 1, now)
-			var replacement PublisherRuntimeResponse
-			start := func(ctx context.Context) error {
-				var err error
-				replacement, err = d.PublisherRuntime(ctx, startRequest)
+			status("ready")
+			r.ExpectedRevision = project.Revision
+			r.Configuration.Services["web"] = ProjectServiceConfiguration{Target: "http://localhost:4000"}
+			push := func(ctx context.Context) error {
+				_, err := d.PushEnvironment(ctx, r)
 				return err
 			}
 			if ordering == "equal" || ordering == "reversed" {
-				if err := start(t.Context()); err != nil {
+				if err := heartbeat(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := push(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -80,14 +63,13 @@ func TestIntegrationDeploymentPublisherHealthRuntimeReplacement(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer rollbackTestTransaction(t, gate)
-				// block the first operation after it takes the identity lock. the second
-				// must wait for that operation, independent of request timestamps.
-				query, args := `SELECT publisher_identity_id FROM control.deployment_publisher_members WHERE publisher_identity_id=$1 FOR UPDATE`, []any{replica.member.PublisherIdentityID}
-				firstOp, secondOp := start, ack
-				if ordering == "ack-first" {
-					firstOp, secondOp = ack, start
+				// hold the run after the first operation locks the service.
+				// a target change and a heartbeat must serialize in either order.
+				firstOp, secondOp := push, heartbeat
+				if ordering == "heartbeat-first" {
+					firstOp, secondOp = heartbeat, push
 				}
-				if _, err := gate.Exec(ctx, query, args...); err != nil {
+				if _, err := gate.Exec(ctx, `SELECT id FROM control.service_runs WHERE id=$1 FOR UPDATE`, first.run.RunID); err != nil {
 					t.Fatal(err)
 				}
 				workers := newIntegrationWorkers(t, cancel)
@@ -104,25 +86,27 @@ func TestIntegrationDeploymentPublisherHealthRuntimeReplacement(t *testing.T) {
 					t.Fatal(err)
 				}
 				err = awaitIntegrationResult(t, ctx, two)
-				if ordering == "start-first" {
-					if !errors.Is(err, ErrDeploymentPublisher) {
-						t.Fatal("old acknowledgement escaped replacement", err)
+				if ordering == "push-first" {
+					if !errors.Is(err, ErrServiceAccess) {
+						t.Fatal("old heartbeat escaped replacement", err)
 					}
 				} else if err != nil {
 					t.Fatal(err)
 				}
 			}
-			status(false)
-			// a current acknowledgement may have an earlier request clock. health
-			// belongs to the serialized runtime, not its wall-clock ordering.
-			if err := d.AcknowledgeDeploymentPublisherConfiguration(t.Context(), replacement.DeploymentLease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now.Add(-time.Second)); err != nil {
-				t.Fatal(err)
+			status("stopped")
+			if err := heartbeat(t.Context()); !errors.Is(err, ErrServiceAccess) {
+				t.Fatal("retired run restored health", err)
 			}
-			status(true)
-			if _, err := d.PublisherRuntime(t.Context(), request(strings.Repeat("b", 32), 1, now)); err != nil {
-				t.Fatal("lost start reply", err)
+			replacement := startDeploymentServiceRun(t, f, access, id, "replacement")
+			status("preparing")
+			readyDeploymentServiceRun(t, d, replacement, leases, now)
+			status("ready")
+			retry, err := d.StartServiceRun(t.Context(), id, replacement.run.RunID, replacement.run.RunNumber, access.PublisherIdentity, now)
+			if err != nil || retry.RunID != replacement.run.RunID {
+				t.Fatal("lost start reply replaced the new run", err)
 			}
-			status(true)
+			status("ready")
 		})
 	}
 }

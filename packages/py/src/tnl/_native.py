@@ -97,12 +97,11 @@ class NativeRuntime:
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         try:
             captured = os.environ if environment is None else environment
-            mounted = None if publications else captured.get("TNL_APP_ENDPOINT")
+            mounted = captured.get("TNL_APP_ENDPOINT")
             if mounted is not None:
                 # an app can start before its publisher writes the scoped
                 # descriptor. only absence is retried; an unsafe or
@@ -137,8 +136,6 @@ class NativeRuntime:
                     args.extend(["--service", service])
                 if invocation_id is not None:
                     args.extend(["--invocation-id", invocation_id])
-                if publications:
-                    args.append("--publications")
                 child = await asyncio.create_subprocess_exec(
                     *args,
                     stdout=asyncio.subprocess.PIPE,
@@ -266,8 +263,8 @@ class NativeRuntime:
                         "runtime.publisher_setup_required": "sdk.publisher_setup_required",
                         "runtime.certificate_unavailable": "sdk.certificate_unavailable",
                         "runtime.certificate_invalid": "sdk.certificate_invalid",
-                        "runtime.publisher_credential_file_invalid": (
-                            "sdk.publisher_credential_file_invalid"
+                        "runtime.publisher_credentials_retired": (
+                            "sdk.publisher_credentials_retired"
                         ),
                     }.get(value["code"], "sdk.request_rejected")
                     if response.status_code >= 500 and code == "sdk.request_rejected":
@@ -278,12 +275,11 @@ class NativeRuntime:
                         ),
                         "sdk.certificate_invalid": "the supplied certificate and key are invalid",
                         "sdk.publisher_setup_required": (
-                            "no namespace publisher is set up; run tnl publisher setup"
-                            " --namespace, then try again"
+                            "run tnl auth login before publishing a temporary URL"
                         ),
-                        "sdk.publisher_credential_file_invalid": (
-                            "the selected publisher file is invalid; check the file"
-                            " and its permissions"
+                        "sdk.publisher_credentials_retired": (
+                            "unset TNL_ENROLL_KEY, TNL_PUBLISHER_IDENTITY_ID and "
+                            "TNL_PUBLISHER_CREDENTIAL_FILE before publishing with your sign-in"
                         ),
                     }.get(code, "the local publisher rejected the request")
                     raise TnlError(code, message)

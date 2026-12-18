@@ -20,7 +20,7 @@ func TestRuntimeProjectReadsEvaluatedSnapshotThroughSymlink(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(alias, "tnl.config.ts")
-			if err := os.WriteFile(path, []byte(`export default () => ({`+inspection+`services: {web: {}}});`), 0600); err != nil {
+			if err := os.WriteFile(path, []byte(`export default () => ({`+inspection+`environments: {local: {services: {web: {http:{app:true}}}}}});`), 0600); err != nil {
 				t.Fatal(err)
 			}
 			project, err := clientproject.Resolve(t.Context(), clientproject.Selection{Path: path}, alias, [32]byte{})
@@ -58,7 +58,7 @@ func TestRuntimeProjectReadsEvaluatedSnapshotThroughSymlink(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if restored.Root != root || restored.Config.Services["web"].Protocol != nil {
+			if restored.Root != root || restored.Config.Services["web"].Protocol == nil || *restored.Config.Services["web"].Protocol != "http" {
 				t.Fatalf("owner changed selected project: %+v", restored.Project)
 			}
 			if inspection != "" && (restored.Config.Inspection == nil || restored.Config.Inspection.MaxBytes.Value() != 64<<20) {

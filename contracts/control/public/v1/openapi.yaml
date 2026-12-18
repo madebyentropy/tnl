@@ -7,7 +7,7 @@ info:
 
     - **Manage a deployment:** [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration), then [create a deployment](#tag/deployments/POST/v1/projects/{project_key}/deployments). See the [worked SDK example](https://tnl.dev/docs/control-api).
     - **Share a preview:** [list previews](#tag/previews/GET/v1/previews), then [create a share](#tag/shares/POST/v1/previews/{preview_id}/shares).
-    - **Build a publisher:** [create an enrollment](#tag/publisher-identities/POST/v1/publisher-enrollments), [exchange credentials](https://tnl.dev/docs/api/authority/v1#tag/publishers/POST/v1/publisher-enrollments/redeem), then [prepare a service run](#tag/service-runs/POST/v1/services/{service_id}/runs).
+    - **Publish an environment:** [register a publisher](#tag/integrations/POST/v1/publisher/integrations) with its paired installation, [read its assigned services](#tag/integrations/GET/v1/publisher/environment), then [prepare a service run](#tag/service-runs/POST/v1/services/{service_id}/runs).
     - **Find measurement origins:** [get server capabilities](#tag/discovery/GET/v1/discovery), then use the advertised ingress or relay origins. Ingress measurement is experimental and must be enabled by the operator.
 
     For hosted tnl, use `https://control.tnl.dev`. For self-hosted tnl, use your control URL. Start with [device sign-in](https://tnl.dev/docs/api/authority/v1#tag/sign-in/POST/v1/auth/device) to obtain a control-session access token. Publishing and server operations use the credentials named beside each operation.
@@ -61,11 +61,11 @@ tags:
 
       Keep the publisher's private signing key on the publisher. Manage its permissions here.
   - name: deployment-runtime
-    x-displayName: Deployment publishers
-    description: Assign deployment services to running publishers.
+    x-displayName: Environment names
+    description: Rename an environment or its DNS namespace.
   - name: publisher-runtime
     x-displayName: Publisher processes
-    description: Start, renew, and stop publisher processes.
+    description: Record process observations using a current publisher grant.
   - name: service-runs
     x-displayName: Service runs
     description: |-
@@ -131,6 +131,8 @@ paths:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations"
   /v1/integrations/{integration_id}:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}"
+  /v1/integrations/{integration_id}/publishers:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}~1publishers"
   /v1/integrations/{integration_id}/use:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}~1use"
   /v1/integration-setups:
@@ -141,8 +143,6 @@ paths:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1integrations"
   /v1/publisher/environment:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1environment"
-  /v1/publisher/activation/finish:
-    $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1activation~1finish"
   /v1/projects/resolve-source:
     $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1resolve-source"
   /v1/projects/{project_key}/configuration:
@@ -173,20 +173,10 @@ paths:
     $ref: "./paths/service-runs.yaml#/paths/~1v1~1publisher~1watch"
   /v1/services/{service_id}/runs/{service_run_id}:
     $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}"
-  /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication:
-    $ref: "./paths/deployment-publication.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services~1{service}~1publication"
-  /v1/projects/{project_key}/deployments/{deployment}/services:
-    $ref: "./paths/deployment-publication.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services"
   /v1/projects/{project_key}/deployment-credentials:
     $ref: "./paths/deployment-credentials.yaml#/paths/~1v1~1projects~1{project_key}~1deployment-credentials"
   /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select:
     $ref: "./paths/deployment-connect.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services~1{service}~1select"
-  /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments:
-    $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publisher-enrollments"
-  /v1/projects/{project_key}/deployments/{deployment}/publishers:
-    $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publishers"
-  /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}:
-    $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publishers~1{publisher}"
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs:
     $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1connector-peer-pairs"
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/delivery:
@@ -233,10 +223,6 @@ paths:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1namespace~1rename"
   /v1/projects/{project_key}/deployments/{deployment}/rename:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1rename"
-  /v1/publisher/deployments/enroll:
-    $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1enroll"
-  /v1/publisher/deployments/verify:
-    $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1verify"
   /v1/publisher/runtimes/{publisher_identity_id}/inspect:
     $ref: "./paths/publishers.yaml#/paths/~1v1~1publisher~1runtimes~1{publisher_identity_id}~1inspect"
   /v1/publisher/runtimes/{publisher_identity_id}/start:
@@ -245,12 +231,6 @@ paths:
     $ref: "./paths/publishers.yaml#/paths/~1v1~1publisher~1runtimes~1{publisher_identity_id}~1renew"
   /v1/publisher/runtimes/{publisher_identity_id}/stop:
     $ref: "./paths/publishers.yaml#/paths/~1v1~1publisher~1runtimes~1{publisher_identity_id}~1stop"
-  /v1/publisher/deployments/lease:
-    $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1lease"
-  /v1/publisher/deployments/assignments:
-    $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1assignments"
-  /v1/publisher/deployments/configuration-acknowledgements:
-    $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1configuration-acknowledgements"
   /v1/teams/{team_id}/service-audit:
     $ref: "./paths/admin.yaml#/paths/~1v1~1teams~1{team_id}~1service-audit"
   /v1/services/{service_id}/runs/{service_run_id}/service-observations:
@@ -378,8 +358,6 @@ components:
       $ref: "./schemas/common.yaml#/securitySchemes/serviceRunAuth"
     publisherAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/publisherAuth"
-    deploymentPublisherLeaseAuth:
-      $ref: "./schemas/common.yaml#/securitySchemes/deploymentPublisherLeaseAuth"
     guestAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/guestAuth"
   parameters:
@@ -517,6 +495,10 @@ components:
       $ref: "./schemas/integrations.yaml#/schemas/Integration"
     IntegrationPage:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationPage"
+    IntegrationPublisherPage:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherPage"
+    IntegrationPublisherObservation:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherObservation"
     IntegrationSetup:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationSetup"
     IntegrationInstallation:
@@ -529,6 +511,8 @@ components:
       $ref: "./schemas/integrations.yaml#/schemas/AWSIntegrationProof"
     IntegrationPublisherRequest:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherRequest"
+    IntegrationAppSelection:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationAppSelection"
     IntegrationPublisherLease:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherLease"
     IntegrationPublisherAssignment:
@@ -559,20 +543,6 @@ components:
       $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentCredentialServiceSelection"
     DeploymentCredentialServiceProtocols:
       $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentCredentialServiceProtocols"
-    DeploymentPublishSelection:
-      $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentPublishSelection"
-    DeploymentPublishApproval:
-      $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentPublishApproval"
-    DeploymentTemporaryPublication:
-      $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentTemporaryPublication"
-    CreateDeploymentPublisherEnrollmentRequest:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/CreateDeploymentPublisherEnrollmentRequest"
-    DeploymentPublisherEnrollment:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/DeploymentPublisherEnrollment"
-    DeploymentPublisher:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/DeploymentPublisher"
-    DeploymentPublisherPage:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/DeploymentPublisherPage"
     DeploymentTarget:
       $ref: "./schemas/deployments.yaml#/schemas/DeploymentTarget"
     DeploymentTargets:
@@ -635,40 +605,22 @@ components:
       $ref: "./schemas/projects.yaml#/schemas/ProjectServiceAccess"
     AppliedProjectConfiguration:
       $ref: "./schemas/projects.yaml#/schemas/AppliedProjectConfiguration"
+    EnvironmentPublisher:
+      $ref: "./schemas/projects.yaml#/schemas/EnvironmentPublisher"
     AppliedDeployment:
       $ref: "./schemas/projects.yaml#/schemas/AppliedDeployment"
     AppliedProjectService:
       $ref: "./schemas/projects.yaml#/schemas/AppliedProjectService"
-    RedeemDeploymentPublisherEnrollmentRequest:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/RedeemDeploymentPublisherEnrollmentRequest"
-    DeploymentPublisherIdentity:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherIdentity"
-    DeploymentPublisherStatus:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherStatus"
     PublisherRuntimeRequest:
       $ref: "./schemas/publishers.yaml#/schemas/PublisherRuntimeRequest"
     ConnectorProofSignature:
       $ref: "./schemas/connectors.yaml#/schemas/ConnectorProofSignature"
-    PublisherDeploymentReport:
-      $ref: "./schemas/publishers.yaml#/schemas/PublisherDeploymentReport"
-    PublisherDeploymentObservation:
-      $ref: "./schemas/publishers.yaml#/schemas/PublisherDeploymentObservation"
     PublisherRuntimeResponse:
       $ref: "./schemas/publishers.yaml#/schemas/PublisherRuntimeResponse"
     PublisherRuntimeStatus:
       $ref: "./schemas/publishers.yaml#/schemas/PublisherRuntimeStatus"
-    DeploymentPublisherLeaseRequest:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherLeaseRequest"
-    DeploymentPublisherLease:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherLease"
-    DeploymentPublisherVerification:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherVerification"
-    DeploymentPublisherAssignments:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherAssignments"
     DeploymentPublisherServiceAssignment:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherServiceAssignment"
-    DeploymentPublisherAcknowledgement:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherAcknowledgement"
+      $ref: "./schemas/integrations.yaml#/schemas/DeploymentPublisherServiceAssignment"
     ServiceAuditEvent:
       $ref: "./schemas/admin.yaml#/schemas/ServiceAuditEvent"
     ServiceAuditPage:

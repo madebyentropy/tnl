@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"math"
-	"strings"
 	"testing"
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/failure"
-	"github.com/madebyentropy/tnl/internal/observability"
-	"github.com/madebyentropy/tnl/internal/policy/publisherprovenance"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -53,7 +50,7 @@ func TestInvalidRuntimeReplyCannotStartOrRenew(t *testing.T) {
 
 func (c *lostStartControl) PublisherRuntime(_ context.Context, r controlv1.PublisherRuntimeRequest) (controlv1.PublisherRuntimeResponse, error) {
 	c.requests = append(c.requests, r)
-	if _, err := publisherproof.Verify(r.Assertion, "publisher", "key", publisherproof.RuntimeScope("scope", string(r.Action), r.ProcessRunId, r.ExpectedEpoch, publisherprovenance.Digest(r.Deployment)), "https://control.example/v1/publisher/runtimes/publisher/"+string(r.Action), c.public, time.Now()); err != nil {
+	if _, err := publisherproof.Verify(r.Assertion, "publisher", "key", publisherproof.RuntimeScope("scope", string(r.Action), r.ProcessRunId, r.ExpectedEpoch), "https://control.example/v1/publisher/runtimes/publisher/"+string(r.Action), c.public, time.Now()); err != nil {
 		return controlv1.PublisherRuntimeResponse{}, err
 	}
 	if c.replaced {
@@ -70,48 +67,30 @@ func (c *lostStartControl) PublisherRuntime(_ context.Context, r controlv1.Publi
 	return controlv1.PublisherRuntimeResponse{Epoch: epoch, LeaseExpiresAt: new(time.Now().Add(time.Minute))}, nil
 }
 
-func TestRuntimeDeploymentRetainedAcrossLostReply(t *testing.T) {
+func TestRuntimeStopRequiresConfirmedStartAndIsTerminal(t *testing.T) {
 	public, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	control := &lostStartControl{public: public}
-	report := controlv1.PublisherDeploymentReport{DeploymentId: "aws-example", Provider: "aws", ReplicaKey: "replica-1", Instance: "instance", Image: "ghcr.io/tnldotdev/tnl@sha256:" + strings.Repeat("a", 64), SoftwareVersion: "devel", TemplateVersion: "1", TemplateSha256: strings.Repeat("b", 64)}
-	expected := report
-	owner, err := New(control, "https://control.example", "publisher", "key", "scope", private, &report)
+	owner, err := New(control, "https://control.example", "publisher", "key", "scope", private)
 	if err != nil {
 		t.Fatal(err)
 	}
-	report.Image = "changed after construction"
 	if _, err := owner.Renew(t.Context()); !errors.Is(err, clientcontrol.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	if id := observability.IdentityFromContext(owner.ObservabilityContext(t.Context(), "team", "scope")); id != (observability.Identity{}) {
-		t.Fatal("unconfirmed runtime acquired deployment metric scope", id)
+	if err := owner.Stop(t.Context()); err != nil || len(control.requests) != 2 {
+		t.Fatal("unconfirmed runtime sent a stop", err)
 	}
 	if _, err := owner.Renew(t.Context()); err != nil {
 		t.Fatal(err)
-	}
-	parent := observability.ReplaceIdentity(t.Context(), observability.Identity{TeamID: "old-team", DeploymentID: "old-deployment", ServiceID: "old-service"})
-	scoped := owner.ObservabilityContext(parent, "team", "scope")
-	if id := observability.IdentityFromContext(scoped); id != (observability.Identity{TeamID: "team", DeploymentID: "scope", PublisherIdentityID: "publisher", ReportedDeploymentID: expected.DeploymentId, ReplicaKey: expected.ReplicaKey}) {
-		t.Fatal("accepted immutable runtime deployment was not bound to a fresh identity", id)
-	}
-	service := observability.NarrowIdentity(scoped, observability.Identity{ServiceID: "service"})
-	if id := observability.IdentityFromContext(service); id.DeploymentID != "scope" || id.ReportedDeploymentID != expected.DeploymentId || id.ReplicaKey != expected.ReplicaKey || id.ServiceID != "service" {
-		t.Fatal("service scope lost deployment provenance or retained a prior service", id)
-	}
-	if id := observability.IdentityFromContext(owner.ObservabilityContext(parent, "team", "different-deployment")); id != (observability.Identity{}) {
-		t.Fatal("runtime attributed a foreign deployment", id)
 	}
 	if _, err := owner.Renew(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Stop(t.Context()); err != nil {
 		t.Fatal(err)
-	}
-	if id := observability.IdentityFromContext(owner.ObservabilityContext(scoped, "team", "scope")); id != (observability.Identity{}) {
-		t.Fatal("stopped runtime retained deployment scope", id)
 	}
 	if _, err := owner.Renew(t.Context()); err == nil {
 		t.Fatal("stopped runtime renewed without a new process run")
@@ -123,8 +102,8 @@ func TestRuntimeDeploymentRetainedAcrossLostReply(t *testing.T) {
 		t.Fatal("stopped runtime sent another request", len(control.requests))
 	}
 	for _, request := range control.requests {
-		if request.Deployment == nil || *request.Deployment != expected {
-			t.Fatal("runtime metadata changed during lifecycle")
+		if request.ScopeId != "scope" || request.ProcessRunId != owner.run {
+			t.Fatal("runtime binding changed during lifecycle")
 		}
 	}
 }

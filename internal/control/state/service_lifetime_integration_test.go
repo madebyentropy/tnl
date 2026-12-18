@@ -9,9 +9,9 @@ import (
 )
 
 func TestIntegrationServiceRunDeadlineIncludesPublisherGrant(t *testing.T) {
-	d, now, request, _, service := serviceReleaseProject(t, "tcp", false)
+	d, now, request, _, service, host := serviceReleaseProject(t, "tcp", false)
 	ctx := t.Context()
-	publisher := serviceReleasePublisher(t, d, request, now)
+	publisher := host.access(t, d, request, false).PublisherIdentity
 	deadline := now.Truncate(time.Microsecond).Add(20 * time.Second)
 	if _, err := d.pool.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$2 WHERE id=$1`, publisher.GrantID, deadline); err != nil {
 		t.Fatal(err)
@@ -38,11 +38,11 @@ func TestIntegrationServiceRunRejectsExpirationDuringDatabaseWait(t *testing.T) 
 					continue
 				}
 				t.Run(operation+"/"+boundary+"/"+gate, func(t *testing.T) {
-					d, now, request, _, service := serviceReleaseProject(t, "tcp", false)
+					d, now, request, _, service, host := serviceReleaseProject(t, "tcp", false)
 					ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 					workers := newIntegrationWorkers(t, cancel)
 					defer workers.stop()
-					publisher := serviceReleasePublisher(t, d, request, now)
+					publisher := host.access(t, d, request, false).PublisherIdentity
 					var prepared ServiceRunPreparation
 					var run ServiceRunState
 					var err error
@@ -143,13 +143,13 @@ func TestIntegrationServiceRunRejectsExpirationDuringDatabaseWait(t *testing.T) 
 }
 
 func TestIntegrationServiceExpirationCannotBeExtendedByPublisherRenewal(t *testing.T) {
-	d, now, request, _, service := serviceReleaseProject(t, "tcp", false)
+	d, now, request, _, service, host := serviceReleaseProject(t, "tcp", false)
 	ctx := t.Context()
 	deadline := now.Truncate(time.Microsecond).Add(20 * time.Second)
 	if _, err := d.pool.Exec(ctx, `UPDATE control.services SET expires_at=$2 WHERE id=$1`, service.ID, deadline); err != nil {
 		t.Fatal(err)
 	}
-	publisher := serviceReleasePublisher(t, d, request, now)
+	publisher := host.access(t, d, request, false).PublisherIdentity
 	prepared, err := d.PrepareServiceRun(ctx, service.ID, publisher, "fixed-expiry", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil || !prepared.ExpiresAt.Equal(deadline) {
 		t.Fatal("preparation extended the service deadline", prepared.ExpiresAt, err)
@@ -239,12 +239,12 @@ func TestIntegrationEphemeralServiceCleanupKeepsSavedServicesAndWorktreeIdentity
 }
 
 func TestIntegrationEphemeralServiceCleanupWaitsForTheLastClosedRun(t *testing.T) {
-	d, now, request, _, service := serviceReleaseProject(t, "tcp", false)
+	d, now, request, _, service, host := serviceReleaseProject(t, "tcp", false)
 	ctx := t.Context()
 	if _, err := d.pool.Exec(ctx, `UPDATE control.services SET ephemeral=true WHERE id=$1`, service.ID); err != nil {
 		t.Fatal(err)
 	}
-	publisher := serviceReleasePublisher(t, d, request, now)
+	publisher := host.access(t, d, request, false).PublisherIdentity
 	prepared, err := d.PrepareServiceRun(ctx, service.ID, publisher, "ephemeral-idle", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil {
 		t.Fatal(err)

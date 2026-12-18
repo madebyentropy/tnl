@@ -43,6 +43,10 @@ type publicServiceControlFixture struct {
 	closureErr                           error
 }
 
+func (c *publicServiceControlFixture) RequestHTTPActivation(context.Context, string, ingressv1.HTTPActivationRequest) (bool, error) {
+	return false, ErrServiceAdmission
+}
+
 func (c *publicServiceControlFixture) ReadIngressServices(context.Context, string, ingressv1.IngressLeaseIdentity) (ingressv1.IngressServices, error) {
 	now := time.Now()
 	return ingressv1.IngressServices{ObservedAt: now, ValidUntil: now.Add(visitortoken.PolicyLifetime), Runs: []ingressv1.IngressServiceRun{}}, nil

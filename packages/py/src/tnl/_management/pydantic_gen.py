@@ -15,9 +15,8 @@ class IntegrationSpecProvider(StrEnum):
 
 
 class IntegrationSpecCompute(StrEnum):
-    """Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host."""
+    """Use ecs for AWS Fargate or host for a self-managed host."""
 
-    MICROVM = "microvm"
     ECS = "ecs"
     HOST = "host"
 
@@ -34,8 +33,7 @@ class IntegrationSpec(BaseModel):
     )
     provider: IntegrationSpecProvider = Field(..., description="Where publishers run.")
     compute: IntegrationSpecCompute = Field(
-        ...,
-        description="Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.",
+        ..., description="Use ecs for AWS Fargate or host for a self-managed host."
     )
     account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")] | None = Field(
         default=None,
@@ -64,6 +62,10 @@ class Integration(BaseModel):
         ...,
         description="Whether the team has approved a verified installation. This does not mean a publisher is running.",
     )
+    resource_id: str | None = Field(
+        default=None,
+        description="The approved CloudFormation stack ARN for a paired AWS integration. Use this exact stack to inspect configuration, even after an integration rename. Omitted for hosts and pending installations.",
+    )
     can_use: bool = Field(
         ...,
         description="Whether the caller's current membership can assign this integration when pushing an environment.",
@@ -78,6 +80,62 @@ class IntegrationPage(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     integrations: list[Integration] = Field(..., description="Registrations visible to the caller.")
+    next_cursor: str | None = Field(
+        default=None,
+        description="Pass this value unchanged to read the next page. Omitted on the last page.",
+    )
+
+
+class IntegrationPublisherObservationState(StrEnum):
+    """`idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
+
+    `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+    """
+
+    IDLE = "idle"
+    PREPARING = "preparing"
+    READY = "ready"
+    DRAINING = "draining"
+    UNAVAILABLE = "unavailable"
+
+
+class IntegrationPublisherObservation(BaseModel):
+    """Publisher process
+
+    The most recent state known to control for a publisher with a current lease.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    publisher: Annotated[str, Field(pattern=r"^p-[a-z2-7]{12}$")] = Field(
+        ...,
+        description="Display ID of this process. Use it to select this publisher for a connection.",
+    )
+    state: IntegrationPublisherObservationState = Field(
+        ...,
+        description="""`idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
+
+`draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.""",
+    )
+    services: Annotated[int, Field(ge=0)] = Field(
+        ...,
+        description="Number of assigned targets across environments. For an app publisher, count only the services this process has started and not yet closed.",
+    )
+    connections: Annotated[int, Field(ge=0)] = Field(
+        ...,
+        description="Number of ready publisher connections to current relays, excluding visitor streams.",
+    )
+
+
+class IntegrationPublisherPage(BaseModel):
+    """Integration publishers
+
+    Up to 100 current publisher processes in display ID order.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    publishers: Annotated[list[IntegrationPublisherObservation], Field(max_length=100)] = Field(
+        ..., description="One observation per publisher process, across all assigned projects."
+    )
     next_cursor: str | None = Field(
         default=None,
         description="Pass this value unchanged to read the next page. Omitted on the last page.",
@@ -104,14 +162,18 @@ class IntegrationSetup(BaseModel):
     )
     launcher_arn: str | None = Field(
         default=None,
-        description="The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.",
+        description="The customer-owned Lambda function approved for this AWS installation. Its identity stays the same when capacity settings change.",
+    )
+    on_demand: bool | None = Field(
+        default=None,
+        description="Whether visitors can start a publisher from zero. Present for AWS installations.",
     )
     approve_before: datetime = Field(
         ...,
         description="Approval must finish before this time. After expiry the installation must verify again.",
     )
     compute_resource: str | None = Field(
-        default=None, description="AWS ECS service or MicroVM image ARN. Omitted for a host."
+        default=None, description="AWS ECS service ARN. Omitted for a host."
     )
     runtime_role_id: str | None = Field(
         default=None,
@@ -135,25 +197,6 @@ class DeploymentTargetTls(BaseModel):
     hostname: Annotated[str, Field(min_length=1, max_length=253)] | None = Field(
         default=None,
         description="The hostname to verify in the target's TLS certificate. Omit to use the address's hostname.",
-    )
-
-
-class CreateDeploymentPublisherEnrollmentRequest(BaseModel):
-    """Create Deployment Publisher Enrollment Request
-
-    The services, enrollment capacity, and lifetime approved for new publishers.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    services: Annotated[list[str], Field(min_length=1)] = Field(
-        ...,
-        description="Existing services to approve. Control saves their IDs and protocols. Later name reuse, new services, or protocol changes do not expand the enrollment.",
-    )
-    max_members: Annotated[int, Field(ge=1, le=2147483647)] | None = Field(
-        default=1, description="Maximum number of publishers that may redeem this enrollment."
-    )
-    expires_in: Annotated[int, Field(ge=60, le=86400)] | None = Field(
-        default=600, description="Requested or returned lifetime in seconds."
     )
 
 
@@ -196,129 +239,6 @@ class ProjectTargetDiscovery(BaseModel):
     )
 
 
-class PublisherDeploymentReport(BaseModel):
-    """Publisher Deployment Report
-
-    Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
-
-    Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    deployment_id: Annotated[str, Field(max_length=48, pattern=r"^[a-z0-9][a-z0-9-]{0,47}$")] = (
-        Field(..., description="The stable ID of the deployment.")
-    )
-    provider: Annotated[
-        str, Field(min_length=1, max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")
-    ] = Field(
-        ...,
-        description="A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.",
-    )
-    replica_key: Annotated[
-        str, Field(max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")
-    ] = Field(..., description="The publisher-reported stable key for this deployment replica.")
-    instance: Annotated[str, Field(max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")] = (
-        Field(..., description="The cloud instance identifier reported by the publisher.")
-    )
-    image: Annotated[
-        str,
-        Field(max_length=512, pattern=r"^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$"),
-    ] = Field(
-        ...,
-        description="Reported digest-pinned image reference, without a tag, scheme or credentials. Control does not inspect the running image.",
-    )
-    software_version: Annotated[
-        str, Field(max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
-    ] = Field(..., description="The software version reported by the publisher.")
-    template_version: Annotated[
-        str, Field(max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$")
-    ] = Field(..., description="The deployment template version reported by the publisher.")
-    template_sha256: Annotated[str, Field(max_length=64, pattern=r"^[a-f0-9]{64}$")] = Field(
-        ..., description="SHA-256 digest of the deployment template reported by the publisher."
-    )
-
-
-class PublisherDeploymentObservationEvidence(StrEnum):
-    """These details are reported by the publisher, not verified against cloud state."""
-
-    PUBLISHER_REPORTED = "publisher_reported"
-
-
-class PublisherDeploymentObservation(BaseModel):
-    """Publisher Deployment Observation
-
-    A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    report: PublisherDeploymentReport
-    deployment_id: str = Field(..., description="The stable ID of the deployment.")
-    evidence: PublisherDeploymentObservationEvidence = Field(
-        ...,
-        description="These details are reported by the publisher, not verified against cloud state.",
-    )
-    first_observed_at: datetime = Field(
-        ..., description="When control first received this observation."
-    )
-    observed_at: datetime = Field(..., description="When the server observed this state.")
-
-
-class PublisherRuntimeStatusEvidence(StrEnum):
-    """The process state was observed by control."""
-
-    CONTROL_OBSERVED = "control_observed"
-
-
-class PublisherRuntimeStatusAddressFamily(StrEnum):
-    """The IP address family observed for this publisher process."""
-
-    IPV4 = "ipv4"
-    IPV6 = "ipv6"
-    UNKNOWN = "unknown"
-
-
-class PublisherRuntimeStatus(BaseModel):
-    """Publisher Runtime Status
-
-    The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
-
-    This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    publisher_identity_id: str = Field(..., description="The enrolled publisher identity ID.")
-    team_id: str = Field(..., description="The stable ID of the team.")
-    process_run_id: str = Field(
-        ..., description="A unique ID for this start of the publisher process."
-    )
-    epoch: Annotated[str, Field(pattern=r"^[0-9]+$")] = Field(
-        ...,
-        description="The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-    )
-    evidence: PublisherRuntimeStatusEvidence = Field(
-        ..., description="The process state was observed by control."
-    )
-    address_family: PublisherRuntimeStatusAddressFamily = Field(
-        ..., description="The IP address family observed for this publisher process."
-    )
-    started_at: datetime = Field(..., description="When this process or publication started.")
-    observed_at: datetime = Field(..., description="When the server observed this state.")
-    last_seen_at: datetime = Field(
-        ..., description="When control most recently heard from this publisher process."
-    )
-    lease_expires_at: datetime = Field(
-        ..., description="When the current lease expires unless it is renewed."
-    )
-    stopped_at: datetime | None = Field(
-        default=None, description="When the publisher explicitly stopped this process run."
-    )
-    active: bool = Field(
-        ...,
-        description="Whether the process lease is still live. This does not prove target reachability.",
-    )
-    deployment: PublisherDeploymentObservation | None = None
-
-
 class ServiceProtocol(StrEnum):
     """Service Protocol
 
@@ -330,95 +250,6 @@ class ServiceProtocol(StrEnum):
     MYSQL = "mysql"
     POSTGRES = "postgres"
     KUBERNETES = "kubernetes"
-
-
-class DeploymentPublisherEnrollment(BaseModel):
-    """Deployment Publisher Enrollment
-
-    The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    enrollment_id: str = Field(..., description="The ID of the approved publisher enrollment.")
-    enrollment_key: str = Field(
-        ..., description="Private secret used to enroll a publisher signing key."
-    )
-    deployment_id: str = Field(..., description="The stable ID of the deployment.")
-    expires_at: datetime = Field(
-        ..., description="The time after which this value or permission is no longer valid."
-    )
-    max_members: Annotated[int, Field(ge=1, le=2147483647)] = Field(
-        ..., description="Maximum number of publishers that may redeem this enrollment."
-    )
-    services: dict[str, ServiceProtocol] = Field(
-        ..., description="The services included in this request or response."
-    )
-
-
-class DeploymentPublisher(BaseModel):
-    """Deployment Publisher
-
-    A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
-
-    Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    team_id: str = Field(..., description="The stable ID of the team.")
-    project_key: str = Field(
-        ...,
-        description="The portable project key derived from its Git origin and configuration path.",
-    )
-    deployment_id: str = Field(..., description="The stable ID of the deployment.")
-    deployment_name: str = Field(..., description="The deployment's current configuration key.")
-    publisher_identity_id: str = Field(..., description="The enrolled publisher identity ID.")
-    key_id: str = Field(..., description="The identifier of the signing or verification key.")
-    observed_revision: Annotated[str, Field(pattern=r"^[0-9]+$")] = Field(
-        ...,
-        description="The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-    )
-    current_revision: Annotated[str, Field(pattern=r"^[0-9]+$")] = Field(
-        ...,
-        description="The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-    )
-    snapshot_at: datetime = Field(
-        ..., description="When this publisher configuration snapshot was recorded."
-    )
-    acknowledged_at: datetime | None = Field(
-        default=None, description="When the publisher last confirmed its installed configuration."
-    )
-    healthy: bool = Field(
-        ...,
-        description="Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.",
-    )
-    lease_expires_at: datetime | None = Field(
-        default=None, description="When the current lease expires unless it is renewed."
-    )
-    runtime: PublisherRuntimeStatus | None = None
-    services: dict[str, ServiceProtocol] = Field(
-        ...,
-        description="Captured service/protocol approval, not a claim of current reachability. Services added later are not approved.",
-    )
-    revoked_at: datetime | None = Field(
-        default=None,
-        description="When this credential or grant was revoked. Omitted if it has not been revoked.",
-    )
-
-
-class DeploymentPublisherPage(BaseModel):
-    """Deployment Publisher Page
-
-    A page of publishers belonging to a deployment.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    publishers: Annotated[list[DeploymentPublisher], Field(max_length=100)] = Field(
-        ..., description="Publishers included in this page."
-    )
-    next_cursor: str | None = Field(
-        default=None,
-        description="Pass this value as the cursor for the next page. Omitted when there are no more results.",
-    )
 
 
 class TargetSecurity(BaseModel):
@@ -495,7 +326,7 @@ class DeploymentTargetStatus(BaseModel):
 class CreateDeploymentRequest(BaseModel):
     """Create Deployment Request
 
-    A deployment name and targets for existing project service declarations.
+    A deployment name and targets for existing project service declarations. Creation saves an unassigned environment. Push the environment with `via` to assign infrastructure.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -569,6 +400,10 @@ class Deployment(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+    via: str | None = Field(
+        default=None,
+        description="Current integration name for this environment. Omitted when unassigned.",
+    )
     id: str = Field(..., description="The stable identifier of this record. Treat it as opaque.")
     team_id: ResourceId
     project_key: str = Field(
@@ -691,20 +526,6 @@ class GetIntegrationSetupResponse(RootModel[IntegrationSetup]):
     root: IntegrationSetup
 
 
-class ApproveIntegrationPath(BaseModel):
-    reference: str = Field(..., description="The nonsecret reference of the verified installation.")
-
-
-class ApproveIntegrationQuery(BaseModel):
-    team_id: ResourceId = Field(..., description="The stable ID of the team.")
-
-
-class ApproveIntegrationResponse(RootModel[Integration]):
-    """Paired integration"""
-
-    root: Integration
-
-
 class ListIntegrationsQuery(BaseModel):
     team_id: ResourceId = Field(..., description="The stable ID of the team.")
     cursor: Annotated[str, Field(max_length=2048)] | None = Field(
@@ -772,6 +593,26 @@ class RenameIntegrationResponse(RootModel[None]):
     """Integration renamed"""
 
     root: None
+
+
+class ListIntegrationPublishersPath(BaseModel):
+    integration_id: str = Field(
+        ..., description="The stable ID returned when the integration was created."
+    )
+
+
+class ListIntegrationPublishersQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+    cursor: Annotated[str, Field(max_length=2048)] | None = Field(
+        default=None,
+        description="Omit for the first page. Pass the previous page's `next_cursor` unchanged for the same team, integration and caller.",
+    )
+
+
+class ListIntegrationPublishersResponse(RootModel[IntegrationPublisherPage]):
+    """Current publisher processes, including publishers waiting for assignments."""
+
+    root: IntegrationPublisherPage
 
 
 class SetIntegrationUseBody(BaseModel):
@@ -923,108 +764,3 @@ class UpdateDeploymentResponse(RootModel[Deployment]):
     """Updated deployment"""
 
     root: Deployment
-
-
-class CreateDeploymentPublisherEnrollmentBody(
-    RootModel[CreateDeploymentPublisherEnrollmentRequest]
-):
-    root: CreateDeploymentPublisherEnrollmentRequest
-
-
-class CreateDeploymentPublisherEnrollmentHeaders(BaseModel):
-    idempotency_key: Annotated[str, Field(min_length=1, max_length=128)] = Field(
-        ...,
-        alias="Idempotency-Key",
-        description="A caller-chosen key for retrying the same operation. Keep the key and request unchanged.",
-    )
-
-
-class CreateDeploymentPublisherEnrollmentPath(BaseModel):
-    project_key: str = Field(
-        ...,
-        description="The portable project key derived from its Git origin and configuration path.",
-    )
-    deployment: str = Field(..., description="Deployment name or ID within the selected project.")
-
-
-class CreateDeploymentPublisherEnrollmentQuery(BaseModel):
-    team_id: ResourceId = Field(..., description="The stable ID of the team.")
-
-
-class CreateDeploymentPublisherEnrollmentResponse(RootModel[DeploymentPublisherEnrollment]):
-    """New or recovered bounded enrollment"""
-
-    root: DeploymentPublisherEnrollment
-
-
-class ListDeploymentPublishersPath(BaseModel):
-    project_key: str = Field(
-        ...,
-        description="The portable project key derived from its Git origin and configuration path.",
-    )
-    deployment: str = Field(
-        ..., description="The deployment key selected in project configuration."
-    )
-
-
-class ListDeploymentPublishersQuery(BaseModel):
-    team_id: ResourceId = Field(..., description="The stable ID of the team.")
-    after: str | None = Field(
-        default=None,
-        description="Return entries after this cursor. Use the value from the previous page.",
-    )
-    limit: Annotated[int, Field(ge=1, le=100)] | None = Field(
-        default=50, description="Maximum number of entries to return in this page."
-    )
-
-
-class ListDeploymentPublishersResponse(RootModel[DeploymentPublisherPage]):
-    """Deployment publisher page in bytewise publisher ID order"""
-
-    root: DeploymentPublisherPage
-
-
-class RevokeDeploymentPublisherPath(BaseModel):
-    project_key: str = Field(
-        ...,
-        description="The portable project key derived from its Git origin and configuration path.",
-    )
-    deployment: str = Field(
-        ..., description="The deployment key selected in project configuration."
-    )
-    publisher: str = Field(
-        ..., description="The publisher identity ID within the selected deployment."
-    )
-
-
-class RevokeDeploymentPublisherQuery(BaseModel):
-    team_id: ResourceId = Field(..., description="The stable ID of the team.")
-
-
-class RevokeDeploymentPublisherResponse(RootModel[None]):
-    """Publisher revoked"""
-
-    root: None
-
-
-class GetDeploymentPublisherPath(BaseModel):
-    project_key: str = Field(
-        ...,
-        description="The portable project key derived from its Git origin and configuration path.",
-    )
-    deployment: str = Field(
-        ..., description="The deployment key selected in project configuration."
-    )
-    publisher: str = Field(
-        ..., description="The publisher identity ID within the selected deployment."
-    )
-
-
-class GetDeploymentPublisherQuery(BaseModel):
-    team_id: ResourceId = Field(..., description="The stable ID of the team.")
-
-
-class GetDeploymentPublisherResponse(RootModel[DeploymentPublisher]):
-    """Publisher observation without credentials or targets"""
-
-    root: DeploymentPublisher

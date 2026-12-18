@@ -41,6 +41,11 @@ func (d *Database) CompleteStorageKeyRotation(ctx context.Context) (retErr error
 	}
 }
 
+// older installations may still have encrypted enrollment rows.
+func deploymentPublisherEnrollmentContext(id string) string {
+	return "deployment-publisher-enrollment/" + id
+}
+
 func storageRotationError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil

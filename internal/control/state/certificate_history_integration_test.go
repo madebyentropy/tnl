@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"testing"
-	"time"
 )
 
 func TestIntegrationCertificateHistoryWithoutCountLimit(t *testing.T) {
@@ -17,16 +16,12 @@ func TestIntegrationCertificateHistoryWithoutCountLimit(t *testing.T) {
 		"app": {Target: "localhost:3000"},
 	}}
 	r = selectedProjectRequest(r, "production")
-	if _, err := d.ApplyProjectConfiguration(ctx, r); err != nil {
+	host := pairPublicationHost(t, d, &r)
+	if _, err := d.PushEnvironment(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	assignment := replica.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
+	access, env := host.assigned(t, d, r, false)
+	assignment := env.Services[0]
 	registerCertificatePlanRelays(t, d, now)
 	prep, err := d.PrepareServiceRun(ctx, assignment.ServiceID, access.PublisherIdentity, "history", now,
 		ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}})
@@ -41,7 +36,7 @@ func TestIntegrationCertificateHistoryWithoutCountLimit(t *testing.T) {
 		SELECT $1, encode(sha256(convert_to(plan::text,'UTF8')),'hex'), plan
 		FROM (SELECT jsonb_build_object('cache_key','plan-'||n||'.example',
 			'scope','plan-'||n||'.example','identifiers',jsonb_build_array('plan-'||n||'.example'),
-			'challenge_method','dns-01') AS plan FROM generate_series(1,1024) n) plans`, replica.member.PublisherIdentityID); err != nil {
+			'challenge_method','dns-01') AS plan FROM generate_series(1,1024) n) plans`, access.PublisherIdentity.ID); err != nil {
 		t.Fatal(err)
 	}
 	const directory = "https://acme.example.test/directory"
@@ -61,8 +56,13 @@ func TestIntegrationCertificateHistoryWithoutCountLimit(t *testing.T) {
 			t.Fatal("could not issue with 1024 existing certificate plans", err)
 		}
 	}
-	assignments, err := d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now)
-	if err != nil || len(assignments.CertificateStatePlans) != 1025 {
-		t.Fatal("assignment response lost plan history or duplicated a retry", len(assignments.CertificateStatePlans), err)
+	var count int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_certificate_checkpoints WHERE publisher_identity_id=$1`,
+		access.PublisherIdentity.ID).Scan(&count); err != nil || count != 1025 {
+		t.Fatal("lost plan history or duplicated a retry", count, err)
+	}
+	current, err := d.AssignedEnvironment(ctx, access.Token, now)
+	if err != nil || len(current.Services) != 1 || current.Services[0].ServiceID != assignment.ServiceID {
+		t.Fatal("certificate history blocked assignment refresh", err)
 	}
 }

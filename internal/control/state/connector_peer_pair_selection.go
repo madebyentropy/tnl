@@ -10,10 +10,10 @@ import (
 )
 
 type connectorRunSelection struct {
-	id, hostname string
-	number       int64
-	until        time.Time
-	pair         *ConnectorPeerPairReady
+	id, hostname, publisher string
+	number                  int64
+	until                   time.Time
+	pair                    *ConnectorPeerPairReady
 }
 
 // select the run, its hostname, and both relay hints in one statement. a
@@ -21,12 +21,13 @@ type connectorRunSelection struct {
 // the left join retains a routable run with just one ready connection.
 func readConnectorRunSelection(ctx context.Context, tx pgx.Tx, candidate string, args ...any) (result connectorRunSelection, err error) {
 	rows, err := tx.Query(ctx, `WITH candidate AS (`+candidate+`)
-		SELECT r.id,r.run_number,r.certificate_hostname,c.valid_until,r.publisher_identity_id,
+		SELECT r.id,r.run_number,r.certificate_hostname,c.valid_until,r.publisher_identity_id,COALESCE(p.display_id,''),
 			COALESCE(leg.connection_slot,-1),COALESCE(leg.publisher_connection_id,''),
 			COALESCE(leg.connection_assignment_revision,0),COALESCE(leg.relay_service_id,''),
 			COALESCE(leg.relay_id,''),COALESCE(leg.relay_run_id,''),COALESCE(leg.relay_lease_revision,0),
 			COALESCE(leg.connector_address,''),COALESCE(leg.connector_tls_server_name,'')
 		FROM candidate c JOIN control.service_runs r ON r.id=c.id AND r.run_number=c.run_number
+		LEFT JOIN control.integration_publishers p ON p.publisher_identity_id=r.publisher_identity_id
 		LEFT JOIN LATERAL (
 			SELECT slot.*,endpoint.connector_address,endpoint.connector_tls_server_name FROM control.service_connection_slots slot
 			JOIN control.relay_leases l USING(relay_id,relay_run_id,relay_lease_revision,relay_service_id)
@@ -46,7 +47,7 @@ func readConnectorRunSelection(ctx context.Context, tx pgx.Tx, candidate string,
 		var slot int
 		var leg ConnectorPeerPairRelay
 		lease := &leg.RelayLease
-		if err := rows.Scan(&result.id, &result.number, &result.hostname, &result.until, &pair.PublisherIdentityID,
+		if err := rows.Scan(&result.id, &result.number, &result.hostname, &result.until, &pair.PublisherIdentityID, &result.publisher,
 			&slot, &leg.PublisherConnectionID, &leg.AssignmentRevision, &lease.RelayServiceID, &lease.RelayID,
 			&lease.RelayRunID, &lease.RelayLeaseRevision, &leg.RelayAddress, &leg.TLSServerName); err != nil {
 			return result, err

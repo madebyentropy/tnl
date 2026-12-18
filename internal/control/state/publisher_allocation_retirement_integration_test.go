@@ -8,7 +8,7 @@ import (
 
 func startAllocatedServiceRun(t *testing.T, f deploymentPublicationFixture, access PublisherAccess) deploymentServiceRunFixture {
 	t.Helper()
-	service, err := f.d.AllocateDeploymentPublication(t.Context(), f.allocation(t, access))
+	service, err := f.d.AllocatePublisherService(t.Context(), access.PublisherIdentity, temporaryRequest(t), f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,6 +21,26 @@ func startAllocatedServiceRun(t *testing.T, f deploymentPublicationFixture, acce
 		t.Fatal(err)
 	}
 	return deploymentServiceRunFixture{service, prepared, run}
+}
+
+// older runs could hold an exact certificate inside an environment namespace.
+// preserve that starting state so retirement cannot rely on a wildcard match.
+func useHistoricalExactScope(t *testing.T, d *Database, service string) {
+	t.Helper()
+	if _, err := d.pool.Exec(t.Context(), `UPDATE control.services SET certificate_scope=certificate_hostname WHERE id=$1`, service); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func historicalManagedEndpoint(t *testing.T, f deploymentPublicationFixture, service string) {
+	t.Helper()
+	useHistoricalExactScope(t, f.d, service)
+	tag, err := f.d.pool.Exec(t.Context(), `UPDATE control.service_endpoints
+		SET dns_automation=true,dns_state='pending',dns_available_at=$2
+		WHERE service_id=$1 AND retired_at IS NULL AND public`, service, f.now)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("missing managed endpoint", err)
+	}
 }
 
 func completeAllocationRetirementDNS(t *testing.T, d *Database, now time.Time) {
@@ -46,18 +66,23 @@ func completeAllocationRetirementDNS(t *testing.T, d *Database, now time.Time) {
 func TestIntegrationDeploymentAllocationNamespaceRetirement(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
 	_, _, _, _ = publishRunPrerequisitesInDatabase(t, f.d, f.now, nil)
-	r, _, access, _ := f.approve(t, nil, "restricted")
+	access := f.host.access(t, f.d, f.project, true)
+	scope := DeploymentScope{TeamID: f.project.TeamID, ProjectKey: f.project.ProjectKey, ActorID: f.project.ActorID}
 	var namespace string
 	if err := f.d.pool.QueryRow(t.Context(), `SELECT namespace FROM control.deployments WHERE id=$1`, f.production.ID).Scan(&namespace); err != nil {
 		t.Fatal(err)
 	}
-	certified, pending := startAllocatedServiceRun(t, f, access), startAllocatedServiceRun(t, f, access)
+	web, api := f.production.Services["web"].ID, f.production.Services["api"].ID
+	historicalManagedEndpoint(t, f, web)
+	historicalManagedEndpoint(t, f, api)
+	certified := startDeploymentServiceRun(t, f, access, web, "certified")
+	pending := startDeploymentServiceRun(t, f, access, api, "pending")
 	installPrivateTestCertificate(t, f.d, certified.prepared, certified.run, f.now, 10*24*time.Hour)
 	work := createPlanIssuanceWork(t, f.d, f.now, pending.run, pending.prepared.CertificatePlan, false, nil)
 	if certified.prepared.CertificatePlan.Scope == namespace {
 		t.Fatal("fixture did not exercise exact-host certificate retirement")
 	}
-	if err := f.d.DeleteDeployment(t.Context(), r.DeploymentScope, f.production.ID, f.production.Revision, f.now); err != nil {
+	if err := f.d.DeleteDeployment(t.Context(), scope, f.production.ID, f.production.Revision, f.now); err != nil {
 		t.Fatal(err)
 	}
 	reusable := func(at time.Time, want bool) {
@@ -87,8 +112,10 @@ func TestIntegrationDeploymentAllocationNamespaceRetirement(t *testing.T) {
 func TestIntegrationDeploymentAllocationCertificateSurvivesEndpointReassignment(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
 	_, _, _, _ = publishRunPrerequisitesInDatabase(t, f.d, f.now, nil)
-	_, _, access, _ := f.approve(t, nil, "restricted")
-	certified := startAllocatedServiceRun(t, f, access)
+	access := f.host.access(t, f.d, f.project, true)
+	api := f.production.Services["api"].ID
+	historicalManagedEndpoint(t, f, api)
+	certified := startDeploymentServiceRun(t, f, access, api, "certified")
 	installPrivateTestCertificate(t, f.d, certified.prepared, certified.run, f.now, 10*24*time.Hour)
 	var namespace string
 	if err := f.d.pool.QueryRow(t.Context(), `SELECT namespace FROM control.service_endpoints WHERE service_id=$1`, certified.service.ID).Scan(&namespace); err != nil {
@@ -98,15 +125,18 @@ func TestIntegrationDeploymentAllocationCertificateSurvivesEndpointReassignment(
 	if err := f.d.pool.QueryRow(t.Context(), `SELECT certificate_namespace FROM control.service_runs WHERE id=$1`, certified.run.RunID).Scan(&capturedNamespace); err != nil || capturedNamespace != namespace {
 		t.Fatal("run did not capture the actual allocation endpoint namespace", err)
 	}
-	if err := f.d.DeletePublisherService(t.Context(), access.PublisherIdentity, certified.service.ID, f.now); err != nil {
-		t.Fatal(err)
-	}
 	current, err := f.d.GetProjectConfiguration(t.Context(), f.project.TeamID, f.project.ProjectKey, f.project.ActorID, "production")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := f.project
 	r.ExpectedRevision, r.Configuration, r.DNSAutomation = current.Revision, current.Configuration, true
+	delete(r.Configuration.Services, "api")
+	removed, err := f.d.ApplyProjectConfiguration(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ExpectedRevision = removed.Revision
 	web := r.Configuration.Services["web"]
 	web.Hostname = certified.service.Endpoint.Hostname
 	r.Configuration.Services["web"] = web

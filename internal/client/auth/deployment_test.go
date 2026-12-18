@@ -134,6 +134,13 @@ func TestDeploymentCredentialRejectsInvalidOrExpiredInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, approval := range []string{`{"services":{"web":"http"}}`, `{"temporary":"restricted"}`} {
+		permissions := `"permissions":{"connect":{"db":"postgres"},"publish":` + approval + `}`
+		stale := strings.Replace(string(data), `"permissions":{}`, permissions, 1)
+		if _, err := ParseDeploymentCredential(deploymentTokenPrefix + base64.RawURLEncoding.EncodeToString([]byte(stale))); !errors.Is(err, ErrDeploymentCredential) {
+			t.Fatal("accepted a credential with retired publication authority", err)
+		}
+	}
 	data = append([]byte(`{"unexpected":true,`), data[1:]...)
 	if _, err := ParseDeploymentCredential(deploymentTokenPrefix + base64.RawURLEncoding.EncodeToString(data)); !errors.Is(err, ErrDeploymentCredential) {
 		t.Fatal("accepted unknown private credential field", err)

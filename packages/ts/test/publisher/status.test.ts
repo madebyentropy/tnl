@@ -82,6 +82,9 @@ describe("publisher status replies", () => {
       { ...publication, service_run_id: "malformed" },
       { ...publication, publish_run_number: 3 },
       { ...publication, run_hostname: "https://other.example/" },
+      { ...publication, run_hostname: "p-abcdefghijklm.example" },
+      { ...publication, run_hostname: "p-abcdefghijk1.example" },
+      { ...publication, run_hostname: "p-abcdefghijklm" },
       { ...publication, run_hostname: "r-aaaaaaaaaaaaaaaaaaaaaaaaaa.example" },
     ])
       expect(() =>

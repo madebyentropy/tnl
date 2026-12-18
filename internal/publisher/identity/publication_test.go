@@ -26,43 +26,38 @@ func (a *publicationAuthority) ExchangePublisherAssertion(_ context.Context, cli
 	return "access", nil
 }
 
-type namedPublicationControl struct {
-	*privateScopeControl
-	team, project, deployment, name string
-	resolveErr                      error
-}
-
-func (c *namedPublicationControl) DeploymentPublication(_ context.Context, access, team, project, deployment, name string) (controlv1.Service, error) {
-	if access != "access" || team != c.team || project != c.project || deployment != c.deployment || name != c.name {
-		return controlv1.Service{}, ErrScope
-	}
-	return c.service, c.resolveErr
-}
-
-func namedPublicationFixture(t *testing.T) (*namedPublicationControl, *publicationAuthority, controlv1.DeploymentCredential) {
+func assignedPublicationFixture(t *testing.T) (*Native, *privateScopeControl, *publicationAuthority) {
 	t.Helper()
 	exact, control := privateScopeFixture(t)
 	control.service.Protocol = controlv1.ServiceProtocolHTTP
-	authority := &publicationAuthority{client: exact.identity.clientID, grant: exact.identity.grantID, key: exact.identity.keyID, private: exact.private}
-	approval := controlv1.DeploymentCredential{ClientId: authority.client, GrantId: authority.grant, KeyId: authority.key, TeamId: "team", ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)}
-	return &namedPublicationControl{privateScopeControl: control, team: approval.TeamId, project: approval.ProjectKey, deployment: "production", name: "web"}, authority, approval
-}
-
-func TestPrepareDeploymentKeepsActualGrantAndKeyWithExactServiceSelection(t *testing.T) {
-	control, authority, approval := namedPublicationFixture(t)
-	native, service, err := PrepareDeployment(t.Context(), control, authority, approval, authority.private, control.deployment, control.name)
+	team, err := opaqueid.New(opaqueid.TeamPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if native.identity.kind != "deployment_credential" || native.identity.serviceID != "" ||
-		native.selectedServiceID != service.Id || native.identity.grantID != approval.GrantId ||
-		native.identity.clientID != approval.ClientId || native.identity.keyID != approval.KeyId ||
+	control.service.TeamId = team
+	authority := &publicationAuthority{client: exact.identity.clientID, grant: exact.identity.grantID, key: exact.identity.keyID, private: exact.private}
+	native, err := NewAssignedService(control, authority, authority.private, team, authority.client, authority.key, authority.grant, control.service.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return native, control, authority
+}
+
+func TestAssignedPublicationKeepsActualGrantAndKeyWithExactServiceSelection(t *testing.T) {
+	native, control, authority := assignedPublicationFixture(t)
+	service, err := native.SavedService(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if native.identity.kind != "assignment" || native.identity.serviceID != service.Id ||
+		native.selectedServiceID != service.Id || native.identity.grantID != authority.grant ||
+		native.identity.clientID != authority.client || native.identity.keyID != authority.key ||
 		!bytes.Equal(native.private, authority.private) || authority.calls != 1 {
 		t.Fatal("named selection changed credential facts or manufactured an exact grant")
 	}
-	*service = controlv1.Service{}
+	service.Id = ""
 	approved, err := native.SavedService(t.Context())
-	if err != nil || approved.Id != control.service.Id {
+	if err != nil || approved.Id != control.service.Id || approved.Id == service.Id {
 		t.Fatal("caller mutation changed the selected service", err)
 	}
 	if _, err := native.PrepareServiceRun(t.Context(), approved.Id, "attempt", "access", ServiceDeclaration(approved)); err != nil {
@@ -83,39 +78,32 @@ func TestPrepareDeploymentKeepsActualGrantAndKeyWithExactServiceSelection(t *tes
 		t.Fatal("bound worker changed its service", err)
 	}
 	fork, err := native.Fork()
-	if err != nil || fork.identity.kind != "deployment_credential" || fork.selectedServiceID != native.selectedServiceID || fork.identity.grantID != native.identity.grantID {
-		t.Fatal("fork changed registered credential or selected service", err)
+	if err != nil || fork.identity != native.identity || fork.selectedServiceID != native.selectedServiceID {
+		t.Fatal("fork changed the assignment or selected service", err)
 	}
 	if err := native.NamespaceScope(); !errors.Is(err, ErrScope) {
-		t.Fatal("registered publication manufactured namespace permission", err)
+		t.Fatal("assigned publication acquired namespace permission", err)
 	}
 }
 
-func TestPrepareDeploymentRejectsUnapprovedOrInvalidServiceWithoutFallback(t *testing.T) {
-	for _, boundary := range []string{"permission", "team", "protocol", "disabled", "id", "expired-service", "expired-grant", "missing-name"} {
+func TestAssignedPublicationRejectsInvalidServiceWithoutFallback(t *testing.T) {
+	for _, boundary := range []string{"permission", "team", "disabled", "id", "expired-service"} {
 		t.Run(boundary, func(t *testing.T) {
-			control, authority, approval := namedPublicationFixture(t)
-			name := control.name
+			native, control, authority := assignedPublicationFixture(t)
 			switch boundary {
 			case "permission":
-				control.resolveErr = ErrScope
+				authority.grant = "replaced"
 			case "team":
 				control.service.TeamId = "other"
-			case "protocol":
-				control.service.Protocol = controlv1.Postgres
 			case "disabled":
 				control.service.Enabled = false
 			case "id":
 				control.service.Id = "invalid"
 			case "expired-service":
 				control.service.ExpiresAt = new(time.Now().Add(-time.Second))
-			case "expired-grant":
-				approval.ExpiresAt = time.Now().Add(-time.Second)
-			case "missing-name":
-				name = ""
 			}
-			native, service, err := PrepareDeployment(t.Context(), control, authority, approval, authority.private, control.deployment, name)
-			if err == nil || native != nil || service != nil || control.reads != 0 || len(control.declarations) != 0 {
+			service, err := native.SavedService(t.Context())
+			if !errors.Is(err, ErrScope) || service.Id != "" || control.reads > 1 || len(control.declarations) != 0 {
 				t.Fatal("invalid selection returned a worker or fell back to another publication")
 			}
 		})

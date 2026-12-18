@@ -50,16 +50,12 @@ func TestApplyDryRunDoesNotWriteWorkloadBinding(t *testing.T) {
 	}
 	path := filepath.Join(root, "tnl.json")
 	if err := os.WriteFile(path, []byte(`{
-		"version": 1, "tnl": {
-			"services": {"web": {}},
-			"deployments": {"production": {"targets": {"web": {"address": "http://web.example.test"}}}},
-			"workloads": {
-				"build": {"deployment": "production", "services": ["web"], "oidc": {
+		"version": 1, "tnl": {"environments":{"production":{"via":"office","services":{"web":{"http":{"address": "http://web.example.test"}}}}},"workloads": {
+				"build": {"environment": "production", "services": ["web"], "oidc": {
 					"issuer": "https://issuer.example.test", "jwks_url": "https://issuer.example.test/keys",
 					"claims": {"sub": "studio"}
 				}}
-			}
-		}
+			}}
 	}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +86,14 @@ func TestApplyDryRunDoesNotWriteWorkloadBinding(t *testing.T) {
 			body = authorityv1.DomainPage{}
 		case "GET /v1/projects/" + source.Key + "/configuration":
 			body = controlv1.AppliedProjectConfiguration{SourceFingerprint: source.Fingerprint, Revision: 1}
+		case "GET /v1/integrations":
+			if r.URL.Query().Get("team_id") != statusTestTeamOne {
+				t.Error("checked integration access on another team")
+			}
+			body = controlv1.IntegrationPage{Integrations: []controlv1.Integration{{
+				TeamId: statusTestTeamOne, Spec: controlv1.IntegrationSpec{Name: "office", Provider: "host", Compute: "host"},
+				Paired: true, CanUse: true,
+			}}}
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusBadRequest)
@@ -104,13 +108,14 @@ func TestApplyDryRunDoesNotWriteWorkloadBinding(t *testing.T) {
 	http.DefaultTransport = server.Client().Transport
 	defer func() { http.DefaultTransport = original }()
 	var output bytes.Buffer
-	err = run(t.Context(), []string{"--config", path, "apply", "--deployment", "production", "--dry-run", "--output", "json",
+	err = run(t.Context(), []string{"--config", path, "diff", "production", "--output", "json",
 		"--server", server.URL, "--state-dir", filepath.Join(root, "state")}, &output, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var preview applyDiff
 	if err := json.Unmarshal(output.Bytes(), &preview); err != nil || preview.Base != 1 ||
+		preview.Infrastructure == nil || preview.Infrastructure.Integration != "office" || preview.Infrastructure.Approval != "approved" ||
 		!slices.ContainsFunc(preview.Changes, func(change applyChange) bool {
 			return change.Resource == "workload" && change.Name == "build"
 		}) {

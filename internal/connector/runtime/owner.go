@@ -17,7 +17,11 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
+
+// leave time to return a bounded activation failure over the private socket.
+const preparationReplyTimeout = trafficlimits.ActivationTimeout + 5*time.Second
 
 // accept fencing, HTTP shutdown, and setup cleanup share one raw close. keep its
 // result even if the server's accept loop unregisters before Shutdown observes it.
@@ -38,6 +42,9 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 	startup, finishStartup := observability.ClientOperation(ctx, "connector.connections.startup")
 	defer func() { finishStartup(result) }()
 	backend := config.Backend
+	if !scope.ValidJobPublisher(config.Publisher, config.SDKPrepare != nil || config.SDKWorkload != nil || config.Persistent) {
+		return ErrInvalid
+	}
 	if scope.Validate() != nil || backend == nil || config.Persistent && config.OwnerAlive == nil {
 		return ErrInvalid
 	}
@@ -86,7 +93,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 		return err
 	}
 	defer lock.Close()
-	setup, finish := context.WithTimeout(startup, 30*time.Second)
+	setup, finish := context.WithTimeout(startup, trafficlimits.ActivationTimeout)
 	metadata, expires, err := backend.Start(setup)
 	finish()
 	if err != nil {
@@ -123,6 +130,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 	handle := Handle{Schema: Schema, URL: "http://" + listener.Addr().String(), Key: key, Directory: scope.Directory, ConfigDigest: scope.ConfigDigest, ExpiresAt: expires, Executable: executable}
 	if scope.Workload != "" {
 		handle.Workload, handle.TeamID = scope.Workload, scope.TeamID
+		handle.Publisher = config.Publisher
 	}
 	if err := WriteHandle(path, handle); err != nil {
 		return err
@@ -137,11 +145,12 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 		_ = os.Remove(path)
 	}()
 	state := Status{Schema: Schema, State: "ready", PID: os.Getpid(), ExpiresAt: expires, ProjectRuntime: metadata, ConnectionHandle: path, Executable: executable}
+	state.Publisher = config.Publisher
 	if config.Kubernetes != nil {
 		state.Kubeconfig = config.Kubernetes.Kubeconfig()
 	}
 	var stateMu sync.Mutex
-	server := &http.Server{BaseContext: func(net.Listener) context.Context { return observability.Independent(lifetime) }, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
+	server := &http.Server{BaseContext: func(net.Listener) context.Context { return observability.Independent(lifetime) }, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: preparationReplyTimeout, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
 	server.Handler = observability.LocalRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
@@ -157,6 +166,15 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 			return
 		}
 		operation := strings.TrimPrefix(r.URL.Path, "/v1/connections/")
+		// a job's pin applies to every borrower, including snapshot reads and
+		// kubeconfig exec helpers. a conflicting pin must never open a listener.
+		if config.Publisher != "" && request.Service != "" {
+			if request.Publisher != "" && request.Publisher != config.Publisher {
+				writeConnectionFailure(w, ErrConfigurationConflict)
+				return
+			}
+			request.Publisher = config.Publisher
+		}
 		if operation == "stop" {
 			deadline()
 			if request.ShutdownDeadline != nil {
@@ -201,7 +219,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 				writeConnectionFailure(w, ErrInvalid)
 				return
 			}
-			bounded, done := context.WithTimeout(r.Context(), 25*time.Second)
+			bounded, done := context.WithTimeout(r.Context(), trafficlimits.ActivationTimeout)
 			defer done()
 			prepared, err := config.SDKPrepare(bounded, request)
 			if err != nil {
@@ -256,19 +274,27 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 					return
 				}
 			}
-			bounded, done := context.WithTimeout(r.Context(), 25*time.Second)
+			bounded, done := context.WithTimeout(r.Context(), trafficlimits.ActivationTimeout)
 			defer done()
 			stop := context.AfterFunc(lifetime, done)
 			defer stop()
 			var prepared Prepared
 			var err error
 			if operation == "prepared" {
-				prepared, err = backend.SnapshotFor(request.Service, request.Assertion)
+				var key string
+				key, err = request.ListenerKey()
+				if err == nil {
+					prepared, err = backend.SnapshotFor(key, request.Assertion)
+				}
 			} else {
 				prepared, err = PrepareSnapshot(bounded, backend, request)
 			}
 			if err != nil {
 				writeConnectionFailure(w, err)
+				return
+			}
+			if prepared.Connection.Publisher != request.Publisher {
+				writeConnectionFailure(w, ErrInvalid)
 				return
 			}
 			if err := prepared.Validate(); err != nil {
@@ -290,7 +316,12 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 			defer done()
 			stop := context.AfterFunc(lifetime, done)
 			defer stop()
-			credential, err := config.Kubernetes.Credential(bounded, request.Service)
+			key, err := request.ListenerKey()
+			if err != nil {
+				writeConnectionFailure(w, err)
+				return
+			}
+			credential, err := config.Kubernetes.Credential(bounded, key)
 			if err != nil {
 				w.WriteHeader(503)
 				_, _ = io.WriteString(w, `{"code":"connections.unavailable"}`)

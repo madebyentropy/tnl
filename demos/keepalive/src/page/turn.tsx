@@ -10,7 +10,7 @@ import { InvitationUnavailable } from "../peers/invitation.ts";
 import { NoReachableHost } from "../network.ts";
 import { CertificateHandoffError } from "../hosting/certificate.ts";
 import type { HostUpdate } from "../hosting/messages.ts";
-import { Show } from "solid-js";
+import { createEffect, createMemo, onCleanup, Show } from "solid-js";
 import { PULSE_SECONDS, requestPulse } from "../hosting/activity.ts";
 import { canceledBy, HostingFailure } from "../diagnostics.ts";
 
@@ -32,6 +32,10 @@ export default function TurnView(props: {
     const current = props.host;
     return current?.type === "hosting" ? current : undefined;
   };
+  const active = createMemo(() => hosting() !== undefined);
+  createEffect(() => {
+    if (active()) onCleanup(protectHostingTab());
+  });
   return (
     <>
       <Show when={copy()}>
@@ -86,6 +90,49 @@ function CopyProgress(props: { received: number; total: number }) {
       {mb(props.received)} / {mb(props.total)} MB
     </p>
   );
+}
+
+function protectHostingTab() {
+  let active = true;
+  let pending = false;
+  let lock: WakeLockSentinel | undefined;
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  function release() {
+    const current = lock;
+    lock = undefined;
+    if (current !== undefined) void current.release().catch(() => {});
+  }
+  function visibility() {
+    if (document.visibilityState !== "visible") {
+      release();
+      return;
+    }
+    if (!active || pending || (lock !== undefined && !lock.released) || !navigator.wakeLock) return;
+    pending = true;
+    void navigator.wakeLock
+      .request("screen")
+      .then((acquired) => {
+        if (!active || document.visibilityState !== "visible") return acquired.release();
+        lock = acquired;
+        return undefined;
+      })
+      .catch(() => {})
+      .finally(() => {
+        pending = false;
+      });
+  }
+  window.addEventListener("beforeunload", warn);
+  document.addEventListener("visibilitychange", visibility);
+  visibility();
+  return () => {
+    active = false;
+    window.removeEventListener("beforeunload", warn);
+    document.removeEventListener("visibilitychange", visibility);
+    release();
+  };
 }
 
 export async function takeTurn(

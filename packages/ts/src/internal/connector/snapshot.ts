@@ -9,6 +9,8 @@ import {
   portSchema,
   transportIDSchema,
 } from "../values.js";
+import { handoffSchema } from "./handoff.js";
+import { publisherSchema } from "./selection.js";
 
 const tlsSchema = z
   .strictObject({
@@ -29,6 +31,8 @@ const address = {
   port: portSchema,
   expires_at: deadlineSchema,
   transport_id: transportIDSchema,
+  publisher: publisherSchema.exactOptional(),
+  handoff: handoffSchema.exactOptional(),
 };
 const http = { ...address, ssl: tlsSchema, url: httpsOriginSchema };
 

@@ -17,16 +17,16 @@ func FuzzLoadDocument(f *testing.F) {
 		text string
 		yaml bool
 	}{
-		{`{"version":1,"tnl":{"services":{"web":{}}}}`, false},
-		{"version: 1\ntnl:\n  services:\n    web: {}\n", true},
-		{"version: 1\ntnl: &loop {services: *loop}\n", true},
+		{`{"version":1,"tnl":{"environments":{"local":{"services":{"web":{"http":3000}}}}}}`, false},
+		{"version: 1\ntnl:\n  environments:\n    local:\n      services: {web: {http: 3000}}\n", true},
+		{"version: 1\ntnl: &loop {environments: *loop}\n", true},
 		{"version: 1\ntnl: !include other.yml\n", true},
 		{"version: 1\n---\nversion: 1\n", true},
 		{`{"version":1,"tnld":{"role":"standalone"}}`, false},
 		{`{"version":1,"version":1}`, false},
-		{`{"version":1,"tnl":{"services":{"web":{"http":{"readiness":{"path":"/ready"},"request_body_idle_timeout":"2s"}}},"inspection":{"max_bytes":"64MiB","retention":"1h"}}}`, false},
-		{`{"version":1,"tnl":{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"db.internal:5432","tls":false}}}}}}`, false},
-		{"version: 1\ntnl:\n  services: {db: {protocol: postgres}}\n  deployments:\n    local:\n      targets:\n        db:\n          address: db.internal:5432\n          tls:\n            <<: &trust {ca: system}\n            hostname: db.internal\n", true},
+		{`{"version":1,"tnl":{"environments":{"local":{"services":{"web":{"http":{"app":true,"readiness":{"path":"/ready"},"request_body_idle_timeout":"2s"}}}}},"inspection":{"max_bytes":"64MiB","retention":"1h"}}}`, false},
+		{`{"version":1,"tnl":{"environments":{"local":{"services":{"db":{"postgres":{"address":"db.internal:5432","tls":false}}}}}}}`, false},
+		{"version: 1\ntnl:\n  environments:\n    local:\n      services:\n        db:\n          postgres:\n            address: db.internal:5432\n            tls:\n              <<: &trust {ca: system}\n              hostname: db.internal\n", true},
 	} {
 		f.Add([]byte(seed.text), seed.yaml)
 	}

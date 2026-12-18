@@ -254,7 +254,7 @@ func TestSharedStreamRechecksSourceAfterWriterWait(t *testing.T) {
 					input.pair.binding.AdmitPacket = func(tunnelv1.PeerPacket) bool { return false }
 				}
 			}
-			n, err := out.sendPackets(t.Context(), []queuedFrame{{data: frames[0].Data, envelope: &frames[0]}}, nil)
+			n, err := out.sendPackets(t.Context(), []queuedFrame{{data: frames[0].Data, envelope: &frames[0]}}, endpointWrite{})
 			if err != ErrFrameDropped || n != 0 || w.calls != 0 {
 				t.Fatal("stale source reached the destination", n, err)
 			}

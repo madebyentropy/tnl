@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -78,7 +79,7 @@ func TestSharedStreamBurstChecksEachFrameAndCountsOnlyCompleteWrites(t *testing.
 			carrier := pair.Carrier(false)
 			carrier.live = pair.active
 			close(carrier.ready)
-			n, err := carrier.sendPackets(t.Context(), frames[:], nil)
+			n, err := carrier.sendPackets(t.Context(), frames[:])
 			if !errors.Is(err, tc.wantErr) || n != 2-tc.short || writer.calls != 1 || !bytes.Equal(writer.got, wire.Bytes()[:writer.limit]) {
 				t.Fatal("wrong authenticated prefix or replayed write", n, writer.calls, err)
 			}
@@ -101,7 +102,7 @@ func (w *streamDeadlineHook) SetWriteDeadline(until time.Time) error {
 }
 
 func TestSharedStreamRechecksPreparedWrite(t *testing.T) {
-	for _, change := range []string{"suspend", "revoke", "replace"} {
+	for _, change := range []string{"suspend", "revoke", "replace", "expired"} {
 		t.Run(change, func(t *testing.T) {
 			local, remote := net.Pipe()
 			defer local.Close()
@@ -138,10 +139,188 @@ func TestSharedStreamRechecksPreparedWrite(t *testing.T) {
 				data := signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(i + 1), Total: 1, Payload: []byte{1}})
 				frames[i] = queuedFrame{data: data, kind: tunnelv1.PeerData, revision: slot.Generation()}
 			}
-			n, err := p.active.sendPackets(t.Context(), frames[:], e)
-			if err != ErrFrameDropped || n != 0 || write.calls != 0 || counts[Attempted] != 2 || counts[Submitted] != 0 || counts[SendDropped] != 2 {
+			until, want := time.Now().Add(time.Second), ErrFrameDropped
+			if change == "expired" {
+				// the underlying writer ignores deadlines. refuse before calling it.
+				until, want = time.Now().Add(-time.Second), context.DeadlineExceeded
+			}
+			n, err := p.active.sendPackets(t.Context(), frames[:], endpointWrite{endpoint: e, until: until})
+			if err != want || n != 0 || write.calls != 0 || counts[Attempted] != 2 || counts[Submitted] != 0 || counts[SendDropped] != 2 {
 				t.Fatal("prepared frames escaped a late refusal", n, err, write.calls, counts)
 			}
+		})
+	}
+}
+
+type blockedEndpointStream struct {
+	net.Conn
+	writes int
+	join   chan struct{}
+}
+
+func (w *blockedEndpointStream) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes == 1 {
+		return len(p), nil
+	}
+	return w.Conn.Write(p)
+}
+
+func (w *blockedEndpointStream) SetDeadline(until time.Time) error {
+	err := w.Conn.SetDeadline(until)
+	if !until.After(time.Now()) {
+		<-w.join
+	}
+	return err
+}
+
+func TestEndpointStreamWriterInterruptsAndJoins(t *testing.T) {
+	for _, cause := range []string{"retire", "endpoint", "deadline"} {
+		t.Run(cause, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				e := &Endpoint{ctx: ctx, bindingActive: true}
+				live, conn, _ := readyStreamPair(t, nil)
+				writer := &blockedEndpointStream{Conn: conn, join: make(chan struct{})}
+				live.Conn = writer
+				stream := live.pair.Carrier(false)
+				stream.live = live
+				close(stream.ready)
+				// keep physical close from waking the write. the slot and endpoint
+				// must each interrupt it independently, even on a subsequent turn.
+				physical := make(chan struct{})
+				slot := NewCarrierSlot()
+				if err := slot.Install(WithCarrierClose(stream, func() error {
+					<-physical
+					return conn.Close()
+				})); err != nil {
+					t.Fatal(err)
+				}
+				revision := slot.Generation()
+				send := func(seq uint64, timeout time.Duration) <-chan error {
+					carrier, err := slot.enter(ctx, revision)
+					if err != nil || carrier == nil {
+						t.Fatal("enter stream", err)
+					}
+					frame := signedPacket(t, live.pair.binding, tunnelv1.PeerPacket{
+						Kind: tunnelv1.PeerData, Sender: live.pair.binding.Role, Sequence: seq, Total: 1, Payload: []byte{1},
+					})
+					result := make(chan error, 1)
+					go func() {
+						frames := []queuedFrame{{data: frame, kind: tunnelv1.PeerData, revision: revision}}
+						n, err := carrier.sendStream(e, stream, frames, time.Now().Add(timeout))
+						if (n == 1) != (err == nil) {
+							t.Error("wrong submitted prefix", n, err)
+						}
+						result <- err
+						slot.finishSend(revision, carrier, err)
+					}()
+					return result
+				}
+				if err := <-send(1, time.Hour); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				result := send(2, time.Second)
+				synctest.Wait()
+				if writer.writes != 2 {
+					t.Fatal("second write did not enter")
+				}
+				switch cause {
+				case "retire":
+					if _, err := slot.Retire(); err != nil {
+						t.Fatal(err)
+					}
+				case "endpoint":
+					cancel()
+				}
+				if err := <-result; !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatal("blocked write was not interrupted", err)
+				}
+				var want time.Duration
+				if cause == "deadline" {
+					want = time.Second
+				}
+				if elapsed := time.Since(start); elapsed != want {
+					t.Fatal("wrong interrupt time", elapsed, want)
+				}
+				close(physical)
+				closed := make(chan error, 1)
+				go func() { closed <- slot.Close() }()
+				synctest.Wait()
+				if cause != "deadline" && len(closed) != 0 {
+					t.Fatal("closed before interrupt returned")
+				}
+				close(writer.join)
+				if err := <-closed; err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+func TestEndpointStreamReaderInterruptsAndJoins(t *testing.T) {
+	for _, cause := range []string{"endpoint", "retire", "before-introduction"} {
+		t.Run(cause, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				e := &Endpoint{ctx: ctx}
+				live, conn, wire := readyStreamPair(t, nil)
+				blocked := &blockedEndpointStream{Conn: conn.Conn, join: make(chan struct{})}
+				live.Conn = blocked
+				stream := live.pair.Carrier(false)
+				live.pair.pending = make(chan *SharedStreamCarrier, 1)
+				slot := NewCarrierSlot()
+				physical := make(chan struct{})
+				if err := slot.Install(WithCarrierClose(stream, func() error {
+					<-physical
+					return conn.Close()
+				})); err != nil {
+					t.Fatal(err)
+				}
+				installed := slot.current
+				var frames [1]ForwardDatagram
+				if cause != "before-introduction" {
+					// let the reader establish the stream before any write.
+					live.reader.end = copy(live.reader.buf[:], wire(1))
+					live.pair.pending <- live
+					n, revision, err := slot.receiveFrames(ctx, slotReader{relay: e}, frames[:])
+					if err != nil || n != 1 || revision != slot.Generation() || frames[0].packet.Sequence != 1 {
+						t.Fatal("lost the first frame", n, err)
+					}
+					frames[0].Release()
+				}
+				result := make(chan error, 1)
+				go func() {
+					_, _, err := slot.receiveFrames(ctx, slotReader{relay: e}, frames[:])
+					result <- err
+				}()
+				synctest.Wait()
+				if cause == "endpoint" {
+					cancel()
+				} else if _, err := slot.Retire(); err != nil {
+					t.Fatal(err)
+				}
+				// even setup must leave the installation before physical close.
+				installed.work.Wait()
+				close(physical)
+				closed := make(chan error, 1)
+				go func() { closed <- slot.Close() }()
+				synctest.Wait()
+				if cause != "before-introduction" && len(closed) != 0 {
+					t.Fatal("retired before joining the read interrupt")
+				}
+				close(blocked.join)
+				if err := <-closed; err != nil {
+					t.Fatal(err)
+				}
+				if err := <-result; err != context.Canceled && err != net.ErrClosed {
+					t.Fatal("unexpected read result", err)
+				}
+			})
 		})
 	}
 }

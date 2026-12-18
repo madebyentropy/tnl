@@ -531,11 +531,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			sent = n
 			slot.finishSend(frame.revision, entered, writeErr)
 		case stream != nil:
-			ctx, cancel := context.WithDeadline(e.ctx, until)
-			stop := context.AfterFunc(entered.ctx, cancel)
-			n, writeErr := stream.sendPackets(ctx, frames, e)
-			stop()
-			cancel()
+			n, writeErr := entered.sendStream(e, stream, frames, until)
 			sent = n
 			slot.finishSend(frame.revision, entered, writeErr)
 		case entered != nil:
@@ -651,12 +647,13 @@ func (e *Endpoint) probeLoop() {
 
 func (e *Endpoint) receiveLoop(index int, p *path) {
 	verify := tunnelv1.NewPeerPacketAuth(e.config.Key)
-	var owner *Endpoint
+	var reader slotReader
 	if index == Direct {
 		verify = verify.WithWholeDirect()
-		owner = e
+		reader.direct = e
 	} else {
 		verify = verify.WithWholeRelay()
+		reader.relay = e
 	}
 	var frames [directBurst]ForwardDatagram
 	slot, replaceable := p.carrier.(*CarrierSlot)
@@ -665,7 +662,7 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 		var revision carrierRevision
 		var err error
 		if replaceable {
-			n, revision, err = slot.receiveFrames(e.ctx, owner, false, frames[:])
+			n, revision, err = slot.receiveFrames(e.ctx, reader, frames[:])
 		} else {
 			frames[0].Data, err = p.carrier.Receive(e.ctx)
 		}

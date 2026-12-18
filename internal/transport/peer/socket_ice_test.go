@@ -381,14 +381,21 @@ func TestNominatedSocketRequiresUniqueAuthenticatedSourceAndSharesQueueBudget(t 
 	}
 	_ = overlap.Close()
 	m.dispatch(stunRequest(t, "selected:remote").Raw, remote)
-	for range iceSocketQueue {
+	for range packetInput {
 		m.dispatch([]byte{1, 2}, remote)
 	}
-	if len(c.queue) != 1 || len(d.conn.queue) != iceSocketQueue-1 || m.queueDrops.Load() != 1 {
+	if len(c.queue) != 1 || len(d.conn.queue) != packetInput-1 || m.queueDrops.Load() != 1 {
 		t.Fatal("application traffic bypassed the shared bound or took a STUN check")
 	}
 	if b, err := d.Receive(t.Context()); err != nil || !bytes.Equal(b, []byte{2}) {
 		t.Fatal("missing application packet", err)
+	}
+	m.dispatch(stunRequest(t, "selected:remote").Raw, remote)
+	sibling := unitICEConn(t, mux, "sibling")
+	sibling.session.remotes[other] = sibling.icePacketConn
+	m.dispatch(stunRequest(t, "sibling:remote").Raw, other)
+	if len(c.queue) != 2 || len(sibling.queue) != 1 || m.queueDrops.Load() != 1 {
+		t.Fatal("a nominated burst blocked consent or a sibling session")
 	}
 	_ = c.Close()
 	if _, err := d.Receive(t.Context()); !errors.Is(err, net.ErrClosed) || c.session.queued != 0 {
@@ -437,7 +444,7 @@ func TestNominatedReaderChecksBothKeysBeforeQueueAndAuthorityAfter(t *testing.T)
 	if err := slot.installCarrier(reader, consent.valid, reader); err != nil {
 		t.Fatal(err)
 	}
-	for i, signer := range [][32]byte{{3}, peerKey, peerKey, peerKey} {
+	for i, signer := range [][32]byte{{3}, peerKey, peerKey, peerKey, peerKey, peerKey} {
 		frame, err := tunnelv1.SignPeerPacketFrame(tunnelv1.PeerPacket{BindingGeneration: 1, Sender: 1, Path: Direct, Kind: tunnelv1.PeerData, Sequence: uint64(i + 1), Total: 1, Payload: []byte{byte(i)}}, signer)
 		if err != nil {
 			t.Fatal(err)
@@ -449,21 +456,33 @@ func TestNominatedReaderChecksBothKeysBeforeQueueAndAuthorityAfter(t *testing.T)
 		m.dispatch(wire, remote)
 		clear(wire)
 	}
-	if len(d.conn.queue) != 3 || checks != 0 {
+	if len(d.conn.queue) != 5 || checks != 0 {
 		t.Fatal("dispatch queued unverified data or called the owner under the socket lock")
 	}
 	ctx, cancel := context.WithDeadline(t.Context(), until)
 	defer cancel()
 	denied = 2
 	frame, _, err := slot.receive(ctx, owner)
-	if err != nil || frame.direct.Sequence != 3 || !bytes.Equal(frame.direct.Payload, []byte{2}) || checks != 2 {
-		t.Fatal("reader skipped authority or lost the authenticated copy", frame.direct.Sequence, checks, err)
+	if err != nil || frame.packet.Sequence != 3 || !bytes.Equal(frame.packet.Payload, []byte{2}) || checks != 2 {
+		t.Fatal("reader skipped authority or lost the authenticated copy", frame.packet.Sequence, checks, err)
 	}
+	frame.Release()
 	// a different endpoint must verify its own key even if given the same slot.
 	other := &Endpoint{config: Config{Key: [32]byte{3}}}
 	frame, _, err = slot.receive(ctx, other)
-	if err != nil || frame.direct.Kind != 0 || len(frame.raw) == 0 || checks != 3 {
+	if err != nil || frame.packet.Kind != 0 || len(frame.Data) == 0 || checks != 3 {
 		t.Fatal("another endpoint borrowed authenticated input", checks, err)
+	}
+	var frames [directBurst]ForwardDatagram
+	n, revision, err := slot.receiveFrames(ctx, owner, false, frames[:])
+	if err != nil || n != 2 || revision != slot.Generation() || checks != 5 || d.conn.session.queued != 0 {
+		t.Fatal("reader did not transfer the remaining prefix", n, checks, err)
+	}
+	for i := range n {
+		if frames[i].packet.Sequence != uint64(i+5) || !bytes.Equal(frames[i].packet.Payload, []byte{byte(i + 4)}) {
+			t.Fatal("ready packets shared or reordered storage")
+		}
+		frames[i].Release()
 	}
 }
 

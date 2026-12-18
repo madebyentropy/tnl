@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
@@ -20,11 +21,25 @@ const peerKeepAlivePeriod = 10 * time.Second
 type SessionTransport struct {
 	packets      *Endpoint
 	transport    *quic.Transport
+	remote       net.Addr
 	observations bool
 }
 
 func NewSessionTransport(packets *Endpoint) *SessionTransport {
-	return &SessionTransport{packets: packets, transport: &quic.Transport{Conn: packets}}
+	return NewSocketSessionTransport(packets, nil)
+}
+
+// NewSocketSessionTransport lets inner QUIC use the shared socket's packet
+// batching capabilities. the endpoint still owns all reads and writes.
+func NewSocketSessionTransport(packets *Endpoint, socket *Socket) *SessionTransport {
+	t := &SessionTransport{packets: packets, transport: &quic.Transport{Conn: packets}}
+	if packets != nil {
+		t.remote = packets.RemoteAddr()
+		if socket != nil {
+			t.useSocket(socket)
+		}
+	}
+	return t
 }
 
 // EnableConnectorObservations opts into diagnostics without changing the
@@ -58,17 +73,18 @@ func (t *SessionTransport) Dial(ctx context.Context, trust *tls.Config, config *
 	if err != nil {
 		return nil, nil, err
 	}
-	connection, err := t.transport.Dial(ctx, t.packets.RemoteAddr(), trust, sessionQUICConfig(config))
+	connection, err := t.transport.Dial(ctx, t.remote, trust, sessionQUICConfig(config))
 	if err != nil {
 		return nil, nil, err
 	}
-	return adoptSession(ctx, connection, t.observations)
+	return adoptSession(ctx, connection, t.observations, t.packets.RemoteAddr())
 }
 
 // SessionListener accepts a peer connection. closing the listener
 // stops acceptance, not an accepted session or its packet carriers.
 type SessionListener struct {
 	listener     *quic.Listener
+	remote       net.Addr
 	observations bool
 }
 
@@ -84,7 +100,7 @@ func (t *SessionTransport) Listen(trust *tls.Config, config *quic.Config) (*Sess
 	if err != nil {
 		return nil, err
 	}
-	return &SessionListener{listener: listener, observations: t.observations}, nil
+	return &SessionListener{listener: listener, remote: t.packets.RemoteAddr(), observations: t.observations}, nil
 }
 
 func (l *SessionListener) Accept(ctx context.Context) (muxsession.MeasuredSession, *quic.Conn, error) {
@@ -92,15 +108,15 @@ func (l *SessionListener) Accept(ctx context.Context) (muxsession.MeasuredSessio
 	if err != nil {
 		return nil, nil, err
 	}
-	return adoptSession(ctx, connection, l.observations)
+	return adoptSession(ctx, connection, l.observations, l.remote)
 }
 
-func adoptSession(ctx context.Context, connection *quic.Conn, observations bool) (muxsession.MeasuredSession, *quic.Conn, error) {
+func adoptSession(ctx context.Context, connection *quic.Conn, observations bool, remote net.Addr) (muxsession.MeasuredSession, *quic.Conn, error) {
 	protocol := muxsession.ALPN
 	if observations && connection.ConnectionState().TLS.NegotiatedProtocol == tunnelv1.ConnectorObservationALPN {
 		protocol = tunnelv1.ConnectorObservationALPN
 	}
-	session, err := muxsession.AdoptQUICProtocol(connection, protocol)
+	session, err := muxsession.AdoptQUICProtocol(connection, protocol, remote)
 	if err != nil {
 		return nil, nil, errors.Join(err, connection.CloseWithError(1, "peer session rejected"))
 	}

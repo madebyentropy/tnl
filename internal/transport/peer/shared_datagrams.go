@@ -1,36 +1,33 @@
 package peer
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
-	"io"
 	"net"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
-	quic "github.com/quic-go/quic-go"
 )
 
 const (
 	sharedMaxPeers     = 64
-	sharedQueuePerPeer = 16
+	sharedQueuePerPeer = 2 * muxsession.DatagramBurst
 	sharedGlobalQueue  = 256
 )
 
 // PairBinding is supplied by the role owner after authenticating an exact pair,
 // delivery generation, direction, and path. the identifier alone is never a service grant.
 type PairBinding struct {
-	Delivery   tunnelv1.PeerDelivery
-	Key        [32]byte
-	Role       uint8
-	Path       uint8
-	service    bool
-	forwarding bool
+	Delivery tunnelv1.PeerDelivery
+	Key      [32]byte
+	Role     uint8
+	Path     uint8
+	service  bool
 	// AdmitPacket is an optional role-owned admission fence. it runs before
 	// queueing with only the header (nil payload). callbacks must be nonblocking,
 	// concurrency-safe, and never call back into this session.
@@ -56,6 +53,10 @@ func (b PairBinding) admit(p tunnelv1.PeerPacket) bool {
 
 func (b PairBinding) packet(frame []byte, sender uint8) (tunnelv1.PeerPacket, bool) {
 	p, err := tunnelv1.ParseRelayPeerPacket(frame)
+	return p, err == nil && b.matches(p, sender)
+}
+
+func (b PairBinding) matches(p tunnelv1.PeerPacket, sender uint8) bool {
 	// only endpoints possess the session key. relays check the authenticated
 	// envelope, shape, direction, revision, and replay, never the inner MAC.
 	generation := b.Delivery.Generation
@@ -63,7 +64,7 @@ func (b PairBinding) packet(frame []byte, sender uint8) (tunnelv1.PeerPacket, bo
 		// repairs advance the outer revision, not the established inner peer.
 		generation = 1
 	}
-	return p, err == nil && p.Sender == sender && p.Path == b.Path && p.BindingGeneration == generation
+	return p.Sender == sender && p.Path == b.Path && p.BindingGeneration == generation
 }
 
 type sharedPeer struct {
@@ -72,7 +73,7 @@ type sharedPeer struct {
 	receiveAuth tunnelv1.PeerDeliveryAuth
 	ctx         context.Context
 	cancel      context.CancelFunc
-	in          chan incomingDatagram
+	in          *muxsession.DatagramQueue[ForwardDatagram]
 	destination *CarrierSlot
 	out         []*deliveryDatagram
 	done        chan struct{}
@@ -81,28 +82,63 @@ type sharedPeer struct {
 	pacer       *packetPacer
 	replay      replayWindow
 	submitting  sync.WaitGroup
+	sending     bool // a member of the current physical turn, protected by owner.mu
 	drained     chan struct{}
 	writeErr    error // read after submitting.Wait
 }
 
-// DatagramEnvelope is proof of a checked UDP delivery MAC. the frame borrows
-// this storage until Release. only the shared reader can supply the proof;
-// a relay wrapper may inspect but must not modify the frame.
-type DatagramEnvelope struct {
-	source *sharedPeer
-	wire   []byte
-	record *muxsession.DatagramBuffer
+// ForwardDatagram moves one packet from the reader through admission to
+// the endpoint or forwarding writer. Data is immutable until Release.
+// only the shared reader can supply a verified delivery envelope. a stream
+// supplies standalone data; a nominated reader supplies a verified packet.
+type ForwardDatagram struct {
+	Data      []byte
+	source    *sharedPeer
+	wire      []byte
+	record    *muxsession.DatagramBuffer
+	packet    tunnelv1.PeerPacket
+	nominated packetStorage
+	revision  carrierRevision
 }
 
-func (e DatagramEnvelope) Release() { e.record.Release() }
-
-type incomingDatagram struct {
-	envelope DatagramEnvelope
-	revision carrierRevision
+func (f *ForwardDatagram) Release() {
+	if f.nominated != nil {
+		f.nominated.Release()
+	}
+	f.record.Release()
+	*f = ForwardDatagram{}
 }
 
-func (e DatagramEnvelope) matches(dst PairBinding, frame []byte) bool {
-	if e.source == nil || len(frame) == 0 || len(frame)+tunnelv1.PeerDeliveryHeaderBytes+tunnelv1.PeerDeliveryTagBytes != len(e.wire) || &frame[0] != &e.wire[tunnelv1.PeerDeliveryHeaderBytes] {
+func releaseDatagrams(frames []ForwardDatagram) {
+	for i := range frames {
+		frames[i].Release()
+	}
+}
+
+func (e *ForwardDatagram) owns(frame []byte) bool {
+	return e != nil && e.source != nil && len(frame) != 0 &&
+		len(frame)+tunnelv1.PeerDeliveryHeaderBytes+tunnelv1.PeerDeliveryTagBytes == len(e.wire) &&
+		&frame[0] == &e.wire[tunnelv1.PeerDeliveryHeaderBytes]
+}
+
+// Header never exposes the payload to role admission. a standalone frame
+// or one from a stream has no delivery proof and needs its own parse.
+func (f *ForwardDatagram) Header() (tunnelv1.PeerPacket, bool) {
+	p, ok := f.parse(f.Data)
+	p.Payload = nil
+	return p, ok
+}
+
+func (e *ForwardDatagram) parse(frame []byte) (tunnelv1.PeerPacket, bool) {
+	if e.owns(frame) {
+		return e.packet, true
+	}
+	p, err := tunnelv1.ParseRelayPeerPacket(frame)
+	return p, err == nil
+}
+
+func (e *ForwardDatagram) matches(dst PairBinding, frame []byte) bool {
+	if !e.owns(frame) {
 		return false
 	}
 	src := e.source.binding
@@ -113,36 +149,63 @@ func (e DatagramEnvelope) matches(dst PairBinding, frame []byte) bool {
 // each accepted envelope belongs to its queue until the writer takes it.
 // retirement can release queued entries, never the writer's in-flight entry.
 type deliveryDatagram struct {
-	data  [tunnelv1.MaxWholeRelayBytes]byte
-	n     int
-	kind  tunnelv1.PeerPacketKind
-	until time.Time
+	data [tunnelv1.MaxWholeRelayBytes]byte
+	// a relay can move a verified input record straight to its output
+	// scheduler. it still writes a fresh protected record on the other leg.
+	forwarded muxsession.OwnedDatagram
+	peer      *sharedPeer
+	n         int
+	header    tunnelv1.PeerPacket
+	fence     deliveryFence
+	retired   context.Context
+	until     time.Time
+}
+
+// the physical writer can outlive the endpoint sender's turn. keep the
+// original binding, including across a suspension without a slot change.
+type deliveryFence struct {
+	endpoint *Endpoint
+	epoch    uint64
+	revision carrierRevision
+}
+
+func (d *deliveryDatagram) wire() []byte {
+	if d.forwarded.Buffer != nil {
+		return d.forwarded.Data
+	}
+	return d.data[:d.n:d.n]
 }
 
 func (d *deliveryDatagram) observe(p *sharedPeer, stage PacketStage) {
 	if observe := p.binding.ObservePacket; observe != nil {
-		observe(PacketEvent{RelayUDP, stage, d.kind, d.n - tunnelv1.PeerDeliveryHeaderBytes - tunnelv1.PeerDeliveryTagBytes - tunnelv1.PeerPacketOverhead})
+		observe(PacketEvent{RelayUDP, stage, d.header.Kind, d.n - tunnelv1.PeerDeliveryHeaderBytes - tunnelv1.PeerDeliveryTagBytes - tunnelv1.PeerPacketOverhead})
 	}
 }
 
 var deliveryDatagrams = sync.Pool{New: func() any { return new(deliveryDatagram) }}
 
+func (d *deliveryDatagram) release() {
+	if d != nil {
+		if d.forwarded.Buffer != nil {
+			d.forwarded.Buffer.Release()
+			d.forwarded = muxsession.OwnedDatagram{}
+		}
+		d.fence = deliveryFence{}
+		d.retired = nil
+		d.peer = nil
+		deliveryDatagrams.Put(d)
+	}
+}
+
 func (p *sharedPeer) discardQueues() {
 	for _, frame := range p.out {
 		frame.observe(p, SendDropped)
-		deliveryDatagrams.Put(frame)
+		frame.release()
 	}
 	p.out = nil
 	// the session lock excludes new admissions. an entered receiver may
 	// already own one record, which stays live until that reader finishes.
-	for {
-		select {
-		case frame := <-p.in:
-			frame.envelope.Release()
-		default:
-			return
-		}
-	}
+	p.in.Discard(func(d ForwardDatagram) { d.Release() })
 }
 
 // replayWindow accepts two fragments of one sequence once, in any order,
@@ -207,7 +270,9 @@ type SharedDatagrams struct {
 	order          []*sharedPeer
 	next           int
 	queued         int
-	sending        *sharedPeer
+	sending        bool
+	mixed          context.Context
+	interrupt      context.CancelFunc
 	peak           int
 	drops          uint64
 	wake           chan struct{}
@@ -275,9 +340,8 @@ func (s *SharedDatagrams) register(b PairBinding, destination *CarrierSlot) (for
 		s.removeLocked(old)
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	// one 64 KiB write can arrive in about 56 whole packets before its
-	// consumer gets a turn. match the endpoint's bounded input capacity.
-	p := &sharedPeer{binding: b, ctx: ctx, cancel: cancel, in: make(chan incomingDatagram, packetQueue), done: make(chan struct{}), destination: destination}
+	// the shared reader never waits for an endpoint or forwarding worker.
+	p := &sharedPeer{binding: b, ctx: ctx, cancel: cancel, in: muxsession.NewDatagramQueue[ForwardDatagram](packetInput), done: make(chan struct{}), destination: destination}
 	p.out = make([]*deliveryDatagram, 0, sharedQueuePerPeer)
 	p.pacer = newPacketPacer()
 	p.auth = tunnelv1.NewRelayDatagramAuth(b.Key)
@@ -298,6 +362,10 @@ func (s *SharedDatagrams) removeLocked(p *sharedPeer) {
 	}
 	delete(s.peers, p.binding.Delivery.Pair)
 	p.cancel()
+	if p.sending && s.interrupt != nil {
+		s.interrupt()
+		s.mixed, s.interrupt = nil, nil
+	}
 	close(p.done)
 	s.queued -= len(p.out)
 	p.discardQueues()
@@ -316,12 +384,54 @@ func (s *SharedDatagrams) removeLocked(p *sharedPeer) {
 }
 
 func (s *SharedDatagrams) readLoop() {
+	var records [muxsession.DatagramBurst]muxsession.OwnedDatagram
 	for {
-		data, record, err := muxsession.ReceiveOwnedDatagram(s.ctx, s.conn)
+		n, err := s.conn.ReceiveDatagrams(s.ctx, records[:])
 		if err != nil {
 			s.cancel()
 			return
 		}
+		s.inputMu.Lock()
+		depth := s.admitRecords(records[:n])
+		s.inputMu.Unlock()
+		clear(records[:n])
+		yieldPacketBurst(depth, packetInput)
+	}
+}
+
+// one reader owns registration lookup, envelope verification and replay.
+// publish consecutive records for the same destination together, with the
+// exact destination revision seen before each record's admission.
+func (s *SharedDatagrams) admitRecords(records []muxsession.OwnedDatagram) int {
+	var frames [muxsession.DatagramBurst]ForwardDatagram
+	var events [muxsession.DatagramBurst]PacketEvent
+	var owner *sharedPeer
+	count, depth := 0, 0
+	publish := func() {
+		if count == 0 {
+			return
+		}
+		n, queued := owner.in.Push(frames[:count])
+		depth = max(depth, queued)
+		for i, event := range events[:count] {
+			if i >= n {
+				event.Stage = ReceiveDropped
+				frames[i].Release()
+			}
+			if observe := owner.binding.ObservePacket; observe != nil {
+				observe(event)
+			}
+		}
+		if n < count {
+			s.mu.Lock()
+			owner.drops += uint64(count - n)
+			s.drops += uint64(count - n)
+			s.mu.Unlock()
+		}
+		count = 0
+	}
+	for _, item := range records {
+		data, record := item.Data, item.Buffer
 		if len(data) < tunnelv1.PeerDeliveryHeaderBytes || len(data) > tunnelv1.MaxWholeRelayBytes {
 			record.Release()
 			continue
@@ -331,174 +441,52 @@ func (s *SharedDatagrams) readLoop() {
 			record.Release()
 			continue
 		}
-		s.inputMu.Lock()
 		p := s.peers[d.Pair]
 		if p == nil || p.binding.Delivery != d {
-			s.inputMu.Unlock()
 			record.Release()
 			continue
+		}
+		if p != owner {
+			publish()
+			owner = p
 		}
 		var revision carrierRevision
 		if p.destination != nil {
 			revision = p.destination.Generation()
 		}
-		_, frame, err := p.receiveAuth.Open(data)
-		packet, valid := p.binding.packet(frame, 1-p.binding.Role)
-		depth := 0
-		if err == nil && valid && p.binding.admit(packet) && p.replay.acceptPacket(packet, carrierRevision{}) {
-			select {
-			case p.in <- incomingDatagram{revision: revision, envelope: DatagramEnvelope{source: p, wire: data, record: record}}:
-				p.binding.ObservePacket.packet(RelayUDP, Received, packet)
-				record = nil
-				depth = len(p.in)
-			default:
-				p.binding.ObservePacket.packet(RelayUDP, ReceiveDropped, packet)
-				s.mu.Lock()
-				p.drops++
-				s.drops++
-				s.mu.Unlock()
-			}
-		}
-		s.inputMu.Unlock()
-		record.Release()
-		// give the pair a turn on a burst, never wait for its consumer.
-		yieldPacketBurst(depth, packetQueue)
-	}
-}
-
-func (s *SharedDatagrams) writeLoop() {
-	batch, _ := s.conn.(muxsession.DatagramBatchSender)
-	var frames [muxsession.DatagramBurst]*deliveryDatagram
-	var packets [muxsession.DatagramBurst][]byte
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		case <-s.wake:
-		}
-		for {
-			s.mu.Lock()
-			if prev := s.sending; prev != nil {
-				s.sending = nil
-				if prev.drained != nil && len(prev.out) == 0 {
-					close(prev.drained)
-					prev.drained = nil
-				}
-			}
-			if s.ctx.Err() != nil {
-				s.mu.Unlock()
-				return
-			}
-			var p *sharedPeer
-			for range len(s.order) {
-				candidate := s.order[s.next]
-				s.next = (s.next + 1) % len(s.order)
-				if len(candidate.out) != 0 {
-					p = candidate
-					break
-				}
-			}
-			if p == nil {
-				s.mu.Unlock()
-				break
-			}
-			// a busy peer never takes a sibling's turn. batch only a ready
-			// prefix from the sole runnable peer, without waiting for more.
-			count := 1
-			if batch != nil && s.queued == len(p.out) {
-				count = min(len(p.out), len(frames))
-			}
-			copy(frames[:count], p.out)
-			for i := range count {
-				p.pacer.dequeueLocked(len(p.out) - i - 1)
-			}
-			n := copy(p.out, p.out[count:])
-			clear(p.out[n:])
-			p.out = p.out[:n]
-			s.queued -= count
-			s.sending = p
-			p.submitting.Add(1)
-			s.mu.Unlock()
-			s.submit(p, frames[:count], packets[:count], batch)
-			clear(frames[:count])
-		}
-	}
-}
-
-func (s *SharedDatagrams) submit(p *sharedPeer, frames []*deliveryDatagram, packets [][]byte, batch muxsession.DatagramBatchSender) {
-	defer p.submitting.Done()
-	// authority may expire while queued. never wait on a role lock
-	// while holding the scheduler lock, or submit an expired suffix.
-	ready := 0
-	for _, frame := range frames {
-		if !frame.current(p) {
-			frame.observe(p, SendDropped)
-			deliveryDatagrams.Put(frame)
-			continue
-		}
-		frames[ready], packets[ready] = frame, frame.data[:frame.n:frame.n]
-		ready++
-	}
-	var err error
-	sent := 0
-	if ready != 0 && batch != nil {
-		sent, err = batch.SendDatagrams(p.ctx, packets[:ready])
-		if err == nil && sent != ready {
-			err = io.ErrShortWrite
-		}
-	} else if ready != 0 {
-		if err = s.conn.SendDatagram(p.ctx, packets[0]); err == nil {
-			sent = 1
-		}
-	}
-	for i, frame := range frames[:ready] {
-		if i < sent {
-			frame.observe(p, Submitted)
+		_, frame, packet, err := p.receiveAuth.OpenPacket(data)
+		if err == nil && p.binding.matches(packet, 1-p.binding.Role) && p.binding.admit(packet) && p.replay.acceptPacket(packet, carrierRevision{}) {
+			frames[count] = ForwardDatagram{Data: frame, revision: revision,
+				source: p, wire: data, record: record, packet: packet}
+			events[count] = PacketEvent{RelayUDP, Received, packet.Kind, len(packet.Payload)}
+			count++
 		} else {
-			frame.observe(p, SendDropped)
-		}
-		deliveryDatagrams.Put(frame)
-	}
-	clear(packets[:ready])
-	if sent < len(frames) && p.ctx.Err() == nil {
-		s.mu.Lock()
-		p.drops += uint64(len(frames) - sent)
-		s.drops += uint64(len(frames) - sent)
-		s.mu.Unlock()
-	}
-	if err == nil || err == muxsession.ErrDatagramCongestion {
-		return
-	}
-	if _, tooLarge := err.(*quic.DatagramTooLargeError); tooLarge {
-		p.tooLarge.Add(1)
-		return
-	}
-	// the writer owns the physical result even when the registration was
-	// removed during submission. a sibling can still use the shared socket.
-	retired := p.ctx.Err() != nil
-	// a send waiting for the writer can instead return the outer session's
-	// terminal cause without entering the socket. keep independent failures.
-	terminated := s.outer != nil && muxsession.SessionCloseCauseOnly(s.outer, err)
-	if !terminated && !muxsession.NormalSessionCloseOnly(err) && !(retired && failure.Only(err, context.Cause(p.ctx))) {
-		p.writeErr = err
-		if s.writeErr == nil {
-			s.writeErr = err
+			record.Release()
 		}
 	}
-	if !retired {
-		s.cancel()
-	}
+	publish()
+	return depth
 }
 
-func (d *deliveryDatagram) current(p *sharedPeer) bool {
-	if p.binding.AdmitPacket != nil {
-		frame := d.data[tunnelv1.PeerDeliveryHeaderBytes : d.n-tunnelv1.PeerDeliveryTagBytes]
-		packet, ok := p.binding.packet(frame, p.binding.Role)
-		if !ok || !p.binding.admit(packet) {
+func (e *Endpoint) relayWriteCurrent(fence deliveryFence, frames []*deliveryDatagram) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ctx.Err() != nil || e.bindingEpoch != fence.epoch || !fence.revision.available() {
+		return false
+	}
+	now := time.Now()
+	for _, frame := range frames {
+		if !frame.until.IsZero() && !now.Before(frame.until) {
 			return false
 		}
+		if frame.header.Kind == tunnelv1.PeerData {
+			p := e.paths[frame.header.Path]
+			if !e.bindingActive || p.revision != fence.revision || p.failed || frame.n > tunnelv1.MaxPeerDeliveryBytes && !p.size.proved(now) {
+				return false
+			}
+		}
 	}
-	return d.until.IsZero() || time.Now().Before(d.until)
+	return true
 }
 
 // QueueStats includes both ingress and egress drops; queued counts egress only.
@@ -537,7 +525,7 @@ func (c *SharedDatagramCarrier) flush(ctx context.Context) error {
 		s.mu.Unlock()
 		return net.ErrClosed
 	}
-	if len(p.out) == 0 && s.sending != p {
+	if len(p.out) == 0 && !p.sending {
 		s.mu.Unlock()
 		return nil
 	}
@@ -560,86 +548,97 @@ func (c *SharedDatagramCarrier) flush(ctx context.Context) error {
 }
 
 func (c *SharedDatagramCarrier) Send(ctx context.Context, frame []byte) error {
-	return c.sendBefore(ctx, frame, time.Time{}, nil)
+	return c.SendPacketsBefore(ctx, []ForwardDatagram{{Data: frame}}, time.Time{}, nil)
 }
 
-// only admission runs here. the shared writer owns any wait on the socket.
-func (c *SharedDatagramCarrier) sendBefore(ctx context.Context, frame []byte, until time.Time, retired context.Context) error {
-	return c.enqueue(ctx, frame, DatagramEnvelope{}, until, retired, retired != nil && !c.peer.binding.forwarding)
-}
-
-// SendBefore is used by the relay's dedicated forwarding worker. only a
-// full destination can hold up this worker, never the shared reader.
-func (c *SharedDatagramCarrier) SendBefore(ctx context.Context, frame []byte, envelope DatagramEnvelope, until time.Time, retired context.Context) error {
-	return c.enqueue(ctx, frame, envelope, until, retired, false)
+// SendPacketsBefore moves eligible owned records to the destination
+// scheduler. the caller releases the remaining envelopes, even on error.
+func (c *SharedDatagramCarrier) SendPacketsBefore(ctx context.Context, packets []ForwardDatagram, until time.Time, retired context.Context) error {
+	if len(packets) > muxsession.DatagramBurst {
+		return ErrConfiguration
+	}
+	var frames [muxsession.DatagramBurst]queuedFrame
+	for i := range packets {
+		frames[i] = queuedFrame{data: packets[i].Data, envelope: &packets[i]}
+	}
+	_, err := c.submitFrames(ctx, frames[:len(packets)], until, retired, false)
+	return err
 }
 
 // the endpoint has already entered this revision. publish its ready prefix
 // together, without waiting for more data or granting extra scheduler turns.
 func (c *SharedDatagramCarrier) sendPackets(ctx context.Context, frames []queuedFrame, until time.Time, retired context.Context) (int, error) {
-	if len(frames) == 1 {
-		if err := c.sendBefore(ctx, frames[0].data, until, retired); err != nil {
-			return 0, err
-		}
-		return 1, nil
+	return c.submitFrames(ctx, frames, until, retired, true)
+}
+
+func (c *SharedDatagramCarrier) submitFrames(ctx context.Context, frames []queuedFrame, until time.Time, retired context.Context, endpoint bool) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
-	var burst [directBurst]*deliveryDatagram
+	var burst [muxsession.DatagramBurst]*deliveryDatagram
 	n := 0
 	var failure error
-	for _, frame := range frames {
-		buf, err := c.prepare(frame.data, DatagramEnvelope{}, until)
-		if err == ErrFrameDropped {
-			continue
+	for i, frame := range frames {
+		buf := frame.buffer
+		if buf == nil {
+			buf = deliveryDatagrams.Get().(*deliveryDatagram)
 		}
+		err := c.prepare(buf, frame.data, frame.envelope, until)
 		if err != nil {
+			if frame.buffer == nil {
+				buf.release()
+			}
+			if err == ErrFrameDropped {
+				continue
+			}
 			failure = err
 			break
 		}
 		burst[n] = buf
+		frames[i].buffer = nil // publish owns this buffer even on rejection
 		n++
 	}
-	sent, err := c.publish(ctx, burst[:n], until, retired, true)
+	if n == 0 && failure == nil {
+		return 0, ErrFrameDropped
+	}
+	sent, err := c.publish(ctx, burst[:n], until, retired, endpoint)
 	if failure != nil {
 		return sent, failure
 	}
 	return sent, err
 }
 
-func (c *SharedDatagramCarrier) enqueue(ctx context.Context, frame []byte, envelope DatagramEnvelope, until time.Time, retired context.Context, endpoint bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	buf, err := c.prepare(frame, envelope, until)
-	if err != nil {
-		return err
-	}
-	_, err = c.publish(ctx, []*deliveryDatagram{buf}, until, retired, endpoint)
-	return err
-}
-
-func (c *SharedDatagramCarrier) prepare(frame []byte, envelope DatagramEnvelope, until time.Time) (*deliveryDatagram, error) {
-	packet, valid := c.peer.binding.packet(frame, c.peer.binding.Role)
-	if !valid {
-		return nil, tunnelv1.ErrPeerPacket
+func (c *SharedDatagramCarrier) prepare(buf *deliveryDatagram, frame []byte, envelope *ForwardDatagram, until time.Time) error {
+	packet, valid := envelope.parse(frame)
+	if !valid || !c.peer.binding.matches(packet, c.peer.binding.Role) {
+		return tunnelv1.ErrPeerPacket
 	}
 	if !c.peer.binding.admit(packet) {
-		return nil, ErrFrameDropped
+		return ErrFrameDropped
 	}
-	buf := deliveryDatagrams.Get().(*deliveryDatagram)
+	// only the scheduler owns these sealed bytes. retain their validated
+	// header for fresh role checks without reparsing or lending the payload.
+	packet.Payload = nil
+	buf.header, buf.until, buf.peer = packet, until, c.peer
 	// the destination still checks its own authority, revision and deadline
 	// and seals a fresh AES-GCM record with its own key and packet number.
 	// a changed key or binding always needs a new delivery MAC.
 	if envelope.matches(c.peer.binding, frame) {
-		buf.n, buf.kind, buf.until = copy(buf.data[:], envelope.wire), packet.Kind, until
-		return buf, nil
+		if envelope.record != nil {
+			buf.forwarded = muxsession.OwnedDatagram{Data: envelope.wire, Buffer: envelope.record}
+			*envelope = ForwardDatagram{}
+			buf.n = len(buf.forwarded.Data)
+		} else {
+			buf.n = copy(buf.data[:], envelope.wire)
+		}
+		return nil
 	}
 	b, err := c.peer.auth.SealTo(buf.data[:], c.peer.binding.Delivery, frame)
 	if err != nil {
-		deliveryDatagrams.Put(buf)
-		return nil, err
+		return err
 	}
-	buf.n, buf.kind, buf.until = len(b), packet.Kind, until
-	return buf, nil
+	buf.n = len(b)
+	return nil
 }
 
 func (c *SharedDatagramCarrier) publish(ctx context.Context, frames []*deliveryDatagram, until time.Time, retired context.Context, endpoint bool) (int, error) {
@@ -647,17 +646,19 @@ func (c *SharedDatagramCarrier) publish(ctx context.Context, frames []*deliveryD
 	s.mu.Lock()
 	var err error
 	switch {
-	case s.ctx.Err() != nil || s.peers[c.peer.binding.Delivery.Pair] != c.peer || retired != nil && retired.Err() != nil:
+	case s.ctx.Err() != nil || s.peers[c.peer.binding.Delivery.Pair] != c.peer:
 		err = net.ErrClosed
 	case ctx.Err() != nil:
 		err = ctx.Err()
+	case retired != nil && retired.Err() != nil:
+		err = ErrFrameDropped
 	case !until.IsZero() && !time.Now().Before(until):
 		err = context.DeadlineExceeded
 	}
 	if err != nil {
 		s.mu.Unlock()
 		for _, buf := range frames {
-			deliveryDatagrams.Put(buf)
+			buf.release()
 		}
 		return 0, err
 	}
@@ -667,7 +668,11 @@ func (c *SharedDatagramCarrier) publish(ctx context.Context, frames []*deliveryD
 		buf.observe(c.peer, Attempted)
 		if i >= n {
 			buf.observe(c.peer, SendDropped)
-			deliveryDatagrams.Put(buf)
+			buf.release()
+		} else {
+			// a forwarder can lose its source or destination while the
+			// socket owns a partial batch.
+			buf.retired = retired
 		}
 	}
 	if dropped := len(frames) - n; dropped != 0 {
@@ -678,13 +683,14 @@ func (c *SharedDatagramCarrier) publish(ctx context.Context, frames []*deliveryD
 	c.peer.out = append(c.peer.out, frames[:n]...)
 	depth += n
 	var pace *packetPacer
-	// pace endpoints after one burst. a relay worker can keep pulling until
+	// pace endpoints after one physical burst. a relay worker can pull until
 	// its destination is full. leave the next burst in the source's bounded
 	// queue until this registration gets a turn. neither shared loop waits.
-	if n > 0 && !until.IsZero() && (depth == sharedQueuePerPeer || endpoint && depth >= sharedQueuePerPeer/2) {
+	if n > 0 && !until.IsZero() && (depth == sharedQueuePerPeer || (endpoint || n > 1) && depth >= sharedQueuePerPeer/2) {
 		pace = c.peer.pacer.startLocked()
 	}
-	wake := s.queued == 0 && n != 0
+	// an active writer checks the queue again before it parks.
+	wake := !s.sending && s.queued == 0 && n != 0
 	s.queued += n
 	s.peak = max(s.peak, s.queued)
 	s.mu.Unlock()
@@ -703,36 +709,41 @@ func (c *SharedDatagramCarrier) publish(ctx context.Context, frames []*deliveryD
 }
 
 func (c *SharedDatagramCarrier) Receive(ctx context.Context) ([]byte, error) {
-	b, err := c.receive(ctx)
-	return b.data, err
+	var one [1]ForwardDatagram
+	_, err := c.ReceivePackets(ctx, one[:])
+	if err != nil {
+		return nil, err
+	}
+	return one[0].detach(), nil
 }
 
-func (c *SharedDatagramCarrier) ReceiveOwned(ctx context.Context) ([]byte, DatagramEnvelope, error) {
-	b, err := c.receive(ctx)
-	return b.data, b.envelope, err
+// Carrier.Receive transfers a standalone slice; it has no release callback.
+func (e *ForwardDatagram) detach() []byte {
+	if e.record == nil && e.nominated == nil {
+		return e.Data
+	}
+	data := bytes.Clone(e.Data)
+	e.Release()
+	return data
 }
 
-func (c *SharedDatagramCarrier) receiveForward(ctx context.Context) (queuedFrame, error) {
-	return c.receive(ctx)
-}
-
-func (c *SharedDatagramCarrier) receive(ctx context.Context) (queuedFrame, error) {
+func (c *SharedDatagramCarrier) ReceivePackets(ctx context.Context, dst []ForwardDatagram) (int, error) {
+	if len(dst) == 0 {
+		return 0, nil
+	}
 	select {
 	case <-ctx.Done():
-		return queuedFrame{}, ctx.Err()
+		return 0, ctx.Err()
 	case <-c.peer.done:
-		return queuedFrame{}, net.ErrClosed
-	case b := <-c.peer.in:
+		return 0, net.ErrClosed
+	case <-c.peer.in.Ready():
+		n := c.peer.in.Take(dst)
 		// if close won the race, a buffered frame must not escape.
-		select {
-		case <-c.peer.done:
-			b.envelope.Release()
-			return queuedFrame{}, net.ErrClosed
-		default:
+		if n == 0 || c.peer.ctx.Err() != nil {
+			releaseDatagrams(dst[:n])
+			return 0, net.ErrClosed
 		}
-		wire := b.envelope.wire
-		end := len(wire) - tunnelv1.PeerDeliveryTagBytes
-		return queuedFrame{revision: b.revision, envelope: b.envelope, data: wire[tunnelv1.PeerDeliveryHeaderBytes:end:end]}, nil
+		return n, nil
 	}
 }
 

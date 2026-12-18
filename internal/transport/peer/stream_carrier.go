@@ -65,6 +65,10 @@ func (c *registeredStreamCarrier) carrier(ctx context.Context, send bool) (*Shar
 }
 
 func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error {
+	return c.sendFrame(ctx, frame, carrierRevision{})
+}
+
+func (c *registeredStreamCarrier) sendFrame(ctx context.Context, frame []byte, source carrierRevision) error {
 	// a QUIC peer may be probing across a mixed bridge, or still have
 	// size evidence from before the other leg switched to a stream.
 	if len(frame) > tunnelv1.MaxPeerFrameBytes {
@@ -73,14 +77,8 @@ func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error 
 		}
 		return tunnelv1.ErrPeerPacket
 	}
-	live, err := c.carrier(ctx, true)
-	if err != nil {
-		return err
-	}
-	if live == nil {
-		return ErrFrameDropped
-	}
-	return live.Send(ctx, frame)
+	_, err := c.sendPackets(ctx, []queuedFrame{{data: frame, revision: source}}, nil)
+	return err
 }
 
 // write only already queued fragments from one endpoint and one revision.
@@ -90,7 +88,7 @@ type streamBurst [directBurst * (2 + tunnelv1.MaxPeerDeliveryBytes)]byte
 
 var streamBursts = sync.Pool{New: func() any { return new(streamBurst) }}
 
-func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame) (int, error) {
+func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame, endpoint *Endpoint) (int, error) {
 	live, err := c.carrier(ctx, true)
 	if err != nil {
 		return 0, err
@@ -98,10 +96,24 @@ func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queu
 	if live == nil {
 		return 0, ErrFrameDropped
 	}
-	return live.sendPackets(ctx, frames)
+	return live.sendPackets(ctx, frames, endpoint)
 }
 
-func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame) (int, error) {
+// a turn never crosses a change of epoch, revision or packet kind. setup and
+// deadline installation can both outlive the admission that started the turn.
+func (e *Endpoint) streamWriteCurrent(frame queuedFrame) bool {
+	if e == nil {
+		// a retained publisher stream must still belong to this source
+		// at submission. once the write starts, finish the frame.
+		return frame.revision.available()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.ctx.Err() == nil && e.bindingEpoch == frame.epoch && frame.revision.available() &&
+		(frame.kind != tunnelv1.PeerData || e.bindingActive)
+}
+
+func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame, endpoint *Endpoint) (int, error) {
 	if len(frames) == 0 || len(frames) > directBurst {
 		return 0, tunnelv1.ErrPeerPacket
 	}
@@ -109,6 +121,7 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 	b := streamBursts.Get().(*streamBurst)
 	defer streamBursts.Put(b)
 	var events [directBurst]PacketEvent
+	var headers [directBurst]tunnelv1.PeerPacket
 	var ends [directBurst]int
 	count, used := 0, 0
 	for _, frame := range frames {
@@ -126,6 +139,8 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 		used += len(wire)
 		ends[count] = used
 		events[count] = PacketEvent{RelayWSS, Attempted, packet.Kind, len(packet.Payload)}
+		packet.Payload = nil
+		headers[count] = packet
 		count++
 	}
 	if count == 0 {
@@ -142,6 +157,17 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 	}
 	written := 0
 	err := c.sendFramed(ctx, func() error {
+		if !c.current() {
+			return net.ErrClosed
+		}
+		for _, header := range headers[:count] {
+			if !p.binding.admit(header) {
+				return ErrFrameDropped
+			}
+		}
+		if !endpoint.streamWriteCurrent(frames[0]) {
+			return ErrFrameDropped
+		}
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
@@ -174,12 +200,17 @@ func (c *registeredStreamCarrier) Receive(ctx context.Context) ([]byte, error) {
 	return live.Receive(ctx)
 }
 
-func (c *registeredStreamCarrier) receiveForward(ctx context.Context) (queuedFrame, error) {
+func (c *registeredStreamCarrier) ReceivePackets(ctx context.Context, dst []ForwardDatagram) (int, error) {
 	live, err := c.carrier(ctx, false)
 	if err != nil {
-		return queuedFrame{}, err
+		return 0, err
 	}
-	return live.receive(ctx)
+	frame, err := live.receive(ctx)
+	if err != nil {
+		return 0, err
+	}
+	dst[0] = ForwardDatagram{Data: frame.data, revision: frame.revision}
+	return 1, nil
 }
 
 func (c *registeredStreamCarrier) Close() error { return c.pair.Close() }

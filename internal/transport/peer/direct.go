@@ -65,24 +65,39 @@ func (e *Endpoint) directHealthyLocked(now time.Time) bool {
 		return false
 	}
 	p.refreshRevisionLocked()
-	if p.failed || !p.alive || now.Sub(p.ack) > e.config.PathTimeout {
-		return false
-	}
 	// check presence at selection, not just on the next probe tick. the slot
 	// lock also covers removal that raced the revision refresh above.
 	slot := e.config.Direct
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
-	if slot.closed || slot.current == nil || p.revision != (carrierRevision{slot: slot, revision: slot.revision}) {
-		return false
-	}
-	return slot.current.consent != nil && slot.current.consent()
+	return p.revision.slot == slot && p.revision.availableLocked() && e.directLiveLocked(now, p.revision)
 }
 
-func (e *Endpoint) directSendAllowedLocked(p *path, frame queuedFrame, whole bool) bool {
-	if frame.kind != tunnelv1.PeerData {
+// the endpoint and this exact installed revision are locked together.
+// consent and probe freshness can still expire between packets.
+func (e *Endpoint) directLiveLocked(now time.Time, revision carrierRevision) bool {
+	p := e.paths[Direct]
+	if p == nil || revision.slot == nil || revision.slot != e.config.Direct || p.revision != revision ||
+		p.failed || !p.alive || now.Sub(p.ack) > e.config.PathTimeout {
+		return false
+	}
+	c := revision.slot.current
+	return c.consent != nil && c.consent()
+}
+
+func (e *Endpoint) directSendAllowedLocked(p *path, kind tunnelv1.PeerPacketKind, whole bool) bool {
+	if kind != tunnelv1.PeerData {
 		return e.bindingActive
 	}
 	now := time.Now()
 	return e.directHealthyLocked(now) && (!whole || p.size != nil && now.Before(p.size.until))
+}
+
+// admission to the socket queue does not extend a nomination or size proof.
+func (e *Endpoint) directWriteCurrent(revision carrierRevision, epoch uint64, kind tunnelv1.PeerPacketKind, whole bool) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p := e.paths[Direct]
+	return e.ctx.Err() == nil && epoch == e.bindingEpoch && revision.available() &&
+		e.directSendAllowedLocked(p, kind, whole) && revision == p.revision
 }

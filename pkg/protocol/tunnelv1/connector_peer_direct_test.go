@@ -89,9 +89,18 @@ func TestWholeDirectPacketRequiresBothAuthenticatorsAndKeepsLegacyBounds(t *test
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := outer.Seal(d, frame)
-		if err != nil || len(b) != 1306 {
+		b, header, err := outer.SealPacketTo(nil, d, frame)
+		if err != nil || len(b) != 1306 || header.Payload != nil || header.Sequence != p.Sequence || header.Kind != kind {
 			t.Fatal("wrong whole packet size", len(b), err)
+		}
+		if verified, err := outer.Verify(b, d, p.Sender, inner); err != nil || !bytes.Equal(verified, frame) {
+			t.Fatal("whole packet failed joint verification", err)
+		}
+		if _, err := outer.Verify(b, d, 1-p.Sender, inner); err == nil {
+			t.Fatal("accepted the wrong sender")
+		}
+		if _, err := outer.Verify(b, d, p.Sender, NewPeerPacketAuth([32]byte{9}).WithWholeRelay()); err == nil {
+			t.Fatal("the attempt key bypassed the inner direct size restriction")
 		}
 		got, unpacked, err := outer.Open(b)
 		packet, verifyErr := inner.Verify(unpacked)
@@ -112,6 +121,13 @@ func TestWholeDirectPacketRequiresBothAuthenticatorsAndKeepsLegacyBounds(t *test
 		frame[len(frame)-1] ^= 1
 		if _, err := inner.Verify(frame); err == nil {
 			t.Fatal("accepted a forged session tag")
+		}
+		forged, err := outer.Seal(d, frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := outer.Verify(forged, d, p.Sender, inner); err == nil {
+			t.Fatal("a valid attempt tag bypassed the endpoint MAC")
 		}
 		for _, change := range []func(*PeerPacket){
 			func(p *PeerPacket) { p.Path = 0 },

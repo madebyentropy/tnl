@@ -249,15 +249,25 @@ Use `RUN='^TestLoadConnectorUDPDirectTCP$'` for the same target over plain TCP.
 Use `RUN='^TestLoadConnectorUDPStreaming$' STREAM_BYTES=8388608` for upload, download,
 and full-duplex streams. Select `direct-tcp` for plain TCP, `quic-streams` for
 one shared QUIC connection, or `direct-quic` to include both local TCP legs.
-Compare those with `auto`, `prefer-direct`, `relay-only`, and `relay-mtu`. For example,
+Compare those with `auto`, `prefer-direct`, `direct-batch`, `relay-only`,
+`relay-small-batch`, and `relay-mtu`. For example,
 `RUN='^TestLoadConnectorUDPStreaming$/^direct-quic$/^direction=b$/^workers=16$'`
 selects the 16-stream duplex QUIC control with both TCP legs.
 Every stream checks exact byte counts, hashes, half-closes, and final bytes.
 Reports include process CPU and allocations for the entire in-process topology.
-The direct UDP windows block relay packets. Both relay windows disable direct
-delivery at both ends and verify relay data. `relay-only` keeps the small QUIC
-packet limit. `relay-mtu` also allows QUIC path MTU discovery and reports how
-many large data packets crossed the relay without fragmentation.
+The direct UDP windows block relay packets. `direct-batch` uses `prefer-direct`
+with native socket batching and reports batched packets at both ends.
+Relay windows disable direct delivery and check both directions on both
+legs. `relay-only` drops protected datagrams over 1,200 bytes and uses
+single-packet sockets. `relay-small-batch` keeps that ceiling with native
+batching. `relay-mtu` allows full-size probes and reports how many data
+packets crossed the relay without fragmentation.
+Use `RUN='^TestLoadConnectorPacketPipeline$'` to
+isolate visitor TLS, virtual sockets and endpoint framing costs.
+`RUN='^TestLoadConnectorUDPCompetition$'` measures 16 duplex streams alongside
+256-byte echoes. It starts with one shared QUIC peer, moves echoes to a
+separate peer, then splits the bulk streams across two peers on the same
+publisher connections.
 Use identical workloads and toolchains,
 alternate comparisons without competing checks, and retain every raw result.
 `CPU_PROFILE`, `HEAP_PROFILE`, and `BLOCK_PROFILE` accept absolute output paths;

@@ -70,8 +70,8 @@ func (n *ConnectorGuard) Current() (time.Time, error) {
 	}
 	g := n.guard
 	l := g.lease
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	now := l.now()
 	_, active := l.guards[g]
 	allowed := g.allowedLocked(now)

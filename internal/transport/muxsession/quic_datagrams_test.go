@@ -10,15 +10,15 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 	"golang.org/x/net/ipv4"
 )
 
 func TestRelayUDPPartialBatchNeverReplaysSubmittedPrefix(t *testing.T) {
-	for _, stop := range []string{"suffix", "error", "canceled", "congested", "joined", "unsupported", "fallback-canceled", "fallback-error", "ordinary-error", "stalled"} {
+	for _, stop := range []string{"suffix", "error", "canceled", "congested", "joined", "unsupported", "fallback-canceled", "fallback-error", "ordinary-error", "stalled", "revoked", "fallback-revoked"} {
 		t.Run(stop, func(t *testing.T) {
 			config := &quic.Config{EnableDatagrams: true}
 			left, right := newQUICPairWithConfig(t, config, config)
@@ -46,7 +46,7 @@ func TestRelayUDPPartialBatchNeverReplaysSubmittedPrefix(t *testing.T) {
 						return -1, &net.OpError{Op: "sendmmsg", Err: syscall.EAGAIN}
 					case "joined":
 						return -1, &net.OpError{Op: "sendmmsg", Err: errors.Join(syscall.ENOBUFS, failed)}
-					case "unsupported", "fallback-canceled", "fallback-error":
+					case "unsupported", "fallback-canceled", "fallback-error", "fallback-revoked":
 						return 0, errors.ErrUnsupported
 					case "stalled":
 						return 0, nil
@@ -75,20 +75,30 @@ func TestRelayUDPPartialBatchNeverReplaysSubmittedPrefix(t *testing.T) {
 					return len(b), failed
 				case "fallback-canceled":
 					cancel()
-				case "unsupported":
+				case "unsupported", "fallback-revoked":
 				default:
 					t.Fatal("blocking fallback on a supported socket")
 				}
 				return len(b), nil
 			}
 			sender.socket = socket
-			sent, err := left.(DatagramBatchSender).SendDatagrams(ctx, [][]byte{{1}, {2}, {3}, {4}})
+			check := func(first, end int) bool {
+				if first != len(seen) || end <= first || end > 4 {
+					t.Fatal("checked the wrong physical suffix", first, end, seen)
+				}
+				return !(stop == "revoked" && first == 2 || stop == "fallback-revoked" && first == 3)
+			}
+			sent, err := left.(DatagramSession).SendDatagrams(ctx, [][]byte{{1}, {2}, {3}, {4}}, check)
 			want, cause := 4, error(nil)
 			switch stop {
 			case "error", "joined":
 				want, cause = 2, failed
 			case "canceled":
 				want, cause = 2, context.Canceled
+			case "revoked":
+				want, cause = 2, ErrDatagramRefused
+			case "fallback-revoked":
+				want, cause = 3, ErrDatagramRefused
 			case "fallback-canceled":
 				want, cause = 3, context.Canceled
 			case "fallback-error":
@@ -111,17 +121,17 @@ func TestRelayUDPSourceAndRegistrationLifetime(t *testing.T) {
 	config := &quic.Config{EnableDatagrams: true}
 	left, right := newQUICPairWithConfig(t, config, config)
 	client, server := left.(*quicSession).relay, right.(*quicSession).relay
-	wire, err := client.writer.Seal(client.wire[:], []byte("current"))
+	wire, err := client.writer.Seal(make([]byte, tunnelv1.MaxRelayUDPBytes), []byte("current"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	source := server.conn.RemoteAddr().(*net.UDPAddr).AddrPort()
 	wrong := netip.AddrPortFrom(netip.MustParseAddr("192.0.2.1"), source.Port())
-	if !server.socket.Dispatch(wire, wrong) || len(server.in) != 0 {
+	if !server.socket.Dispatch(wire, wrong) || server.in.Depth() != 0 {
 		t.Fatal("record escaped source fence")
 	}
 	moved := netip.AddrPortFrom(source.Addr(), source.Port()^1)
-	if !server.socket.Dispatch(wire, moved) || len(server.in) != 1 {
+	if !server.socket.Dispatch(wire, moved) || server.in.Depth() != 1 {
 		t.Fatal("rejected source advanced replay state")
 	}
 	if server.conn.RemoteAddr().(*net.UDPAddr).AddrPort() != source {
@@ -137,6 +147,49 @@ func TestRelayUDPSourceAndRegistrationLifetime(t *testing.T) {
 	}
 }
 
+func TestRelayUDPReadyPrefixChecksEverySourceAndRecord(t *testing.T) {
+	config := &quic.Config{EnableDatagrams: true}
+	left, right := newQUICPairWithConfig(t, config, config)
+	client, server := left.(*quicSession).relay, right.(*quicSession).relay
+	source := server.conn.RemoteAddr().(*net.UDPAddr)
+	var messages [6]ipv4.Message
+	for i := range messages {
+		wire, err := client.writer.Seal(make([]byte, tunnelv1.MaxRelayUDPBytes), []byte{byte(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		messages[i] = ipv4.Message{Buffers: [][]byte{wire}, N: len(wire), Addr: source}
+	}
+	messages[1].Addr = &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: source.Port}
+	messages[2] = messages[0]
+	messages[3].Buffers[0][messages[3].N-1] ^= 1
+	messages[5].Buffers[0][0] = 0xc0
+	if n := server.socket.DispatchReady(messages[:]); n != 5 || server.in.Depth() != 2 {
+		t.Fatal("consumed QUIC or accepted a changed source, replay or bad tag", n, server.in.Depth())
+	}
+	for _, i := range []int{1, 3} {
+		m := &messages[i]
+		if i == 3 {
+			m.Buffers[0][m.N-1] ^= 1
+		}
+		server.socket.Dispatch(m.Buffers[0], source.AddrPort())
+	}
+	for _, m := range messages {
+		clear(m.Buffers[0])
+	}
+	var records [4]OwnedDatagram
+	n, err := right.(*quicSession).ReceiveDatagrams(t.Context(), records[:])
+	if err != nil || n != len(records) {
+		t.Fatal("rejected records consumed replay positions", n, err)
+	}
+	for i, want := range []byte{0, 4, 1, 3} {
+		if !bytes.Equal(records[i].Data, []byte{want}) {
+			t.Fatal("socket reuse or batch compaction changed the record", i)
+		}
+		records[i].Buffer.Release()
+	}
+}
+
 func TestRelayUDPOverflowConsumesAuthenticatedRecord(t *testing.T) {
 	config := &quic.Config{EnableDatagrams: true}
 	left, right := newQUICPairWithConfig(t, config, config)
@@ -144,132 +197,135 @@ func TestRelayUDPOverflowConsumesAuthenticatedRecord(t *testing.T) {
 	source := server.conn.RemoteAddr().(*net.UDPAddr).AddrPort()
 	next := func() []byte {
 		t.Helper()
-		wire, err := client.writer.Seal(client.wire[:], []byte("current"))
+		wire, err := client.writer.Seal(make([]byte, tunnelv1.MaxRelayUDPBytes), []byte("current"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return wire
 	}
-	for range cap(server.in) {
+	const capacity = 16 * DatagramBurst
+	for range capacity {
 		server.socket.Dispatch(next(), source)
 	}
 	wire := next()
 	wire[len(wire)-1] ^= 1
 	server.socket.Dispatch(wire, source)
-	if len(server.in) != cap(server.in) || server.socket.QueueDrops() != 0 {
+	if server.in.Depth() != capacity || server.socket.QueueDrops() != 0 {
 		t.Fatal("invalid record charged to the full queue")
 	}
 	wire[len(wire)-1] ^= 1
 	server.socket.Dispatch(wire, source)
-	(<-server.in).Release()
+	var one [1]OwnedDatagram
+	if n, err := right.(*quicSession).ReceiveDatagrams(t.Context(), one[:]); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	one[0].Buffer.Release()
 	server.socket.Dispatch(wire, source)
-	if len(server.in) != cap(server.in)-1 || server.socket.QueueDrops() != 1 {
+	if server.in.Depth() != capacity-1 || server.socket.QueueDrops() != 1 {
 		t.Fatal("overflowed record reentered the queue or lost its drop count")
 	}
 	server.socket.Dispatch(next(), source)
-	if len(server.in) != cap(server.in) {
+	if server.in.Depth() != capacity {
 		t.Fatal("overflow blocked a fresh record")
 	}
 }
 
-func TestQUICDatagramSenderCancellationKeepsOneSessionWorker(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		lifetime, stop := context.WithCancel(t.Context())
-		defer stop()
-		started, release := make(chan struct{}), make(chan struct{})
-		observed := make(chan []byte, 2)
-		var calls atomic.Int32
-		sender := newQUICDatagramSender(lifetime, func(ctx context.Context, packet []byte) error {
-			if calls.Add(1) == 1 {
-				close(started)
-				<-release
-				if context.Cause(ctx) == nil {
-					t.Error("physical sender lost borrower cancellation")
-				}
-			}
-			observed <- bytes.Clone(packet)
-			return nil
-		})
-		packet := []byte("first")
-		call, cancel := context.WithCancelCause(t.Context())
-		denied := errors.New("packet owner stopped")
-		result := make(chan error, 1)
-		go func() { result <- sender.send(call, packet) }()
-		<-started
-		cancel(denied)
-		if err := <-result; !errors.Is(err, denied) {
-			t.Fatal("borrower cancellation did not release blocked send", err)
-		}
-		packet[0] = 'x'
-		// the blocked library call belongs to the session, not a growing set
-		// of per-packet goroutines after successive borrower cancellations.
-		for range 64 {
-			call, cancel := context.WithCancelCause(t.Context())
-			go func() { result <- sender.send(call, []byte("not submitted")) }()
-			synctest.Wait()
-			cancel(denied)
-			if err := <-result; !errors.Is(err, denied) {
-				t.Fatal("canceled queued sender did not join", err)
-			}
-		}
-		if calls.Load() != 1 {
-			t.Fatal("blocked session started another library enqueue", calls.Load())
-		}
-		select {
-		case <-sender.done:
-			t.Fatal("borrower cancellation retired shared session sender")
-		default:
-		}
-		close(release)
-		if got := <-observed; string(got) != "first" {
-			t.Fatal("canceled caller mutated in-flight packet", string(got))
-		}
-		if err := sender.send(t.Context(), []byte("sibling")); err != nil {
-			t.Fatal("sibling could not reuse session sender", err)
-		}
-		if got := <-observed; string(got) != "sibling" {
-			t.Fatal("canceled queued packet reached transport", string(got))
-		}
-		stop()
-		<-sender.done
-		if err := sender.send(t.Context(), []byte("late")); !errors.Is(err, context.Canceled) {
-			t.Fatal("stopped session accepted a late packet", err)
-		}
-	})
+func receiveDatagram(ctx context.Context, s DatagramSession) ([]byte, error) {
+	var one [1]OwnedDatagram
+	n, err := s.ReceiveDatagrams(ctx, one[:])
+	if n == 0 {
+		return nil, err
+	}
+	defer one[0].Buffer.Release()
+	return bytes.Clone(one[0].Data), err
 }
 
-func TestQUICDatagramSenderSessionStopJoinsBlockedLibraryEnqueue(t *testing.T) {
-	lifetime, stop := context.WithCancel(t.Context())
-	defer stop()
-	started := make(chan struct{})
-	sender := newQUICDatagramSender(lifetime, func(context.Context, []byte) error {
-		close(started)
-		<-lifetime.Done() // closing QUIC releases its queue wait.
-		return context.Cause(lifetime)
-	})
+func TestQUICDatagramSenderCancellationKeepsOneSessionWriter(t *testing.T) {
+	config := &quic.Config{EnableDatagrams: true}
+	left, right := newQUICPairWithConfig(t, config, config)
+	sender, reader := left.(*quicSession), right.(*quicSession).relay.reader
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	observed := make(chan string, 2)
+	sender.relay.socket = &RelaySocket{write: func(wire []byte, _ net.Addr) (int, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		data, err := reader.Open(wire)
+		observed <- string(data)
+		return len(wire), err
+	}}
+	call, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	denied := errors.New("packet owner stopped")
 	result := make(chan error, 1)
-	go func() { result <- sender.send(t.Context(), []byte("packet")) }()
+	go func() {
+		n, err := sender.SendDatagrams(call, [][]byte{[]byte("first"), []byte("suffix")}, nil)
+		if n != 1 {
+			t.Error("cancellation changed the physical prefix", n)
+		}
+		result <- err
+	}()
 	<-started
-	stop()
-	if err := <-result; !errors.Is(err, context.Canceled) {
-		t.Fatal("session shutdown returned send success", err)
+	cancel(denied)
+	for range 64 {
+		wait, stop := context.WithCancelCause(t.Context())
+		queued := make(chan error, 1)
+		go func() {
+			_, err := sender.SendDatagrams(wait, [][]byte{[]byte("not submitted")}, nil)
+			queued <- err
+		}()
+		stop(denied)
+		if err := <-queued; !errors.Is(err, denied) {
+			t.Error("canceled queued sender did not join", err)
+		}
 	}
-	<-sender.done
+	if calls.Load() != 1 || len(result) != 0 {
+		t.Error("cancellation released borrowed storage or started another write")
+	}
+	close(release)
+	if err := <-result; !errors.Is(err, denied) || <-observed != "first" {
+		t.Fatal("lost the cancellation or the accepted prefix", err)
+	}
+	n, err := sender.SendDatagrams(t.Context(), [][]byte{[]byte("sibling")}, nil)
+	if err != nil || n != 1 || <-observed != "sibling" || calls.Load() != 2 {
+		t.Fatal("sibling could not reuse the writer", err)
+	}
 }
 
-func TestQUICDatagramSenderPreservesEnqueueFailure(t *testing.T) {
-	lifetime, stop := context.WithCancel(t.Context())
-	defer stop()
-	failed := errors.New("fixture enqueue failure")
-	sender := newQUICDatagramSender(lifetime, func(context.Context, []byte) error { return failed })
-	if err := sender.send(t.Context(), []byte("packet")); !errors.Is(err, failed) {
-		t.Fatal("enqueue cause was lost", err)
+func TestQUICDatagramSenderSessionStopJoinsPhysicalFailure(t *testing.T) {
+	config := &quic.Config{EnableDatagrams: true}
+	left, _ := newQUICPairWithConfig(t, config, config)
+	sender := left.(*quicSession)
+	started, release := make(chan struct{}), make(chan struct{})
+	failed := errors.New("socket failure")
+	sender.relay.socket = &RelaySocket{write: func([]byte, net.Addr) (int, error) {
+		close(started)
+		<-release
+		return 0, failed
+	}}
+	result, closed := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := sender.SendDatagrams(t.Context(), [][]byte{[]byte("packet")}, nil)
+		result <- err
+	}()
+	<-started
+	go func() { closed <- sender.Close() }()
+	<-sender.relay.released
+	if len(closed) != 0 {
+		t.Error("session returned before the physical write joined")
 	}
-	stop()
-	<-sender.done
+	close(release)
+	if err := <-result; !errors.Is(err, failed) {
+		t.Fatal("session shutdown lost the socket failure", err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestQUICDatagramSenderThroughSessionOwnsAndJoinsWorker(t *testing.T) {
+func TestQUICDatagramSenderThroughSessionFencesLateWrites(t *testing.T) {
 	config := &quic.Config{EnableDatagrams: true}
 	client, server := newQUICPairWithConfig(t, config, config)
 	packets, incoming := client.(DatagramSession), server.(DatagramSession)
@@ -278,35 +334,26 @@ func TestQUICDatagramSenderThroughSessionOwnsAndJoinsWorker(t *testing.T) {
 	call, canceled := context.WithCancelCause(ctx)
 	stopped := errors.New("borrower stopped")
 	canceled(stopped)
-	if err := packets.SendDatagram(call, []byte("canceled")); !errors.Is(err, stopped) {
+	if n, err := packets.SendDatagrams(call, [][]byte{[]byte("canceled")}, nil); n != 0 || !errors.Is(err, stopped) {
 		t.Fatal("session ignored canceled borrower", err)
 	}
 	if err := client.Err(); err != nil {
 		t.Fatal("borrower cancellation closed session", err)
 	}
-	if err := packets.SendDatagram(ctx, []byte("current")); err != nil {
+	if n, err := packets.SendDatagrams(ctx, [][]byte{[]byte("current")}, nil); n != 1 || err != nil {
 		t.Fatal(err)
 	}
-	if got, err := incoming.ReceiveDatagram(ctx); err != nil || string(got) != "current" {
+	if got, err := receiveDatagram(ctx, incoming); err != nil || string(got) != "current" {
 		t.Fatal("session lost packet or sent canceled input", string(got), err)
 	}
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-client.(*quicSession).packets.done:
-	default:
-		t.Fatal("session close returned before packet worker joined")
-	}
-	// a session closed without packet traffic seals lazy worker startup too.
 	_ = server.Close()
-	if server.(*quicSession).packets != nil {
-		t.Fatal("unused receiver started an outgoing packet worker")
-	}
-	if err := incoming.SendDatagram(ctx, []byte("late")); !errors.Is(err, ErrClosed) {
+	if n, err := incoming.SendDatagrams(ctx, [][]byte{[]byte("late")}, nil); n != 0 || !errors.Is(err, ErrClosed) {
 		t.Fatal("late send revived closed session", err)
 	}
-	if server.(*quicSession).packets != nil {
-		t.Fatal("late send started a worker after shutdown")
+	if server.(*quicSession).relay.burst != nil {
+		t.Fatal("late send started a writer after shutdown")
 	}
 }

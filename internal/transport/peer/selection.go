@@ -29,10 +29,11 @@ type qualitySample struct {
 }
 
 type pathQuality struct {
-	probes   [qualityWindow]pathProbe
-	samples  [qualityWindow]qualitySample
-	next     int
-	pressure queuePressure
+	probes     [qualityWindow]pathProbe
+	samples    [qualityWindow]qualitySample
+	next       int
+	pressure   queuePressure
+	peerProbed bool
 }
 
 // on overflow, time one queue's worth of departures. later drops must not
@@ -179,30 +180,73 @@ func (e *Endpoint) healthyLocked(index int, now time.Time) bool {
 	return p.alive && !p.failed && now.Sub(p.ack) <= e.config.PathTimeout && p.revision.available()
 }
 
+// in the last probe period before a relay times out, send new packets
+// through its sibling if two challenges are overdue and the sibling
+// just proved a round trip. don't retire either carrier or count a loss
+// early: a late authenticated reply can still restore the preference.
+func (e *Endpoint) selectableLocked(index int, now time.Time) bool {
+	if !e.healthyLocked(index, now) {
+		return false
+	}
+	if index == Direct {
+		return true
+	}
+	p, interval := e.paths[index], e.config.ProbeInterval
+	if now.Sub(p.ack) < e.config.PathTimeout-interval {
+		return true
+	}
+	overdue := 0
+	grace := max(interval/4, 2*p.stats.RTT)
+	for i := range p.quality.probes {
+		sent := p.quality.probes[i].sent
+		if sent.After(p.ack) && now.Sub(sent) >= grace {
+			overdue++
+		}
+	}
+	if overdue < 2 || !e.healthyLocked(1-index, now) {
+		return true
+	}
+	sibling := e.paths[1-index]
+	// the sibling's challenge must have left after the gap began.
+	return now.Sub(sibling.ack) > interval || sibling.ack.Sub(p.ack) <= interval+sibling.stats.RTT
+}
+
 func (e *Endpoint) chooseLocked() { e.chooseAtLocked(time.Now()) }
 
 func (e *Endpoint) chooseAtLocked(now time.Time) {
 	// the preference order also gives cold paths a chance to collect evidence.
 	preferred := -1
 	for _, index := range [...]int{Direct, RelayA, RelayB} {
-		if e.healthyLocked(index, now) {
+		if e.selectableLocked(index, now) {
 			preferred = index
 			break
 		}
 	}
 	if preferred >= 0 {
-		if e.config.PathSelection == pathselection.PreferDirect || !e.healthyLocked(e.active, now) {
+		if e.config.PathSelection == pathselection.PreferDirect {
 			e.selectLocked(preferred, now)
 			return
 		}
-		current, mature := e.paths[e.active].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)
+		var current qualityScore
+		var mature bool
+		if e.selectableLocked(e.active, now) {
+			current, mature = e.paths[e.active].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)
+		}
 		if !mature {
+			// before quality can decide, send the two directions through
+			// different healthy UDP relays. each direction still uses just
+			// one path. direct, mixed carriers and failure recovery keep
+			// their existing preference order.
+			if preferred == RelayA && e.config.Role == 1 && e.selectableLocked(RelayB, now) &&
+				e.paths[RelayA].revision.datagrams() != nil && e.paths[RelayB].revision.datagrams() != nil {
+				preferred = RelayB
+			}
 			e.selectLocked(preferred, now)
 			return
 		}
 		best, score := e.active, current
 		for _, index := range [...]int{Direct, RelayA, RelayB} {
-			if index == e.active || !e.healthyLocked(index, now) {
+			if index == e.active || !e.selectableLocked(index, now) {
 				continue
 			}
 			value, ready := e.paths[index].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)

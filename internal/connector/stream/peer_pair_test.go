@@ -178,15 +178,15 @@ func (s *legRetrySession) Err() error {
 	}
 }
 func (*legRetrySession) SupportsDatagrams() bool { return true }
-func (*legRetrySession) SendDatagram(context.Context, []byte) error {
-	return errors.New("fixture does not forward packets")
+func (*legRetrySession) SendDatagrams(context.Context, [][]byte, muxsession.DatagramCheck) (int, error) {
+	return 0, errors.New("fixture does not forward packets")
 }
-func (s *legRetrySession) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+func (s *legRetrySession) ReceiveDatagrams(ctx context.Context, _ []muxsession.OwnedDatagram) (int, error) {
 	select {
 	case <-ctx.Done():
-		return nil, context.Cause(ctx)
+		return 0, context.Cause(ctx)
 	case <-s.done:
-		return nil, muxsession.ErrClosed
+		return 0, muxsession.ErrClosed
 	}
 }
 
@@ -936,15 +936,15 @@ func (s *legOriginSession) Err() error {
 	return s.sessionErr
 }
 func (*legOriginSession) SupportsDatagrams() bool { return true }
-func (*legOriginSession) SendDatagram(context.Context, []byte) error {
-	return errors.New("origin fixture does not forward packets")
+func (*legOriginSession) SendDatagrams(context.Context, [][]byte, muxsession.DatagramCheck) (int, error) {
+	return 0, errors.New("origin fixture does not forward packets")
 }
-func (s *legOriginSession) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+func (s *legOriginSession) ReceiveDatagrams(ctx context.Context, _ []muxsession.OwnedDatagram) (int, error) {
 	select {
 	case <-ctx.Done():
-		return nil, context.Cause(ctx)
+		return 0, context.Cause(ctx)
 	case <-s.done:
-		return nil, muxsession.ErrClosed
+		return 0, muxsession.ErrClosed
 	}
 }
 

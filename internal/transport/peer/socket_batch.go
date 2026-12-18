@@ -3,9 +3,8 @@
 package peer
 
 import (
+	"errors"
 	"io"
-	"net"
-	"runtime"
 
 	"golang.org/x/net/ipv4"
 )
@@ -16,65 +15,48 @@ type socketBatchWriter struct {
 	buffers  [directBurst][]byte
 }
 
-// use sendmmsg only on the original UDP socket or a wrapper that explicitly
-// handles batch writes. unwrapping a packet connection could skip its policy.
-func newSocketBatchWriter(packet net.PacketConn) *socketBatchWriter {
-	if runtime.GOOS != "linux" {
-		return nil
-	}
-	switch c := packet.(type) {
-	case *net.UDPConn:
-		return &socketBatchWriter{send: ipv4.NewPacketConn(c).WriteBatch}
-	case interface {
-		WriteBatch([]ipv4.Message, int) (int, error)
-	}:
-		return &socketBatchWriter{send: c.WriteBatch}
-	}
-	return nil
-}
-
 // the socket writer owns the message descriptors. all entries in one burst
 // belong to one nominated remote, candidate lifetime and deadline.
-func (w *socketBatchWriter) write(m *socketICEMux, first *iceSocketWrite) {
-	var requests [directBurst]*iceSocketWrite
-	count := first.burst
-	requests[0] = first
-	for i := 1; i < count; i++ {
-		requests[i] = <-m.writes
+func (w *socketBatchWriter) write(m *socketICEMux, burst *iceWriteBurst) {
+	count := len(burst.requests)
+	for i := range burst.requests {
+		request := &burst.requests[i]
+		w.buffers[i] = request.data
+		// one address also lets Linux segment equal-size records in one write.
+		w.messages[i] = ipv4.Message{Buffers: w.buffers[i : i+1 : i+1], Addr: burst.addr}
 	}
-	for i, request := range requests[:count] {
-		w.buffers[i] = request.data[:request.size:request.size]
-		w.messages[i] = ipv4.Message{Buffers: w.buffers[i : i+1 : i+1], Addr: request.addr}
-	}
-	n, err := 0, first.check()
+	n, err := 0, burst.check(burst.requests)
 	if err == nil {
 		n, err = w.send(w.messages[:count], 0)
-		if n < 0 || n > count {
+		switch {
+		case n == 0 && err == errors.ErrUnsupported:
+			// the policy declined the whole burst. use its single-write path.
+			err = nil
+		case n < 0 || n > count:
 			n = 0
 			if err == nil {
 				err = io.ErrShortWrite
 			}
-		}
-		if n == 0 && err == nil {
+		case n == 0 && err == nil:
 			err = io.ErrShortWrite
 		}
 	}
-	for i, request := range requests[:count] {
+	for i := range burst.requests {
 		size := w.messages[i].N
 		w.buffers[i], w.messages[i] = nil, ipv4.Message{}
 		switch {
 		case i == count-1 && n == count && err != nil:
 			// a wrapper may report a terminal error alongside the entire
 			// accepted prefix. preserve the error even without a suffix.
-			request.result <- iceSocketWriteResult{n: size, err: err}
+			burst.finish(i, iceSocketWriteResult{n: size, err: err})
 		case i < n:
-			request.result <- iceSocketWriteResult{n: size}
+			burst.finish(i, iceSocketWriteResult{n: size})
 		case err != nil:
-			request.result <- iceSocketWriteResult{err: err}
+			burst.finish(i, iceSocketWriteResult{err: err})
 		default:
 			// sendmmsg can stop at the first unsent datagram without an
 			// error. only that untouched suffix still needs submission.
-			m.writeOne(request)
+			m.writeOne(burst, i)
 		}
 	}
 }

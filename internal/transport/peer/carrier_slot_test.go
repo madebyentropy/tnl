@@ -45,7 +45,7 @@ func TestPeerCarrierReplacementCutsInputAndRetainsReplay(t *testing.T) {
 			if err := sender.Send(ctx, frame(42, "old")); err != nil {
 				t.Fatal(err)
 			}
-			for len(e.input) == 0 {
+			for e.input.Depth() == 0 {
 				select {
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
@@ -54,7 +54,7 @@ func TestPeerCarrierReplacementCutsInputAndRetainsReplay(t *testing.T) {
 			}
 			var candidate queuedPacket
 			if dequeued {
-				candidate = <-e.input
+				candidate = e.popInput()
 			}
 			next, successor := memoryPair()
 			defer successor.Close()
@@ -69,7 +69,7 @@ func TestPeerCarrierReplacementCutsInputAndRetainsReplay(t *testing.T) {
 			}
 			if dequeued {
 				buffer := bytes.Repeat([]byte{0x7f}, 32)
-				if n, ok := candidate.copyTo(buffer); ok || n != 0 || !bytes.Equal(buffer, bytes.Repeat([]byte{0x7f}, 32)) {
+				if n, ok := e.copyInput(candidate, buffer); ok || n != 0 || !bytes.Equal(buffer, bytes.Repeat([]byte{0x7f}, 32)) {
 					t.Fatal("stale copy committed")
 				}
 			}
@@ -108,8 +108,8 @@ func TestPeerCarrierReplacementDoesNotRetagOutputOrMixFragments(t *testing.T) {
 	if err := slot.Install(old); err != nil {
 		t.Fatal(err)
 	}
-	e := &Endpoint{config: Config{Key: [32]byte{1}}, input: make(chan queuedPacket, packetQueue)}
-	p := &path{carrier: slot, queue: make(chan queuedFrame, packetQueue)}
+	e := &Endpoint{config: Config{Key: [32]byte{1}}, input: testInput(packetQueue)}
+	p := &path{carrier: slot, queue: newFrameQueue(packetQueue)}
 	e.paths[RelayA] = p
 	prior := slot.Generation()
 	next, nextPeer := memoryPair()
@@ -118,7 +118,7 @@ func TestPeerCarrierReplacementDoesNotRetagOutputOrMixFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.enqueue(RelayA, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: 42, Total: 1, Payload: []byte{1}}, prior)
-	if len(p.queue) != 0 {
+	if p.queue.count != 0 {
 		t.Fatal("stale output retagged")
 	}
 	if err := slot.sendRevision(t.Context(), []byte("old queue"), prior); err != nil || len(nextPeer.in) != 0 {
@@ -130,16 +130,16 @@ func TestPeerCarrierReplacementDoesNotRetagOutputOrMixFragments(t *testing.T) {
 	second.Fragment, second.Payload = 1, data[tunnelv1.PeerFragmentBytes:]
 	e.assemble(p, first, prior)
 	e.assemble(p, second, slot.Generation())
-	if len(e.input) != 0 {
+	if e.input.Depth() != 0 {
 		t.Fatal("mixed registration fragments")
 	}
 	e.assemble(p, first, slot.Generation())
-	if got := <-e.input; !bytes.Equal(got.data, data) {
+	if got := e.popInput(); !bytes.Equal(got.data, data) {
 		t.Fatal("successor could not assemble")
 	}
 	e.assemble(p, first, slot.Generation())
 	e.assemble(p, second, slot.Generation())
-	if len(e.input) != 0 {
+	if e.input.Depth() != 0 {
 		t.Fatal("replacement reset replay window")
 	}
 }
@@ -257,7 +257,8 @@ func TestPeerCarrierRevisionBindsAdmissionAndInputCopy(t *testing.T) {
 	copyInput := func(revision carrierRevision, current bool) {
 		t.Helper()
 		buffer := []byte("untouched")
-		n, ok := revision.copyTo(buffer, []byte("new"))
+		e := &Endpoint{ctx: t.Context(), bindingActive: true}
+		n, ok := e.copyInput(queuedPacket{revision: revision, data: []byte("new")}, buffer)
 		if current {
 			if !ok || n != 3 || string(buffer) != "newouched" {
 				t.Fatal("current input copy failed", n, ok, string(buffer))
@@ -293,6 +294,16 @@ func TestPeerCarrierRevisionBindsAdmissionAndInputCopy(t *testing.T) {
 	if complete, err := left.trackForward(t.Context(), current); complete != nil || !errors.Is(err, net.ErrClosed) {
 		t.Fatal("closed slot admitted forwarding work", err)
 	}
+}
+
+// simulate an entered publisher write. tests also call the completion from
+// deferred cleanup when a handoff assertion fails.
+func (s *CarrierSlot) trackForward(ctx context.Context, revision carrierRevision) (func(), error) {
+	c, err := s.enter(ctx, revision)
+	if c == nil {
+		return nil, err
+	}
+	return sync.OnceFunc(c.work.Done), nil
 }
 
 func TestPeerCarrierForwardCompletionJoinsOnlyItsPredecessor(t *testing.T) {

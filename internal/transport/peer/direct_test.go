@@ -30,7 +30,7 @@ func (c droppingDirectCarrier) Send(ctx context.Context, b []byte) error {
 }
 
 func TestDirectPacingBoundsAStalledSender(t *testing.T) {
-	for _, event := range []string{"drain", "timeout", "deadline", "replace", "suspend", "close"} {
+	for _, event := range []string{"drain", "timeout", "timeout-whole", "deadline", "replace", "suspend", "close"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
@@ -40,20 +40,25 @@ func TestDirectPacingBoundsAStalledSender(t *testing.T) {
 				e.write.changed = make(chan struct{})
 				p := e.paths[Direct]
 				p.pacer = newPacketPacer()
+				turn, data := directBurst, []byte{1}
+				if event == "timeout-whole" {
+					p.size = &packetSize{until: start.Add(time.Second)}
+					turn, data = directTurn, make([]byte, tunnelv1.MaxPeerPacketBytes)
+				}
 				write := func() {
-					if n, err := e.WriteTo([]byte{1}, e.RemoteAddr()); n != 1 || err != nil {
+					if n, err := e.WriteTo(data, e.RemoteAddr()); n != len(data) || err != nil {
 						t.Errorf("queued write = %d, %v", n, err)
 					}
 				}
 				done := make(chan struct{})
 				go func() {
-					for range directBurst {
+					for range turn {
 						write()
 					}
 					close(done)
 				}()
 				synctest.Wait()
-				if len(p.queue) != directBurst {
+				if p.queue.count != turn {
 					t.Fatal("producer waited before submitting a burst")
 				}
 				select {
@@ -64,20 +69,19 @@ func TestDirectPacingBoundsAStalledSender(t *testing.T) {
 				switch event {
 				case "drain":
 					e.wait.Go(func() { e.sendLoop(Direct, p) })
-				case "timeout":
+				case "timeout", "timeout-whole":
 					<-done
 					// no further wait until progress, even at full capacity.
-					for range packetQueue - directBurst + 1 {
+					for range packetQueue - turn + 1 {
 						write()
 					}
-					if time.Since(start) != time.Millisecond || len(p.queue) != packetQueue || p.stats.QueueDrops != 1 {
+					if time.Since(start) != time.Millisecond || p.queue.count != packetQueue || p.stats.QueueDrops != 1 {
 						t.Fatal("stall extended the wait or changed the queue bound", time.Since(start), p.stats)
 					}
 					// a busy sender can make progress without ever emptying the queue.
 					for range directBurst {
-						frame := <-p.queue
-						frame.buffer.release()
-						p.dequeueLocked()
+						<-p.queue.ready
+						releaseFrames(p.takeLocked(1))
 					}
 					write()
 					if time.Since(start) != 2*time.Millisecond {
@@ -229,7 +233,7 @@ func testDirectUpgradeAndFallback(t *testing.T) {
 		}
 	}
 	awaitDirectCondition(t, ctx, func() bool { return left.Stats(Direct).ReceivedFrames >= 2 })
-	if left.PathHealthy(Direct) || left.ActivePath() != RelayA || len(left.input) != 0 {
+	if left.PathHealthy(Direct) || left.ActivePath() != RelayA || left.input.Depth() != 0 {
 		t.Fatal("unproved direct traffic enabled packet delivery")
 	}
 	awaitDirectCondition(t, ctx, func() bool {
@@ -300,11 +304,11 @@ func TestPeerDirectSelectionRequiresFreshCurrentCarrier(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &Endpoint{ctx: t.Context(), config: Config{Key: [32]byte{7}, Direct: slot, PathTimeout: time.Second},
-		binding: testBinding(1), bindingActive: true, input: make(chan queuedPacket, packetQueue)}
+		binding: testBinding(1), bindingActive: true, input: testInput(packetQueue)}
 	for index := range pathCount {
-		e.paths[index] = &path{queue: make(chan queuedFrame, packetQueue)}
+		e.paths[index] = &path{queue: newFrameQueue(packetQueue)}
 	}
-	p := &path{carrier: slot, revision: slot.Generation(), queue: make(chan queuedFrame, packetQueue), alive: true, ack: time.Now()}
+	p := &path{carrier: slot, revision: slot.Generation(), queue: newFrameQueue(packetQueue), alive: true, ack: time.Now()}
 	e.paths[Direct] = p
 	if e.ActivePath() != Direct {
 		t.Fatal("fresh current direct carrier was not preferred")
@@ -313,7 +317,8 @@ func TestPeerDirectSelectionRequiresFreshCurrentCarrier(t *testing.T) {
 	e.assemble(p, packet, slot.Generation())
 	var candidate queuedPacket
 	select {
-	case candidate = <-e.input:
+	case <-e.input.Ready():
+		candidate = e.popReadyInput()
 	default:
 		t.Fatal("fresh direct data did not reach the input queue")
 	}
@@ -323,15 +328,15 @@ func TestPeerDirectSelectionRequiresFreshCurrentCarrier(t *testing.T) {
 		t.Fatal("selection relied on an unexpired alive flag instead of time")
 	}
 	buffer := []byte("unchanged")
-	if n, ok := candidate.copyTo(buffer); n != 0 || ok || string(buffer) != "unchanged" {
+	if n, ok := e.copyInput(candidate, buffer); n != 0 || ok || string(buffer) != "unchanged" {
 		t.Fatal("queued direct data committed after its own probe expired")
 	}
 	packet.Sequence++
 	e.assemble(p, packet, slot.Generation())
-	if len(e.input) != 0 || p.highest != 42 {
+	if e.input.Depth() != 0 || p.highest != 42 {
 		t.Fatal("incoming direct data bypassed expired round-trip evidence")
 	}
-	if _, err := e.WriteTo([]byte("relay fallback"), e.RemoteAddr()); err != nil || len(p.queue) != 0 || len(e.paths[RelayA].queue) != 1 {
+	if _, err := e.WriteTo([]byte("relay fallback"), e.RemoteAddr()); err != nil || p.queue.count != 0 || e.paths[RelayA].queue.count != 1 {
 		t.Fatal("unproved direct was used as speculative fallback", err)
 	}
 	e.paths[RelayA].failed, e.paths[RelayB].failed = true, true
@@ -436,7 +441,8 @@ func TestPeerDirectBindingStagesAndSuspends(t *testing.T) {
 	}
 	var stale queuedPacket
 	select {
-	case stale = <-ends[1].input:
+	case <-ends[1].input.Ready():
+		stale = ends[1].popReadyInput()
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -466,7 +472,7 @@ func TestPeerDirectBindingStagesAndSuspends(t *testing.T) {
 		awaitEndpointSignal(t, ctx, rejected.stop)
 	}
 	buffer := []byte("unchanged")
-	if n, ok := stale.copyTo(buffer); n != 0 || ok || string(buffer) != "unchanged" {
+	if n, ok := ends[1].copyInput(stale, buffer); n != 0 || ok || string(buffer) != "unchanged" {
 		t.Fatal("old direct input committed after staging")
 	}
 	for index := range pathCount {
@@ -553,7 +559,8 @@ func TestPeerDirectReplacementRetainsReplayAndFencesQueues(t *testing.T) {
 	}
 	var stale queuedPacket
 	select {
-	case stale = <-e.input:
+	case <-e.input.Ready():
+		stale = e.popReadyInput()
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -566,7 +573,7 @@ func TestPeerDirectReplacementRetainsReplayAndFencesQueues(t *testing.T) {
 		t.Fatal(err)
 	}
 	buffer := []byte("untouched")
-	if n, ok := stale.copyTo(buffer); n != 0 || ok || string(buffer) != "untouched" {
+	if n, ok := e.copyInput(stale, buffer); n != 0 || ok || string(buffer) != "untouched" {
 		t.Fatal("dequeued input survived direct replacement")
 	}
 	if err := successor.Send(ctx, directFrame(t, e, tunnelv1.PeerProbeReply, oldProbe.Sequence, oldProbe.Payload)); err != nil {
@@ -598,8 +605,8 @@ func TestPeerDirectReplacementRetainsReplayAndFencesQueues(t *testing.T) {
 	}
 	e.mu.Lock()
 	epoch := e.bindingEpoch
+	e.paths[Direct].queue.publish([]queuedFrame{{revision: prior, data: frame, epoch: epoch, kind: tunnelv1.PeerData}})
 	e.mu.Unlock()
-	e.paths[Direct].queue <- queuedFrame{revision: prior, data: frame, epoch: epoch, kind: tunnelv1.PeerData}
 	if _, err := e.WriteTo([]byte("fresh output"), e.RemoteAddr()); err != nil {
 		t.Fatal(err)
 	}

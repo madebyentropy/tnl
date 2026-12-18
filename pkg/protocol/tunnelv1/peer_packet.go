@@ -156,7 +156,8 @@ func (a PeerDeliveryAuth) Seal(d PeerDelivery, frame []byte) ([]byte, error) {
 }
 
 // SealTo borrows dst's capacity for the complete authenticated envelope.
-// dst and frame must not overlap. the caller owns the returned bytes.
+// frame may already occupy its final position at dst[PeerDeliveryHeaderBytes:].
+// otherwise dst and frame must not overlap. the caller owns the returned bytes.
 func (a PeerDeliveryAuth) SealTo(dst []byte, d PeerDelivery, frame []byte) ([]byte, error) {
 	header, err := d.Header()
 	if err != nil || a.mac == nil {
@@ -182,22 +183,31 @@ func OpenPeerDelivery(b []byte, mode PeerDeliveryMode, key [32]byte) (PeerDelive
 }
 
 func (a PeerDeliveryAuth) Open(b []byte) (PeerDelivery, []byte, error) {
+	d, frame, _, err := a.OpenPacket(b)
+	return d, frame, err
+}
+
+// OpenPacket verifies the delivery MAC and returns the parsed inner packet
+// alongside its frame. both borrow b. only the endpoints verify the inner MAC.
+func (a PeerDeliveryAuth) OpenPacket(b []byte) (PeerDelivery, []byte, PeerPacket, error) {
 	if len(b) <= peerDeliveryOverhead || len(b) > MaxWholeRelayBytes || !a.wholeRelay && len(b) > MaxPeerDeliveryBytes || a.mac == nil {
-		return PeerDelivery{}, nil, ErrPeerPacket
+		return PeerDelivery{}, nil, PeerPacket{}, ErrPeerPacket
 	}
 	d, err := ParsePeerDeliveryHeader(b[:PeerDeliveryHeaderBytes])
 	if err != nil {
-		return PeerDelivery{}, nil, err
+		return PeerDelivery{}, nil, PeerPacket{}, err
 	}
 	frameEnd := len(b) - PeerDeliveryTagBytes
-	if p, err := a.parse(b[PeerDeliveryHeaderBytes:frameEnd]); err != nil || !a.matches(p, d) {
-		return PeerDelivery{}, nil, ErrPeerPacket
+	frame := b[PeerDeliveryHeaderBytes:frameEnd:frameEnd]
+	p, err := a.parse(frame)
+	if err != nil || !a.matches(p, d) {
+		return PeerDelivery{}, nil, PeerPacket{}, ErrPeerPacket
 	}
 	tag := a.mac(b[:frameEnd])
 	if !hmac.Equal(tag[:], b[frameEnd:]) {
-		return PeerDelivery{}, nil, ErrPeerPacket
+		return PeerDelivery{}, nil, PeerPacket{}, ErrPeerPacket
 	}
-	return d, b[PeerDeliveryHeaderBytes:frameEnd], nil
+	return d, frame, p, nil
 }
 
 // WritePeerDeliveryFrame and ReadPeerDeliveryFrame bound reliable carrier
@@ -427,17 +437,20 @@ func VerifyPeerPacketFrame(frame []byte, key [32]byte) (PeerPacket, error) {
 
 func (a PeerPacketAuth) Verify(frame []byte) (PeerPacket, error) {
 	packet, err := parsePeerPacket(frame, a.wholeDirect || a.wholeRelay)
-	if err != nil || a.mac == nil || len(frame) > MaxPeerFrameBytes && !a.whole(packet.Path) {
-		return PeerPacket{}, ErrPeerPacket
-	}
-	// ParsePeerPacket already checked the canonical header and payload bounds.
-	// authenticate the received bytes, rather than allocating another unsigned
-	// packet and reconstructing a signed frame only to compare its final tag.
-	tag := a.mac(frame[:len(frame)-sha256.Size])
-	if !hmac.Equal(tag[:], packet.MAC[:]) {
+	if err != nil || !a.authentic(frame, packet) {
 		return PeerPacket{}, ErrPeerPacket
 	}
 	return packet, nil
+}
+
+// the caller has parsed this exact frame and checked its bounds. the
+// endpoint key still has its own path and packet size restrictions.
+func (a PeerPacketAuth) authentic(frame []byte, packet PeerPacket) bool {
+	if a.mac == nil || len(frame) > MaxPeerFrameBytes && !a.whole(packet.Path) {
+		return false
+	}
+	tag := a.mac(frame[:len(frame)-sha256.Size])
+	return hmac.Equal(tag[:], packet.MAC[:])
 }
 
 // ConnectorPeerBindingProbe binds one role-initiated round trip to the exact

@@ -14,6 +14,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
 )
 
 // the recorder isolates scheduling from QUIC's intentionally lossy receive
@@ -21,13 +22,22 @@ import (
 type recordingDatagrams struct{ sent chan []byte }
 
 func (d recordingDatagrams) SupportsDatagrams() bool { return true }
-func (d recordingDatagrams) SendDatagram(_ context.Context, frame []byte) error {
-	d.sent <- bytes.Clone(frame)
-	return nil
+func (d recordingDatagrams) SendDatagrams(ctx context.Context, frames [][]byte, check muxsession.DatagramCheck) (int, error) {
+	for i, frame := range frames {
+		if check != nil && !check(i, i+1) {
+			return i, muxsession.ErrDatagramRefused
+		}
+		select {
+		case d.sent <- bytes.Clone(frame):
+		case <-ctx.Done():
+			return i, context.Cause(ctx)
+		}
+	}
+	return len(frames), nil
 }
-func (d recordingDatagrams) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+func (d recordingDatagrams) ReceiveDatagrams(ctx context.Context, _ []muxsession.OwnedDatagram) (int, error) {
 	<-ctx.Done()
-	return nil, context.Cause(ctx)
+	return 0, context.Cause(ctx)
 }
 
 var _ muxsession.DatagramSession = recordingDatagrams{}
@@ -37,17 +47,12 @@ type congestedBatch struct {
 	calls int
 }
 
-func (b *congestedBatch) SendDatagrams(ctx context.Context, packets [][]byte) (int, error) {
+func (b *congestedBatch) SendDatagrams(ctx context.Context, packets [][]byte, check muxsession.DatagramCheck) (int, error) {
 	b.calls++
 	if b.calls == 1 {
 		return 0, muxsession.ErrDatagramCongestion
 	}
-	for i, p := range packets {
-		if err := b.SendDatagram(ctx, p); err != nil {
-			return i, err
-		}
-	}
-	return len(packets), nil
+	return b.recordingDatagrams.SendDatagrams(ctx, packets, check)
 }
 
 func TestPeerSharedDatagramCongestionKeepsBothRegistrations(t *testing.T) {
@@ -106,7 +111,7 @@ type failingBatch struct {
 
 func (b *failingBatch) Done() <-chan struct{} { return nil }
 
-func (b *failingBatch) SendDatagrams(ctx context.Context, packets [][]byte) (int, error) {
+func (b *failingBatch) SendDatagrams(ctx context.Context, packets [][]byte, _ muxsession.DatagramCheck) (int, error) {
 	select {
 	case <-b.started:
 		b.sent <- bytes.Clone(packets[0])
@@ -144,7 +149,7 @@ func TestPeerIdleDrainWaitsForPhysicalSubmission(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		e := &Endpoint{ctx: ctx, config: Config{Key: [32]byte{1}, PathTimeout: time.Second},
 			binding: testBinding(1), bindingActive: true, drainUntil: time.Now().Add(time.Second)}
-		p := &path{carrier: slot, revision: slot.Generation(), queue: make(chan queuedFrame, 2)}
+		p := &path{carrier: slot, revision: slot.Generation(), queue: newFrameQueue(2)}
 		e.paths[RelayA] = p
 		e.wait.Go(func() { e.sendLoop(RelayA, p) })
 		defer func() { cancel(); e.wait.Wait() }()
@@ -180,10 +185,10 @@ func TestPeerEndpointOverflowObservesOnlyCurrentCarrier(t *testing.T) {
 	slot := NewCarrierSlot()
 	defer slot.Close()
 	var events []PacketEvent
-	e := &Endpoint{binding: testBinding(1), bindingActive: true, input: make(chan queuedPacket)}
+	e := &Endpoint{binding: testBinding(1), bindingActive: true, input: testInput(0)}
 	e.config.Key[0] = 1
 	e.config.ObservePacket = func(event PacketEvent) { events = append(events, event) }
-	p := &path{carrier: slot, queue: make(chan queuedFrame)}
+	p := &path{carrier: slot, queue: newFrameQueue(0)}
 	e.paths[RelayA] = p
 	if err := slot.Install(WithCarrierClose(&registeredStreamCarrier{}, func() error { return nil })); err != nil {
 		t.Fatal(err)
@@ -288,7 +293,137 @@ type retiringBatch struct {
 	release chan struct{}
 }
 
-func (b *retiringBatch) SendDatagrams(ctx context.Context, packets [][]byte) (int, error) {
+// hold the second physical submission until the test changes authority.
+type splitBatch struct {
+	recordingDatagrams
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (b *splitBatch) SendDatagrams(ctx context.Context, packets [][]byte, check muxsession.DatagramCheck) (int, error) {
+	if len(packets) != 2 || check == nil || !check(0, 2) {
+		return 0, ErrConfiguration
+	}
+	close(b.entered)
+	select {
+	case <-ctx.Done():
+		return 1, ctx.Err()
+	case <-b.resume:
+	}
+	if !check(1, 2) {
+		return 1, muxsession.ErrDatagramRefused
+	}
+	return 2, nil
+}
+
+func TestPeerRelaySubmissionRechecksUnsentSuffix(t *testing.T) {
+	for _, cut := range []string{"suspend", "size", "authority", "deadline", "live"} {
+		t.Run(cut, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				batch := &splitBatch{entered: make(chan struct{}), resume: make(chan struct{})}
+				owner, err := NewSharedDatagrams(t.Context(), batch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer owner.Close()
+				var denied atomic.Bool
+				var counts [SendDropped + 1]atomic.Int32
+				b, _ := sharedBinding(t, 1, RelayA)
+				b.AdmitPacket = func(p tunnelv1.PeerPacket) bool {
+					return !denied.Load() || p.Sequence != 2
+				}
+				b.ObservePacket = func(event PacketEvent) { counts[event.Stage].Add(1) }
+				c, err := owner.Register(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				slot := NewCarrierSlot()
+				defer slot.Close()
+				if err := slot.Install(c); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				e := &Endpoint{ctx: ctx, config: Config{Key: b.Key, PathTimeout: time.Second}, binding: testBinding(1), bindingActive: true}
+				p := &path{carrier: slot, revision: slot.Generation(), queue: newFrameQueue(packetQueue),
+					size: &packetSize{until: time.Now().Add(time.Minute)}}
+				e.paths[RelayA] = p
+				const size = tunnelv1.MaxPeerPacketBytes
+				for i := range 2 {
+					if !e.enqueueLocked(RelayA, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(i + 1),
+						Total: size, Payload: make([]byte, size)}, p.revision) {
+						t.Fatal("enqueue failed")
+					}
+				}
+				e.wait.Go(func() { e.sendLoop(RelayA, p) })
+				synctest.Wait()
+				select {
+				case <-batch.entered:
+				default:
+					t.Fatal("writer never received both records")
+				}
+				switch cut {
+				case "suspend":
+					e.SuspendBinding()
+				case "size":
+					e.mu.Lock()
+					p.size.until = time.Now()
+					e.mu.Unlock()
+				case "authority":
+					denied.Store(true)
+				case "deadline":
+					time.Sleep(time.Second)
+				}
+				close(batch.resume)
+				synctest.Wait()
+				cancel()
+				e.wait.Wait()
+				want := int32(1)
+				if cut == "live" {
+					want = 2
+				}
+				if counts[Attempted].Load() != 2 || counts[Submitted].Load() != want || counts[SendDropped].Load() != 2-want || owner.ctx.Err() != nil {
+					t.Fatal("wrong physical result or retired shared session", counts[Submitted].Load(), counts[SendDropped].Load(), owner.ctx.Err())
+				}
+			})
+		})
+	}
+}
+
+func TestPeerForwardingSlotRetirementStopsPhysicalSuffix(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		batch := &splitBatch{entered: make(chan struct{}), resume: make(chan struct{})}
+		owner, err := NewSharedDatagrams(t.Context(), batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.Close()
+		binding, _ := sharedBinding(t, 1, RelayA)
+		var counts [SendDropped + 1]atomic.Int32
+		binding.ObservePacket = func(event PacketEvent) { counts[event.Stage].Add(1) }
+		carrier, err := owner.Register(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := carrier.(*SharedDatagramCarrier)
+		slot, retire := context.WithCancel(t.Context())
+		defer retire()
+		frames := []ForwardDatagram{{Data: signedFrame(t, binding)}, {Data: signedFrame(t, binding)}}
+		if err := d.SendPacketsBefore(t.Context(), frames, time.Now().Add(time.Second), slot); err != nil {
+			t.Fatal(err)
+		}
+		<-batch.entered
+		// the slot has canceled the destination but hasn't closed its
+		// registration yet. only the first datagram reached the socket.
+		retire()
+		close(batch.resume)
+		if err := d.flush(t.Context()); err != nil || counts[Submitted].Load() != 1 || counts[SendDropped].Load() != 1 {
+			t.Fatal("submitted a retired suffix or lost the accepted prefix", err)
+		}
+	})
+}
+
+func (b *retiringBatch) SendDatagrams(ctx context.Context, packets [][]byte, _ muxsession.DatagramCheck) (int, error) {
 	b.entered <- packets
 	<-ctx.Done()
 	<-b.release
@@ -319,7 +454,7 @@ func TestPeerSharedDatagramRetirementJoinsPrefixAndFencesQueuedAuthority(t *test
 				until = time.Now().Add(time.Millisecond)
 			}
 			frame := signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(i), Total: uint16(i), Payload: bytes.Repeat([]byte{byte(i)}, i)})
-			if err := d.SendBefore(ctx, frame, DatagramEnvelope{}, until, nil); err != nil {
+			if err := d.SendPacketsBefore(ctx, []ForwardDatagram{{Data: frame}}, until, nil); err != nil {
 				t.Fatal(err)
 			}
 			clear(frame)
@@ -348,20 +483,69 @@ func TestPeerSharedDatagramRetirementJoinsPrefixAndFencesQueuedAuthority(t *test
 	})
 }
 
+func TestPeerEndpointBurstTransfersOnlyAdmittedBuffers(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// stage a burst without a physical writer so we can inspect ownership.
+	owner := &SharedDatagrams{ctx: ctx, cancel: cancel, peers: make(map[[16]byte]*sharedPeer), lastGeneration: make(map[[16]byte]uint64), wake: make(chan struct{}, 1)}
+	defer owner.Close()
+	b, _ := sharedBinding(t, 1, RelayA)
+	b.AdmitPacket = func(p tunnelv1.PeerPacket) bool { return p.Sequence != 2 }
+	carrier, err := owner.Register(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer carrier.Close()
+	d := carrier.(*SharedDatagramCarrier)
+	e := &Endpoint{config: Config{Key: [32]byte{9}}, binding: testBinding(1), bindingActive: true}
+	p := &path{queue: newFrameQueue(directBurst)}
+	e.paths[RelayA] = p
+	var frames [3]queuedFrame
+	var original [3]*deliveryDatagram
+	for i := range frames {
+		data := bytes.Repeat([]byte{byte(i + 1)}, tunnelv1.MaxPeerPacketBytes)
+		if !e.enqueueLocked(RelayA, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(i + 1), Total: uint16(len(data)), Payload: data}, carrierRevision{}) {
+			t.Fatal("queue refused packet", i)
+		}
+		clear(data)
+		frames[i] = p.queue.pop()
+		original[i] = frames[i].buffer
+	}
+	if n, err := d.sendPackets(ctx, frames[:], time.Now().Add(time.Second), ctx); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	if frames[0].buffer != nil || frames[1].buffer != original[1] || frames[2].buffer != nil || len(d.peer.out) != 2 {
+		t.Fatal("wrong endpoint or scheduler ownership after a refusal")
+	}
+	frames[1].buffer.release()
+	verify := tunnelv1.NewPeerPacketAuth(e.config.Key).WithWholeRelay()
+	for i, buf := range d.peer.out {
+		delivery, frame, err := d.peer.auth.Open(buf.data[:buf.n])
+		if err != nil || delivery != b.Delivery || buf != original[2*i] {
+			t.Fatal("wrong envelope or copied buffer", i, err)
+		}
+		packet, err := verify.Verify(frame)
+		want := byte(2*i + 1)
+		if err != nil || packet.Sequence != uint64(want) || !bytes.Equal(packet.Payload, bytes.Repeat([]byte{want}, tunnelv1.MaxPeerPacketBytes)) {
+			t.Fatal("in-place seal changed inner packet", i, err)
+		}
+	}
+}
+
 type stalledDatagrams struct {
 	started chan struct{}
 	once    sync.Once
 }
 
 func (*stalledDatagrams) SupportsDatagrams() bool { return true }
-func (d *stalledDatagrams) SendDatagram(ctx context.Context, _ []byte) error {
+func (d *stalledDatagrams) SendDatagrams(ctx context.Context, _ [][]byte, _ muxsession.DatagramCheck) (int, error) {
 	d.once.Do(func() { close(d.started) })
 	<-ctx.Done()
-	return context.Cause(ctx)
+	return 0, context.Cause(ctx)
 }
-func (*stalledDatagrams) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+func (*stalledDatagrams) ReceiveDatagrams(ctx context.Context, _ []muxsession.OwnedDatagram) (int, error) {
 	<-ctx.Done()
-	return nil, context.Cause(ctx)
+	return 0, context.Cause(ctx)
 }
 
 var _ muxsession.DatagramSession = (*stalledDatagrams)(nil)
@@ -459,10 +643,20 @@ func TestPeerSharedDatagramsRetirementInterruptsStalledSubmission(t *testing.T) 
 	}
 }
 
+type recordingTurns struct {
+	recordingDatagrams
+	calls atomic.Int32
+}
+
+func (r *recordingTurns) SendDatagrams(ctx context.Context, frames [][]byte, check muxsession.DatagramCheck) (int, error) {
+	r.calls.Add(1)
+	return r.recordingDatagrams.SendDatagrams(ctx, frames, check)
+}
+
 func TestPeerSharedDatagramsRoundRobinAndQueueBounds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	recorder := recordingDatagrams{sent: make(chan []byte, sharedGlobalQueue)}
+	recorder := &recordingTurns{recordingDatagrams: recordingDatagrams{sent: make(chan []byte, sharedGlobalQueue)}}
 	// stage work through the real registration and Send paths before starting
 	// the real writer. no scheduler timing can drain queues during this setup.
 	owner := &SharedDatagrams{conn: recorder, ctx: ctx, cancel: cancel,
@@ -516,6 +710,119 @@ func TestPeerSharedDatagramsRoundRobinAndQueueBounds(t *testing.T) {
 	}
 	if queued, _, _ := owner.QueueStats(); queued != 0 {
 		t.Fatal("writer did not release global capacity", queued)
+	}
+	if got := recorder.calls.Load(); got != sharedGlobalQueue/muxsession.DatagramBurst {
+		t.Fatal("competing peers lost physical batching", got)
+	}
+}
+
+// hold the socket after accepting the first record of A B A B. the second
+// call must contain only the other A, even if B interrupted the whole call.
+type interruptedTurn struct {
+	recordingDatagrams
+	entered chan struct{}
+	resume  chan struct{}
+	calls   int
+	size    bool
+}
+
+func (b *interruptedTurn) SendDatagrams(ctx context.Context, packets [][]byte, check muxsession.DatagramCheck) (int, error) {
+	b.calls++
+	if b.calls == 1 {
+		if len(packets) != 4 || !check(0, 4) {
+			return 0, ErrConfiguration
+		}
+		b.sent <- bytes.Clone(packets[0])
+		close(b.entered)
+		select {
+		case <-ctx.Done():
+			return 1, context.Cause(ctx)
+		case <-b.resume:
+			if b.size {
+				return 1, &quic.DatagramTooLargeError{}
+			}
+			if !check(1, 4) {
+				return 1, muxsession.ErrDatagramRefused
+			}
+			return 1, ErrConfiguration
+		}
+	}
+	return b.recordingDatagrams.SendDatagrams(ctx, packets, check)
+}
+
+func TestPeerMixedTurnKeepsOnlyLiveUnsentRecords(t *testing.T) {
+	for _, cut := range []string{"retire", "revoke", "size"} {
+		t.Run(cut, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				wire := &interruptedTurn{recordingDatagrams: recordingDatagrams{sent: make(chan []byte, 4)},
+					entered: make(chan struct{}), resume: make(chan struct{}), size: cut == "size"}
+				s := &SharedDatagrams{conn: wire, ctx: ctx, cancel: cancel, peers: make(map[[16]byte]*sharedPeer),
+					lastGeneration: make(map[[16]byte]uint64), wake: make(chan struct{}, 1)}
+				defer s.Close()
+				var peers [2]*SharedDatagramCarrier
+				var denied atomic.Bool
+				var submitted, dropped [2]atomic.Int32
+				for i := range peers {
+					b, _ := sharedBinding(t, byte(i+1), RelayA)
+					b.AdmitPacket = func(tunnelv1.PeerPacket) bool { return i == 0 || !denied.Load() }
+					b.ObservePacket = func(event PacketEvent) {
+						switch event.Stage {
+						case Submitted:
+							submitted[i].Add(1)
+						case SendDropped:
+							dropped[i].Add(1)
+						}
+					}
+					c, err := s.Register(b)
+					if err != nil {
+						t.Fatal(err)
+					}
+					peers[i] = c.(*SharedDatagramCarrier)
+					for seq := range 2 {
+						raw := signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(seq + 1), Total: 1, Payload: []byte{byte(seq)}})
+						if err := c.Send(ctx, raw); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				s.wait.Go(s.writeLoop)
+				synctest.Wait()
+				select {
+				case <-wire.entered:
+				default:
+					t.Fatal("the writer did not combine the ready peers")
+				}
+				if cut == "retire" {
+					if err := peers[1].Close(); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					denied.Store(cut == "revoke")
+					close(wire.resume)
+				}
+				synctest.Wait()
+				if peers[0].peer.tooLarge.Load() != 0 || (peers[1].peer.tooLarge.Load() == 1) != wire.size {
+					t.Fatal("wrong size rejection attribution")
+				}
+				if wire.calls != 2 || len(wire.sent) != 2 || ctx.Err() != nil || submitted[0].Load() != 2 ||
+					submitted[1].Load() != 0 || dropped[0].Load() != 0 || dropped[1].Load() != 2 {
+					t.Fatal("wrong completion after a mixed partial send", wire.calls, len(wire.sent), ctx.Err())
+				}
+				for seq := range 2 {
+					d, _, packet, err := peers[0].peer.receiveAuth.OpenPacket(<-wire.sent)
+					if err != nil || d != peers[0].peer.binding.Delivery || packet.Sequence != uint64(seq+1) {
+						t.Fatal("replayed or misdirected record", seq, err)
+					}
+				}
+				for _, c := range peers {
+					if err := c.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		})
 	}
 }
 
@@ -601,7 +908,7 @@ func TestPeerRelayBackpressureOnlyWaitsAtFullDestination(t *testing.T) {
 		<-transport.started
 		now := time.Now()
 		forward := func() error {
-			return d.SendBefore(t.Context(), frame, DatagramEnvelope{}, now.Add(time.Second), nil)
+			return d.SendPacketsBefore(t.Context(), []ForwardDatagram{{Data: frame}}, now.Add(time.Second), nil)
 		}
 		for range sharedQueuePerPeer - 1 {
 			if err := forward(); err != nil {

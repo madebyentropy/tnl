@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// after one burst is queued, yield to the sender so quic-go can apply
+// after a bounded turn, yield to the sender so quic-go can apply
 // backpressure in its own send queue. a stalled sender gets only one wait
 // per burst drained, even when further writes fill the rest of the queue.
 type packetPacer struct {

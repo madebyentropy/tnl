@@ -126,39 +126,25 @@ func newConnectorBindingCarrier(carrier peer.Carrier, source *connectorSocketSou
 	return &connectorBindingCarrier{Carrier: &connectorSourceCarrier{Carrier: carrier, source: source}, source: source, admitPacket: admit, cancel: cancel}
 }
 
-func (c *connectorBindingCarrier) permits(frame []byte) bool {
-	packet, err := tunnelv1.ParseRelayPeerPacket(frame)
-	packet.Payload = nil
-	return err == nil && c.admitPacket(packet)
+func (c *connectorBindingCarrier) permits(frame *peer.ForwardDatagram) bool {
+	packet, valid := frame.Header()
+	return valid && c.admitPacket(packet)
 }
 
 func (c *connectorBindingCarrier) Send(ctx context.Context, frame []byte) error {
-	return c.send(ctx, frame, nil, peer.DatagramEnvelope{}, time.Time{}, nil)
-}
-
-func (c *connectorBindingCarrier) send(ctx context.Context, frame []byte, packets *peer.SharedDatagramCarrier, envelope peer.DatagramEnvelope, until time.Time, retired context.Context) error {
 	if err := c.source.check(); err != nil {
 		return err
 	}
 	// a TLS stream introduces itself with its first authenticated packet.
 	// publisher probes before then are dropped, never queued or replayed.
-	if !c.ready.Load() || !c.permits(frame) {
+	if !c.ready.Load() || !c.permits(&peer.ForwardDatagram{Data: frame}) {
 		return context.Cause(ctx)
 	}
-	var err error
-	if packets == nil {
-		err = c.Carrier.Send(ctx, frame)
-	} else {
-		err = packets.SendBefore(ctx, frame, envelope, until, retired)
-		if changed := c.source.check(); changed != nil {
-			err = errors.Join(err, changed)
-		}
-	}
+	err := c.Carrier.Send(ctx, frame)
 	if err == peer.ErrFrameDropped {
 		return err
 	}
-	// the shared UDP writer reports success after physical submission.
-	if c.observer != nil && (packets == nil || err != nil) {
+	if c.observer != nil {
 		c.observer.ObserveRelayConnectorPacket(true, len(frame), err)
 	}
 	if err != nil && !errors.Is(err, errConnectorSocketSourceChanged) {
@@ -168,42 +154,36 @@ func (c *connectorBindingCarrier) send(ctx context.Context, frame []byte, packet
 }
 
 func (c *connectorBindingCarrier) Receive(ctx context.Context) ([]byte, error) {
-	frame, _, err := c.receive(ctx, nil)
-	return frame, err
+	for {
+		frame, err := c.Carrier.Receive(ctx)
+		if err != nil {
+			c.readFailed(err)
+			return nil, err
+		}
+		if c.admitRead(&peer.ForwardDatagram{Data: frame}) {
+			return frame, nil
+		}
+	}
 }
 
-func (c *connectorBindingCarrier) receive(ctx context.Context, packets *peer.SharedDatagramCarrier) ([]byte, peer.DatagramEnvelope, error) {
-	for {
-		var frame []byte
-		var record peer.DatagramEnvelope
-		var err error
-		if packets == nil {
-			frame, err = c.Carrier.Receive(ctx)
-		} else if err = c.source.check(); err == nil {
-			frame, record, err = packets.ReceiveOwned(ctx)
-			if changed := c.source.check(); changed != nil {
-				err = errors.Join(err, changed)
-			}
-		}
-		if err != nil {
-			record.Release()
-			if c.observer != nil {
-				c.observer.ObserveRelayConnectorPacket(false, 0, err)
-			}
-			if !errors.Is(err, errConnectorSocketSourceChanged) {
-				c.cancel()
-			}
-			return nil, peer.DatagramEnvelope{}, err
-		}
-		if c.permits(frame) {
-			c.ready.Store(true)
-			if c.observer != nil {
-				c.observer.ObserveRelayConnectorPacket(false, len(frame), nil)
-			}
-			return frame, record, nil
-		}
-		record.Release()
+func (c *connectorBindingCarrier) readFailed(err error) {
+	if c.observer != nil {
+		c.observer.ObserveRelayConnectorPacket(false, 0, err)
 	}
+	if !errors.Is(err, errConnectorSocketSourceChanged) {
+		c.cancel()
+	}
+}
+
+func (c *connectorBindingCarrier) admitRead(frame *peer.ForwardDatagram) bool {
+	if !c.permits(frame) {
+		return false
+	}
+	c.ready.Store(true)
+	if c.observer != nil {
+		c.observer.ObserveRelayConnectorPacket(false, len(frame.Data), nil)
+	}
+	return true
 }
 
 // preserve the packet owner's buffer lifetime through the source fence.
@@ -222,12 +202,79 @@ func (c *connectorBindingCarrier) forwardingCarrier() peer.Carrier {
 	return c
 }
 
-func (c *connectorDatagrams) SendBefore(ctx context.Context, b []byte, envelope peer.DatagramEnvelope, until time.Time, retired context.Context) error {
-	return c.send(ctx, b, c.packets, envelope, until, retired)
+func (c *connectorDatagrams) SendPacketsBefore(ctx context.Context, frames []peer.ForwardDatagram, until time.Time, retired context.Context) error {
+	if err := c.source.check(); err != nil {
+		return err
+	}
+	if len(frames) > muxsession.DatagramBurst {
+		return peer.ErrConfiguration
+	}
+	n := 0
+	var sizes [muxsession.DatagramBurst]int
+	for i := range frames {
+		if c.ready.Load() && c.permits(&frames[i]) {
+			// keep rejected records in the suffix for the caller to release.
+			sizes[n] = len(frames[i].Data)
+			if i != n {
+				frames[n], frames[i] = frames[i], frames[n]
+			}
+			n++
+		}
+	}
+	if n == 0 {
+		return context.Cause(ctx)
+	}
+	err := c.packets.SendPacketsBefore(ctx, frames[:n], until, retired)
+	if changed := c.source.check(); changed != nil {
+		err = errors.Join(err, changed)
+	}
+	// the shared writer accounts for each physical submission.
+	if err != nil && err != peer.ErrFrameDropped {
+		if c.observer != nil {
+			for _, size := range sizes[:n] {
+				c.observer.ObserveRelayConnectorPacket(true, size, err)
+			}
+		}
+		if !errors.Is(err, errConnectorSocketSourceChanged) {
+			c.cancel()
+		}
+	}
+	return err
 }
 
-func (c *connectorDatagrams) ReceiveOwned(ctx context.Context) ([]byte, peer.DatagramEnvelope, error) {
-	return c.receive(ctx, c.packets)
+func (c *connectorDatagrams) ReceivePackets(ctx context.Context, dst []peer.ForwardDatagram) (int, error) {
+	for {
+		if err := c.source.check(); err != nil {
+			c.readFailed(err)
+			return 0, err
+		}
+		n, err := c.packets.ReceivePackets(ctx, dst)
+		if changed := c.source.check(); changed != nil {
+			err = errors.Join(err, changed)
+		}
+		if err != nil {
+			for i := range n {
+				dst[i].Release()
+			}
+			c.readFailed(err)
+			return 0, err
+		}
+		count := 0
+		for i := range n {
+			if c.admitRead(&dst[i]) {
+				if i != count {
+					dst[count] = dst[i]
+				}
+				count++
+			} else {
+				dst[i].Release()
+			}
+		}
+		clear(dst[count:n])
+		if count > 0 || n == 0 {
+			return count, nil
+		}
+	}
 }
 
 func (c *connectorBindingCarrier) Close() error {

@@ -528,7 +528,15 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	if result = awaitConnectorPaths(setup, p.endpoint); result != nil {
 		return nil, result
 	}
-	p.transport = peer.NewSessionTransport(p.endpoint)
+	socket := p.socket
+	if socket == nil {
+		socket = p.udpTransport
+	}
+	if socket == nil {
+		// a supplied relay dialer can borrow this socket with ICE disabled.
+		socket = config.PeerSocket
+	}
+	p.transport = peer.NewSocketSessionTransport(p.endpoint, socket)
 	trust := config.ServiceTLS
 	if trust == nil {
 		trust = &tls.Config{}

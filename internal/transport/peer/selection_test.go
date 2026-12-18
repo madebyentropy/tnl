@@ -22,7 +22,7 @@ func selectionEndpoint(t *testing.T, mode pathselection.Mode, now time.Time) *En
 		binding: testBinding(1), config: Config{Key: [32]byte{7}, Direct: slot, PathSelection: mode,
 			ProbeInterval: 100 * time.Millisecond, PathTimeout: time.Second}}
 	for index := range e.paths {
-		e.paths[index] = &path{alive: true, ack: now, queue: make(chan queuedFrame, packetQueue)}
+		e.paths[index] = &path{alive: true, ack: now, queue: newFrameQueue(packetQueue)}
 	}
 	e.paths[Direct].carrier, e.paths[Direct].revision = slot, slot.Generation()
 	return e
@@ -41,6 +41,255 @@ func chooseFresh(e *Endpoint, now time.Time) {
 		}
 	}
 	e.chooseAtLocked(now)
+}
+
+func udpSelectionCarrier(t *testing.T, role uint8, index int) Carrier {
+	t.Helper()
+	owner, err := NewSharedDatagrams(t.Context(), &recordingDatagrams{sent: make(chan []byte, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close() })
+	left, right := sharedBinding(t, byte(index+1), uint8(index))
+	c, err := owner.Register([2]PairBinding{left, right}[role])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func udpSelectionEndpoint(t *testing.T, role uint8, now time.Time) *Endpoint {
+	t.Helper()
+	e := selectionEndpoint(t, pathselection.Auto, now)
+	e.config.Role = role
+	e.paths[Direct].alive = false
+	for i := range relayPathCount {
+		c := udpSelectionCarrier(t, role, i)
+		slot := NewCarrierSlot()
+		t.Cleanup(func() { _ = slot.Close() })
+		if err := slot.Install(c); err != nil {
+			t.Fatal(err)
+		}
+		p := e.paths[i]
+		p.carrier, p.revision = slot, slot.Generation()
+	}
+	return e
+}
+
+func TestUDPRelayOpeningProbeRequiresPublisherRoundTrip(t *testing.T) {
+	now := time.Now()
+	e := udpSelectionEndpoint(t, 1, now)
+	p := e.paths[RelayB]
+	p.alive, p.ack = false, time.Time{}
+	auth := tunnelv1.NewPeerPacketAuth(e.config.Key)
+	receive := func(kind tunnelv1.PeerPacketKind, seq uint64, challenge []byte) {
+		t.Helper()
+		raw, err := auth.Sign(tunnelv1.PeerPacket{Kind: kind, Path: RelayB, Sequence: seq, BindingGeneration: 1, Total: 16, Payload: challenge})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.receiveTurn(RelayB, p, []ForwardDatagram{{Data: raw}}, p.revision, auth)
+	}
+	// the publisher's initial challenge went out before the connector joined.
+	e.probeLocked(RelayB, now)
+	lost := p.queue.pop()
+	lost.buffer.release()
+	p.quality.start(lost.probe, now)
+	receive(tunnelv1.PeerProbe, 1, make([]byte, 16))
+	receive(tunnelv1.PeerProbe, 2, make([]byte, 16))
+	if p.queue.count != 3 || e.ActivePath() != RelayA {
+		t.Fatal("expected two replies and just one fresh challenge on an unproved path")
+	}
+	reply, challenge, second := p.queue.pop(), p.queue.pop(), p.queue.pop()
+	defer reply.buffer.release()
+	defer challenge.buffer.release()
+	defer second.buffer.release()
+	packet, err := auth.Verify(challenge.data)
+	if err != nil || reply.kind != tunnelv1.PeerProbeReply || second.kind != tunnelv1.PeerProbeReply ||
+		packet.Kind != tunnelv1.PeerProbe || packet.Sequence == lost.probe || !p.quality.start(challenge.probe, time.Now()) {
+		t.Fatal("opening probe did not get an independent challenge", err)
+	}
+	receive(tunnelv1.PeerProbeReply, 3, packet.Payload)
+	if e.ActivePath() != RelayB || p.stats.ProbeReplies != 1 || p.queue.count != 0 {
+		t.Fatal("publisher did not select the newly proved UDP relay")
+	}
+	// a replacement needs its own proof. a delayed reply from the old
+	// registration cannot supply it or suppress the new opening challenge.
+	old := p.revision
+	if err := old.slot.Install(udpSelectionCarrier(t, 1, RelayB)); err != nil {
+		t.Fatal(err)
+	}
+	p.refreshRevisionLocked()
+	receive(tunnelv1.PeerProbeReply, 4, packet.Payload)
+	if e.PathHealthy(RelayB) {
+		t.Fatal("replacement inherited an old round trip")
+	}
+	receive(tunnelv1.PeerProbe, 5, make([]byte, 16))
+	if p.queue.count != 2 {
+		t.Fatal("replacement did not issue a new challenge")
+	}
+	for _, kind := range []tunnelv1.PeerPacketKind{tunnelv1.PeerProbeReply, tunnelv1.PeerProbe} {
+		frame := p.queue.pop()
+		frame.buffer.release()
+		if frame.revision == old || frame.revision != p.revision || frame.kind != kind {
+			t.Fatal("opening handshake escaped its registration")
+		}
+	}
+}
+
+func TestUDPRelayPreferenceRequiresBothUDPPathsAndAuto(t *testing.T) {
+	for mixed := range relayPathCount {
+		now := time.Now()
+		e := udpSelectionEndpoint(t, 1, now)
+		e.config.PathSelection = pathselection.PreferDirect
+		if e.ActivePath() != RelayA {
+			t.Fatal("prefer-direct changed relay preference")
+		}
+		e.config.PathSelection = pathselection.Auto
+		e.paths[Direct].alive = true
+		if e.ActivePath() != Direct {
+			t.Fatal("initial relay preference displaced healthy direct delivery")
+		}
+		e.paths[Direct].alive = false
+		p := e.paths[mixed]
+		pair := &StreamPair{owner: &SharedStreams{}, done: make(chan struct{}), pending: make(chan *SharedStreamCarrier, 1)}
+		if err := p.revision.slot.Install(pair.Carrier(false)); err != nil {
+			t.Fatal(err)
+		}
+		p.refreshRevisionLocked()
+		p.alive, p.ack = true, now
+		if e.ActivePath() != RelayA {
+			t.Fatalf("preferred relay B with a stream on relay %d", mixed)
+		}
+	}
+}
+
+func TestAutoStartsUDPRelayDirectionsApartUntilQualityDecides(t *testing.T) {
+	now := time.Now()
+	for role := range uint8(2) {
+		e := udpSelectionEndpoint(t, role, now)
+		e.chooseAtLocked(now)
+		if e.active != int(role) {
+			t.Fatalf("role %d chose relay %d", role, e.active)
+		}
+		for i := range relayPathCount {
+			e.paths[i].alive = false
+			e.chooseAtLocked(now)
+			if e.active != 1-i {
+				t.Fatalf("role %d kept failed relay %d", role, i)
+			}
+			e.paths[i].alive = true
+		}
+		e.chooseAtLocked(now)
+		qualityRTT(e.paths[role], now, 100*time.Millisecond)
+		qualityRTT(e.paths[1-role], now, time.Millisecond)
+		e.chooseAtLocked(now)
+		if e.active != int(role) {
+			t.Fatal("one sample bypassed hold-down")
+		}
+		chooseFresh(e, now.Add(5*e.config.ProbeInterval))
+		if e.active != int(1-role) {
+			t.Fatal("initial preference overrode sustained quality")
+		}
+	}
+}
+
+func TestRelaySelectionUsesFreshSiblingBeforeTimeout(t *testing.T) {
+	for _, role := range []uint8{0, 1} {
+		start := time.Now()
+		e := udpSelectionEndpoint(t, role, start)
+		e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
+		e.chooseAtLocked(start)
+		p, other := e.paths[role], e.paths[1-role]
+		at := start.Add(2400 * time.Millisecond)
+		p.stats.RTT = time.Millisecond
+		p.quality.probes[0] = pathProbe{sequence: 1, challenge: [16]byte{1}, sent: start.Add(time.Second)}
+		p.quality.probes[1] = pathProbe{sequence: 2, challenge: [16]byte{2}, queued: start.Add(2 * time.Second)}
+		other.ack = start.Add(2 * time.Second)
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("a queued probe or one missing reply displaced the preferred relay")
+		}
+		p.quality.probes[1].sent = at.Add(-10 * time.Millisecond)
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("the second probe had no time to return")
+		}
+		p.quality.probes[1].sent = p.quality.probes[1].queued
+		p.stats.RTT = 300 * time.Millisecond
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("a slow path lost preference within two round trips")
+		}
+		p.stats.RTT = time.Millisecond
+		other.stats.RTT = 1500 * time.Millisecond
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("a delayed sibling reply counted as fresh proof")
+		}
+		other.stats.RTT = time.Millisecond
+		e.chooseAtLocked(at)
+		if e.active != 1-int(role) || !e.healthyLocked(int(role), at) || p.stats.UnansweredProbes != 0 {
+			t.Fatal("expected provisional failover without expiring the path or its probes")
+		}
+		e.chooseAtLocked(at.Add(time.Millisecond))
+		if e.active != 1-int(role) {
+			t.Fatal("initial preference undid failover before a new reply")
+		}
+		other.alive = false
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("unavailable sibling displaced the last usable path")
+		}
+		other.alive = true
+		e.chooseAtLocked(at)
+		challenge := p.quality.probes[0].challenge
+		reply := tunnelv1.PeerPacket{BindingGeneration: 1, Payload: challenge[:]}
+		e.probeReplyLocked(int(role), reply, p.revision, []byte("late reply"), at.Add(time.Millisecond))
+		if e.active != int(role) || p.stats.ProbeReplies != 1 || p.stats.UnansweredProbes != 0 {
+			t.Fatal("a late reply did not restore eligibility")
+		}
+	}
+}
+
+func TestRelaySelectionNeedsCurrentSiblingProofDuringHoldDown(t *testing.T) {
+	start := time.Now()
+	e := udpSelectionEndpoint(t, 1, start)
+	e.config.ProbeInterval, e.config.PathTimeout = time.Second, 5*time.Second
+	p, other := e.paths[RelayB], e.paths[RelayA]
+	qualityRTT(p, start, time.Millisecond)
+	qualityRTT(other, start, 20*time.Millisecond)
+	e.active, e.selectedAt = RelayB, start
+	p.quality.probes[0] = pathProbe{sequence: 1, sent: start.Add(time.Second)}
+	p.quality.probes[1] = pathProbe{sequence: 2, sent: start.Add(2 * time.Second)}
+	other.ack = start.Add(3 * time.Second)
+	e.chooseAtLocked(other.ack)
+	if e.active != RelayB {
+		t.Fatal("left a mature path before its final probe period")
+	}
+	now := start.Add(4500 * time.Millisecond)
+	e.chooseAtLocked(now)
+	if e.active != RelayB {
+		t.Fatal("both relays stopped replying, but the old sibling proof won")
+	}
+	other.ack = now
+	e.chooseAtLocked(now)
+	if e.active != RelayA {
+		t.Fatal("hold-down delayed delivery on the responding relay")
+	}
+	if err := other.revision.slot.Install(udpSelectionCarrier(t, 1, RelayA)); err != nil {
+		t.Fatal(err)
+	}
+	e.chooseAtLocked(now)
+	if e.active != RelayB || other.alive {
+		t.Fatal("replacement inherited a sibling's round trip")
+	}
+	e.paths[Direct].alive, e.paths[Direct].ack = true, now
+	e.config.PathSelection = pathselection.PreferDirect
+	e.chooseAtLocked(now)
+	if e.active != Direct {
+		t.Fatal("provisional selection displaced preferred direct delivery")
+	}
 }
 
 func TestLastSelectedPathDoesNotRunSelection(t *testing.T) {
@@ -283,7 +532,7 @@ func TestQualityQueuePressureTracksProgressAndExpires(t *testing.T) {
 		defer cancel()
 		e.ctx = ctx
 		p := e.paths[Direct]
-		for range cap(p.queue) {
+		for range p.queue.capacity() {
 			if _, err := e.WriteTo([]byte("burst"), e.RemoteAddr()); err != nil {
 				t.Fatal(err)
 			}
@@ -320,8 +569,8 @@ func TestQualityOverflowUsesMeasuredWaitOnce(t *testing.T) {
 	for range qualityMinimum {
 		p.quality.record(qualitySample{at: now, rtt: time.Millisecond, queue: 3 * time.Millisecond})
 	}
-	for range cap(p.queue) {
-		p.queue <- queuedFrame{}
+	for range p.queue.capacity() {
+		p.queue.publish([]queuedFrame{{}})
 	}
 	e.probeLocked(Direct, now)
 	if p.stats.QueueDrops != 1 || p.stats.DroppedFrames != 1 || p.stats.UnansweredProbes != 0 {
@@ -469,8 +718,8 @@ func TestQualityProbeTimeoutsAreBoundedAndRevisionScoped(t *testing.T) {
 	for i := range qualityWindow + 10 {
 		e.probeLocked(Direct, now.Add(time.Duration(i)*time.Millisecond))
 	}
-	if len(p.queue) != qualityWindow {
-		t.Fatal("pending probes exceeded their fixed bound", len(p.queue))
+	if p.queue.count != qualityWindow {
+		t.Fatal("pending probes exceeded their fixed bound", p.queue.count)
 	}
 	first := p.quality.probes[0]
 	p.quality.start(first.sequence, now.Add(50*time.Millisecond))

@@ -313,10 +313,10 @@ func testQUICListenerSocket(t *testing.T, config QUICConfig, reserved bool) {
 		if !sender.SupportsDatagrams() {
 			t.Fatal("QUIC DATAGRAMs were not negotiated")
 		}
-		if err := sender.SendDatagram(ctx, []byte("packet")); err != nil {
+		if n, err := sender.SendDatagrams(ctx, [][]byte{[]byte("packet")}, nil); err != nil || n != 1 {
 			t.Fatal(err)
 		}
-		if got, err := receiver.ReceiveDatagram(ctx); err != nil || string(got) != "packet" {
+		if got, err := receiveDatagram(ctx, receiver); err != nil || string(got) != "packet" {
 			t.Fatalf("receive datagram = %q, %v", got, err)
 		}
 	}

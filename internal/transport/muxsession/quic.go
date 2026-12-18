@@ -334,11 +334,10 @@ type quicSession struct {
 	rtt           rttObservation
 	rttDone       <-chan struct{}
 	connection    *quic.Conn
+	peerAddr      net.Addr
 	owned         *QUICTransport
 	closeOnce     sync.Once
 	closeErr      error
-	packetOnce    sync.Once
-	packets       *quicDatagramSender
 	relay         *relayUDP
 	remoteIPBound bool
 }
@@ -355,12 +354,12 @@ func newQUICSession(connection *quic.Conn) *quicSession {
 // AdoptQUIC owns an established QUIC connection without taking ownership of
 // its shared UDP socket. the dialing/listening owner supplies transport trust.
 func AdoptQUIC(connection *quic.Conn) (MeasuredSession, error) {
-	return AdoptQUICProtocol(connection, ALPN)
+	return AdoptQUICProtocol(connection, ALPN, nil)
 }
 
 // AdoptQUICProtocol requires the role's explicitly negotiated inner protocol.
-// it retains the same stream, RTT, and joined-close owner as ordinary adoption.
-func AdoptQUICProtocol(connection *quic.Conn, protocol string) (MeasuredSession, error) {
+// a logical peer address stays stable across changes in packet delivery.
+func AdoptQUICProtocol(connection *quic.Conn, protocol string, peerAddr net.Addr) (MeasuredSession, error) {
 	if connection == nil {
 		return nil, errors.New("muxsession: established QUIC connection is required")
 	}
@@ -368,18 +367,9 @@ func AdoptQUICProtocol(connection *quic.Conn, protocol string) (MeasuredSession,
 		_ = connection.CloseWithError(1, "unexpected peer transport protocol")
 		return nil, err
 	}
-	return newQUICSession(connection), nil
-}
-
-// DatagramSession is an opted-in QUIC session's bounded packet delivery
-// boundary. the caller must own datagram reception exclusively; stream
-// acceptance and the session lifetime remain with the role owner.
-type DatagramSession interface {
-	// SendDatagram borrows the bytes until return. cancellation releases the
-	// caller, not the borrowed session; a submitted packet may already be in flight.
-	SendDatagram(context.Context, []byte) error
-	ReceiveDatagram(context.Context) ([]byte, error)
-	SupportsDatagrams() bool
+	s := newQUICSession(connection)
+	s.peerAddr = peerAddr
+	return s, nil
 }
 
 var (
@@ -387,25 +377,10 @@ var (
 	_ DatagramSession = (*quicSession)(nil)
 )
 
-func (s *quicSession) SendDatagram(ctx context.Context, b []byte) error {
-	s.packetOnce.Do(func() {
-		if s.relay != nil {
-			s.packets = newQUICDatagramSender(s.connection.Context(), func(call context.Context, b []byte) error {
-				_, err := s.SendDatagrams(call, [][]byte{b})
-				return err
-			})
-		}
-	})
-	if s.packets == nil {
-		return ErrClosed
-	}
-	return s.packets.send(ctx, b)
-}
-
 // the shared scheduler already owns a writer and the borrowed buffers. keep
 // that ownership until the socket returns the exact accepted prefix, even if
 // the registration retires during the write. never queue another worker hop.
-func (s *quicSession) SendDatagrams(ctx context.Context, packets [][]byte) (int, error) {
+func (s *quicSession) SendDatagrams(ctx context.Context, packets [][]byte, check DatagramCheck) (int, error) {
 	if s.relay == nil {
 		return 0, ErrClosed
 	}
@@ -424,52 +399,48 @@ func (s *quicSession) SendDatagrams(ctx context.Context, packets [][]byte) (int,
 	if err := context.Cause(ctx); err != nil {
 		return 0, err
 	}
-	if p.socket.batch != nil {
-		return p.sendBatch(ctx, packets)
-	}
-	for i, b := range packets {
-		if err := context.Cause(ctx); err != nil {
-			return i, err
-		}
-		if accepted, err := p.send(ctx, b); err != nil {
-			if accepted {
-				i++
-			}
-			return i, err
-		}
-	}
-	return len(packets), nil
+	return p.sendBatch(ctx, packets, check)
 }
 
-func (s *quicSession) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	b, _, err := s.ReceiveOwnedDatagram(ctx)
-	return b, err
-}
-
-func (s *quicSession) ReceiveOwnedDatagram(ctx context.Context) ([]byte, *DatagramBuffer, error) {
+func (s *quicSession) ReceiveDatagrams(ctx context.Context, dst []OwnedDatagram) (int, error) {
 	if s.relay == nil {
-		return nil, nil, ErrClosed
+		return 0, ErrClosed
+	}
+	if len(dst) == 0 {
+		return 0, nil
 	}
 	select {
 	case <-ctx.Done():
-		return nil, nil, context.Cause(ctx)
+		return 0, context.Cause(ctx)
 	case <-s.Done():
-		return nil, nil, s.Err()
-	case b := <-s.relay.in:
+		return 0, s.Err()
+	case <-s.relay.in.Ready():
+		n := s.relay.in.Take(dst)
 		if err := s.Err(); err != nil {
-			b.Release()
-			return nil, nil, err
+			for _, d := range dst[:n] {
+				d.Buffer.Release()
+			}
+			return 0, err
 		}
-		return b.data[:b.n:b.n], b, nil
+		if n == 0 {
+			return 0, ErrClosed
+		}
+		return n, nil
 	}
 }
+
 func (s *quicSession) SupportsDatagrams() bool {
 	return s.relay != nil
 }
 
-func (s *quicSession) LocalAddr() net.Addr  { return s.connection.LocalAddr() }
-func (s *quicSession) RemoteAddr() net.Addr { return s.connection.RemoteAddr() }
-func (s *quicSession) RemoteIPBound() bool  { return s.remoteIPBound }
+func (s *quicSession) LocalAddr() net.Addr { return s.connection.LocalAddr() }
+func (s *quicSession) RemoteAddr() net.Addr {
+	if s.peerAddr != nil {
+		return s.peerAddr
+	}
+	return s.connection.RemoteAddr()
+}
+func (s *quicSession) RemoteIPBound() bool { return s.remoteIPBound }
 func (s *quicSession) TLSConnectionState() tls.ConnectionState {
 	return s.connection.ConnectionState().TLS
 }
@@ -483,7 +454,7 @@ func (s *quicSession) OpenStream(ctx context.Context) (Stream, error) {
 		Stream:      stream,
 		sessionDone: s.Done(),
 		local:       s.connection.LocalAddr(),
-		remote:      s.connection.RemoteAddr(),
+		remote:      s.RemoteAddr(),
 	}, nil
 }
 
@@ -496,7 +467,7 @@ func (s *quicSession) AcceptStream(ctx context.Context) (Stream, error) {
 		Stream:      stream,
 		sessionDone: s.Done(),
 		local:       s.connection.LocalAddr(),
-		remote:      s.connection.RemoteAddr(),
+		remote:      s.RemoteAddr(),
 	}, nil
 }
 
@@ -508,11 +479,6 @@ func (s *quicSession) Close() error {
 			<-s.relay.released
 			s.relay.writing <- struct{}{}
 			<-s.relay.writing
-		}
-		// seal lazy startup too, including concurrent sends after session closure.
-		s.packetOnce.Do(func() {})
-		if s.packets != nil {
-			<-s.packets.done
 		}
 		if s.owned != nil {
 			if err := s.owned.Close(); err != nil {

@@ -460,9 +460,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	bound.telemetry = telemetry
 	bound.connectivityOptions = telemetry.Connectivity(config.Connectivity)
 	bound.pathSelection = config.PathSelection
-	if !config.Connectivity.DisableDirect {
-		bound.peerSocket = socket
-	}
+	bound.peerSocket = socket
 	// close and join visitors before flushing their final observations. the
 	// reporter outlives caller cancellation but retains a fixed shutdown budget.
 	audit, err := serviceaudit.NewQueue(context.WithoutCancel(ctx), serviceaudit.QueueConfig{

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -15,13 +16,18 @@ type admissionDatagrams struct {
 	in chan []byte
 }
 
-func (d admissionDatagrams) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+func (d admissionDatagrams) ReceiveDatagrams(ctx context.Context, dst []muxsession.OwnedDatagram) (int, error) {
 	select {
 	case b := <-d.in:
-		return b, nil
+		dst[0] = muxsession.OwnedDatagram{Data: b}
 	case <-ctx.Done():
-		return nil, context.Cause(ctx)
+		return 0, context.Cause(ctx)
 	}
+	n := 1 + min(len(d.in), len(dst)-1)
+	for i := 1; i < n; i++ {
+		dst[i] = muxsession.OwnedDatagram{Data: <-d.in}
+	}
+	return n, nil
 }
 
 func TestPeerForwardedEnvelopeKeepsDestinationAuthorityAndKey(t *testing.T) {
@@ -44,7 +50,9 @@ func TestPeerForwardedEnvelopeKeepsDestinationAuthorityAndKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	src.in <- wire
-	raw, proof, err := c.(*SharedDatagramCarrier).ReceiveOwned(ctx)
+	var records [1]ForwardDatagram
+	_, err = c.(*SharedDatagramCarrier).ReceivePackets(ctx, records[:])
+	raw, proof := records[0].Data, &records[0]
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +90,7 @@ func TestPeerForwardedEnvelopeKeepsDestinationAuthorityAndKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		send := func() error {
-			return c.(*SharedDatagramCarrier).SendBefore(ctx, raw, proof, time.Now().Add(time.Second), nil)
+			return c.(*SharedDatagramCarrier).SendPacketsBefore(ctx, records[:], time.Now().Add(time.Second), nil)
 		}
 		if err := send(); err != ErrFrameDropped {
 			t.Fatal(change, "bypassed destination admission", err)
@@ -100,6 +108,49 @@ func TestPeerForwardedEnvelopeKeepsDestinationAuthorityAndKey(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(change, "missing forwarded packet")
 		}
+	}
+}
+
+func TestPeerRelayEnvelopeStillRequiresEndpointAuthentication(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	e := &Endpoint{ctx: ctx, cancel: cancel, input: testInput(2), binding: testBinding(1), bindingActive: true}
+	defer e.Close()
+	p := new(path)
+	e.paths[RelayA] = p
+	out, in := sharedBinding(t, 1, RelayA)
+	e.config.Role = in.Role
+	key := [32]byte{4}
+	verify := tunnelv1.NewPeerPacketAuth(key)
+	owner := &SharedDatagrams{ctx: ctx, peers: make(map[[16]byte]*sharedPeer), lastGeneration: make(map[[16]byte]uint64)}
+	carrier, err := owner.Register(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer carrier.Close()
+	auth := tunnelv1.NewRelayDatagramAuth(out.Key)
+	var records [2]muxsession.OwnedDatagram
+	for i, signingKey := range [][32]byte{out.Key, key} {
+		b := out
+		b.Key = signingKey
+		raw := signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(i + 1), Total: 1, Payload: []byte{byte(i)}})
+		records[i].Data, err = auth.Seal(out.Delivery, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner.admitRecords(records[:])
+	var frames [2]ForwardDatagram
+	if n, err := carrier.(*SharedDatagramCarrier).ReceivePackets(ctx, frames[:]); err != nil || n != 2 {
+		t.Fatal("expected both delivery MACs to verify", n, err)
+	}
+	e.receiveTurn(RelayA, p, frames[:], carrierRevision{}, verify)
+	if e.input.Depth() != 1 || p.relayReceived != 1 {
+		t.Fatal("delivery key authorized an inner packet", e.input.Depth(), p.relayReceived)
+	}
+	got := e.popInput()
+	defer got.release()
+	if !bytes.Equal(got.data, []byte{1}) {
+		t.Fatal("lost the independently authenticated packet")
 	}
 }
 

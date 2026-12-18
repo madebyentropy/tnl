@@ -20,7 +20,7 @@ func ServiceDelivery(h tunnelv1.ServiceForwardingHeader, role uint8, admit func(
 	id := sha256.Sum256([]byte("tnl-service-delivery-v2\x00" + h.Peer.PeerID + string([]byte{h.ConnectionSlot})))
 	return PairBinding{
 		Delivery: tunnelv1.PeerDelivery{Pair: [16]byte(id[:16]), Generation: h.Peer.Revision},
-		Key:      [32]byte(h.Peer.DeliveryKey), Role: role, Path: h.ConnectionSlot, service: true, forwarding: admit != nil, AdmitPacket: admit,
+		Key:      [32]byte(h.Peer.DeliveryKey), Role: role, Path: h.ConnectionSlot, service: true, AdmitPacket: admit,
 	}, nil
 }
 

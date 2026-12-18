@@ -280,7 +280,7 @@ func TestPeerSharedDatagramsFenceUnknownStaleAndBackpressure(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		if err := left.SendDatagram(ctx, wire); err != nil {
+		if n, err := left.SendDatagrams(ctx, [][]byte{wire}, nil); err != nil || n != 1 {
 			t.Fatal(err)
 		}
 	}
@@ -361,7 +361,7 @@ func TestPeerSharedDatagramsFenceUnknownStaleAndBackpressure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := left.SendDatagram(ctx, stale); err != nil {
+	if n, err := left.SendDatagrams(ctx, [][]byte{stale}, nil); err != nil || n != 1 {
 		t.Fatal(err)
 	}
 	staleRead, cancelStale := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -444,7 +444,7 @@ func TestPeerSharedDatagramsSameKeyCannotRelabelOrReplay(t *testing.T) {
 		"relabeled pair": relabel, "relabeled generation": wrongGeneration,
 		"stale generation": staleWire, "wrong direction": wrongDirection, "cross mode": wrongMode,
 	} {
-		if err := left.SendDatagram(ctx, wire); err != nil {
+		if n, err := left.SendDatagrams(ctx, [][]byte{wire}, nil); err != nil || n != 1 {
 			t.Fatal(name, err)
 		}
 		quiet, stop := context.WithTimeout(ctx, 30*time.Millisecond)
@@ -455,13 +455,13 @@ func TestPeerSharedDatagramsSameKeyCannotRelabelOrReplay(t *testing.T) {
 		}
 	}
 	valid, _ := b.Delivery.Seal(tunnelv1.PeerDeliveryDatagram, b.Key, frame)
-	if err := left.SendDatagram(ctx, valid); err != nil {
+	if n, err := left.SendDatagrams(ctx, [][]byte{valid}, nil); err != nil || n != 1 {
 		t.Fatal(err)
 	}
 	if got, err := receiver.Receive(ctx); err != nil || !bytes.Equal(got, frame) {
 		t.Fatal("valid same-key pair lost", err)
 	}
-	if err := left.SendDatagram(ctx, valid); err != nil {
+	if n, err := left.SendDatagrams(ctx, [][]byte{valid}, nil); err != nil || n != 1 {
 		t.Fatal(err)
 	}
 	quiet, stop := context.WithTimeout(ctx, 50*time.Millisecond)

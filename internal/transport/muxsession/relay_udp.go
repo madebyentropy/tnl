@@ -19,6 +19,26 @@ import (
 	"golang.org/x/net/ipv6"
 )
 
+// a burst contains only ready records for one physical session. registrations
+// share it in round-robin order; no timer delays an interactive packet.
+const DatagramBurst = 16
+
+// DatagramCheck rechecks the exact [first,end) range before a physical
+// submission, including after a writer wait or a partially accepted batch.
+type DatagramCheck func(first, end int) bool
+
+// DatagramSession carries protected UDP on an opted-in management session.
+// one scheduler owns reception and submission. the role owns stream acceptance
+// and session lifetime. a single packet is a batch of one.
+type DatagramSession interface {
+	SupportsDatagrams() bool
+	// borrow packets and check through physical completion, even on cancellation.
+	// return the exact submitted prefix, including on error.
+	SendDatagrams(context.Context, [][]byte, DatagramCheck) (int, error)
+	// transfer ownership of a ready prefix. an error transfers no records.
+	ReceiveDatagrams(context.Context, []OwnedDatagram) (int, error)
+}
+
 // RelaySocket is shared by the sessions on one physical socket. its only
 // reader is the socket dispatcher. registration never starts a second reader.
 type RelaySocket struct {
@@ -31,22 +51,28 @@ type RelaySocket struct {
 }
 
 func NewRelaySocket(packet net.PacketConn, write func([]byte, net.Addr) (int, error)) *RelaySocket {
-	s := &RelaySocket{write: write, sessions: make(map[tunnelv1.RelayHandle]*relayUDP)}
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-		// never unwrap a packet policy to reach the underlying descriptor.
-		switch c := packet.(type) {
-		case *net.UDPConn:
-			s.batch = UDPBatchWriter(c)
-		case interface {
-			WriteBatch([]ipv4.Message, int) (int, error)
-		}:
-			s.batch = c.WriteBatch
-		}
-	}
+	s := &RelaySocket{write: write, batch: PacketBatchWriter(packet), sessions: make(map[tunnelv1.RelayHandle]*relayUDP)}
 	if addr, ok := packet.LocalAddr().(*net.UDPAddr); ok && addr.IP.IsUnspecified() {
 		s.oob, _ = packet.(quic.OOBCapablePacketConn)
 	}
 	return s
+}
+
+// PacketBatchWriter selects the same physical write policy for direct and
+// relayed UDP. never unwrap a packet policy to reach its descriptor.
+func PacketBatchWriter(packet net.PacketConn) func([]ipv4.Message, int) (int, error) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return nil
+	}
+	switch c := packet.(type) {
+	case *net.UDPConn:
+		return UDPBatchWriter(c)
+	case interface {
+		WriteBatch([]ipv4.Message, int) (int, error)
+	}:
+		return c.WriteBatch
+	}
+	return nil
 }
 
 type relayUDP struct {
@@ -56,9 +82,8 @@ type relayUDP struct {
 	writer   *tunnelv1.RelayWriter
 	socket   *RelaySocket
 	reply    []byte
-	in       chan *DatagramBuffer
+	in       *DatagramQueue[OwnedDatagram]
 	writing  chan struct{}
-	wire     [tunnelv1.MaxRelayUDPBytes]byte
 	burst    *relayBurst
 	released chan struct{}
 }
@@ -70,11 +95,8 @@ type relayBurst struct {
 }
 
 // a single receiver owns the decrypted bytes through dispatch and consumption.
-// ReceiveDatagram transfers the backing storage to its caller instead of
-// returning it to the pool. queue owners can release it after the last use.
 type DatagramBuffer struct {
 	data [tunnelv1.MaxWholeRelayBytes]byte
-	n    int
 }
 
 var receivedDatagrams = sync.Pool{New: func() any { return new(DatagramBuffer) }}
@@ -85,16 +107,11 @@ func (b *DatagramBuffer) Release() {
 	}
 }
 
-// ReceiveOwnedDatagram works with both native sessions and borrowed transports
-// whose ReceiveDatagram already transfers a standalone byte slice.
-func ReceiveOwnedDatagram(ctx context.Context, s DatagramSession) ([]byte, *DatagramBuffer, error) {
-	if native, ok := s.(interface {
-		ReceiveOwnedDatagram(context.Context) ([]byte, *DatagramBuffer, error)
-	}); ok {
-		return native.ReceiveOwnedDatagram(ctx)
-	}
-	b, err := s.ReceiveDatagram(ctx)
-	return b, nil, err
+// OwnedDatagram holds one decrypted record until the final consumer releases
+// Buffer. borrowed transports can transfer a standalone slice with nil Buffer.
+type OwnedDatagram struct {
+	Data   []byte
+	Buffer *DatagramBuffer
 }
 
 func (s *RelaySocket) attach(conn *quic.Conn, server bool) (*relayUDP, error) {
@@ -112,8 +129,10 @@ func (s *RelaySocket) attach(conn *quic.Conn, server bool) (*relayUDP, error) {
 	if err != nil {
 		return nil, err
 	}
+	// at most sixteen physical bursts can wait for this session's reader.
+	// dispatch drops further records without stalling another session.
 	p := &relayUDP{conn: conn, ip: addr.AddrPort().Addr().Unmap(), reader: reader, writer: writer,
-		socket: s, in: make(chan *DatagramBuffer, 128), writing: make(chan struct{}, 1), released: make(chan struct{})}
+		socket: s, in: NewDatagramQueue[OwnedDatagram](16 * DatagramBurst), writing: make(chan struct{}, 1), released: make(chan struct{})}
 	// a wildcard listener may serve several local addresses. use the address
 	// selected by the management handshake, never data from a received record.
 	if local, ok := conn.LocalAddr().(*net.UDPAddr); server && s.oob != nil && ok && !local.IP.IsUnspecified() {
@@ -133,15 +152,8 @@ func (s *RelaySocket) attach(conn *quic.Conn, server bool) (*relayUDP, error) {
 		s.mu.Lock()
 		delete(s.sessions, id)
 		s.mu.Unlock()
-		for {
-			select {
-			case buf := <-p.in:
-				buf.Release()
-			default:
-				close(p.released)
-				return
-			}
-		}
+		p.in.Discard(func(d OwnedDatagram) { d.Buffer.Release() })
+		close(p.released)
 	})
 	return p, nil
 }
@@ -158,37 +170,77 @@ func (s *RelaySocket) Dispatch(wire []byte, source netip.AddrPort) bool {
 	s.mu.RLock()
 	p := s.sessions[id]
 	if p != nil && source.Addr().Unmap() == p.ip && p.conn.Context().Err() == nil {
-		// never learn a destination from this packet. only the authenticated
-		// management connection can validate a same-IP port change.
-		buf := receivedDatagrams.Get().(*DatagramBuffer)
-		if payload, err := p.reader.OpenTo(buf.data[:0], wire); err == nil {
-			buf.n = len(payload)
-			// consume the record number even on overflow. a later copy
-			// must not become deliverable when the reader catches up.
-			select {
-			case p.in <- buf:
-			default:
-				s.drops.Add(1)
-				buf.Release()
-			}
-		} else {
-			buf.Release()
+		if record, valid := p.open(wire); valid {
+			p.publish([]OwnedDatagram{record})
 		}
 	}
 	s.mu.RUnlock()
 	return true
 }
 
-func (p *relayUDP) send(ctx context.Context, payload []byte) (bool, error) {
-	remote, ok := p.conn.RemoteAddr().(*net.UDPAddr)
-	if !ok || remote.AddrPort().Addr().Unmap() != p.ip || p.conn.Context().Err() != nil {
-		return false, ErrClosed
+// DispatchReady consumes only the consecutive protected records for one
+// session. QUIC, STUN, and other sessions keep their original socket order.
+// the caller retains the physical buffers and can reuse them on return.
+func (s *RelaySocket) DispatchReady(messages []ipv4.Message) int {
+	first := &messages[0]
+	id, ok := tunnelv1.RelayUDPHandle(first.Buffers[0][:first.N])
+	if !ok {
+		return 0
 	}
-	wire, err := p.writer.Seal(p.wire[:], payload)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p := s.sessions[id]
+	if p == nil || p.conn.Context().Err() != nil {
+		return 1
+	}
+	var records [DatagramBurst]OwnedDatagram
+	n, consumed := 0, 0
+	for i := range min(len(messages), len(records)) {
+		m := &messages[i]
+		wire := m.Buffers[0][:m.N]
+		if i != 0 {
+			if next, valid := tunnelv1.RelayUDPHandle(wire); !valid || next != id {
+				break
+			}
+		}
+		consumed++
+		// never learn a destination from this packet. only the authenticated
+		// management connection can validate a same-IP port change.
+		addr, ok := m.Addr.(*net.UDPAddr)
+		if !ok || addr == nil || addr.Zone != "" || addr.Port < 1 || addr.Port > 65535 || addr.AddrPort().Addr().Unmap() != p.ip {
+			continue
+		}
+		if record, valid := p.open(wire); valid {
+			records[n] = record
+			n++
+		}
+	}
+	if n > 0 {
+		p.publish(records[:n])
+	}
+	return consumed
+}
+
+func (p *relayUDP) open(wire []byte) (OwnedDatagram, bool) {
+	buf := receivedDatagrams.Get().(*DatagramBuffer)
+	payload, err := p.reader.OpenTo(buf.data[:0], wire)
 	if err != nil {
-		return false, err
+		buf.Release()
+		return OwnedDatagram{}, false
 	}
-	return p.write(ctx, wire, remote)
+	return OwnedDatagram{Data: payload[:len(payload):len(payload)], Buffer: buf}, true
+}
+
+func (p *relayUDP) publish(records []OwnedDatagram) {
+	// consume the record number even on overflow. a later copy must not
+	// become deliverable when the reader catches up.
+	n, _ := p.in.Push(records)
+	if n != len(records) {
+		p.socket.drops.Add(uint64(len(records) - n))
+		for _, d := range records[n:] {
+			d.Buffer.Release()
+		}
+	}
 }
 
 // a socket wrapper can report a complete datagram and an independent
@@ -217,6 +269,9 @@ func (p *relayUDP) write(ctx context.Context, wire []byte, remote *net.UDPAddr) 
 // inner QUIC recover without stalling the other registrations on this socket.
 var ErrDatagramCongestion = errors.New("muxsession: UDP send queue full")
 
+// ErrDatagramRefused drops the unsent suffix without retiring a shared socket.
+var ErrDatagramRefused = errors.New("muxsession: UDP admission expired")
+
 func relayWriteError(err error) error {
 	if failure.OnlyAny(err, syscall.EAGAIN, syscall.ENOBUFS) {
 		return ErrDatagramCongestion
@@ -227,7 +282,7 @@ func relayWriteError(err error) error {
 	return err
 }
 
-func (p *relayUDP) sendBatch(ctx context.Context, payloads [][]byte) (int, error) {
+func (p *relayUDP) sendBatch(ctx context.Context, payloads [][]byte, check DatagramCheck) (int, error) {
 	remote, ok := p.conn.RemoteAddr().(*net.UDPAddr)
 	if !ok || remote.AddrPort().Addr().Unmap() != p.ip || p.conn.Context().Err() != nil {
 		return 0, ErrClosed
@@ -249,6 +304,13 @@ func (p *relayUDP) sendBatch(ctx context.Context, payloads [][]byte) (int, error
 	sent := 0
 	batch := p.socket.batch
 	for sent < len(payloads) {
+		end := len(payloads)
+		if batch == nil {
+			end = sent + 1
+		}
+		if check != nil && !check(sent, end) {
+			return sent, ErrDatagramRefused
+		}
 		if err := context.Cause(ctx); err != nil {
 			return sent, err
 		}

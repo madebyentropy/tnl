@@ -68,8 +68,8 @@ func (b *Bound) peerCarriers(binding PeerBinding) (paths [2]peer.Carrier, slots 
 // reject expired authority and prepared data before shared queues, independently
 // of when the owner watch gets CPU time to detach an expired registration.
 func (b *Bound) admitPeerPacket(pairID string, generation int64, packet tunnelv1.PeerPacket) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	p := b.connectorPeers[pairID]
 	if p == nil || packet.BindingGeneration != uint64(generation) {
 		return false
@@ -107,7 +107,7 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	}
 	var direct *peer.CarrierSlot
 	var connectivityDone chan error
-	if peer.HostUDP && p.bound.peerSocket != nil {
+	if peer.HostUDP && p.bound.peerSocket != nil && !p.bound.connectivityOptions.DisableDirect {
 		direct = peer.NewCarrierSlot()
 	}
 	packets, err := peer.New(p.ctx, peer.Config{Key: binding.sessionKey, Role: 1, Binding: binding.revision(), Paths: [2]peer.Carrier{pathSlots[0], pathSlots[1]}, Direct: direct, PathSelection: p.bound.pathSelection, ObservePacket: p.bound.connectivityOptions.ObservePacket})
@@ -126,7 +126,7 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	if !current {
 		return ErrPrivateStream
 	}
-	transport := peer.NewSessionTransport(packets)
+	transport := peer.NewSocketSessionTransport(packets, p.bound.peerSocket)
 	defer transport.Close()
 	quicConfig, err := p.bound.resourceLimits().Connector.QUICConfig()
 	if err != nil {
@@ -155,7 +155,7 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	p.peerRTT = session.RTT
 	p.observationProtocol = connection.ConnectionState().TLS.NegotiatedProtocol
 	p.bound.mu.Unlock()
-	if peer.HostUDP && p.bound.peerSocket != nil {
+	if direct != nil {
 		connectivity := peer.NewConnectivity(p.bound.peerSocket, connection, packets, false, p.bound.connectivityOptions, func(packet tunnelv1.PeerPacket) bool {
 			return p.bound.admitPeerPacket(p.identity.pairID, int64(packet.BindingGeneration), packet)
 		})

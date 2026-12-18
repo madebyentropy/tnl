@@ -13,8 +13,112 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
+type countedPacket struct {
+	data     []byte
+	releases int
+}
+
+func (b *countedPacket) Release() {
+	b.releases++
+	clear(b.data)
+}
+
+func TestPeerReadyInputOwnershipEndsAtCopyDropOrClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	e := &Endpoint{ctx: ctx, cancel: cancel, input: testInput(1), binding: testBinding(1), bindingActive: true}
+	defer e.Close()
+	p := new(path)
+	e.paths[RelayA] = p
+	enqueue := func(seq uint64) *countedPacket {
+		b := &countedPacket{data: []byte{byte(seq)}}
+		frame := ForwardDatagram{nominated: b}
+		e.assembleOne(p, tunnelv1.PeerPacket{BindingGeneration: 1, Kind: tunnelv1.PeerData,
+			Sequence: seq, Total: 1, Payload: b.data}, carrierRevision{}, &frame)
+		frame.Release()
+		return b
+	}
+	first, duplicate, overflow := enqueue(1), enqueue(1), enqueue(2)
+	if first.releases != 0 || duplicate.releases != 1 || overflow.releases != 1 {
+		t.Fatal("wrong packet retained by the input queue")
+	}
+	buf := make([]byte, 1)
+	if n, _, err := e.ReadFrom(buf); err != nil || n != 1 || buf[0] != 1 || first.releases != 1 {
+		t.Fatal("packet storage did not survive through the final copy", n, err)
+	}
+	stale := enqueue(3)
+	e.bindingEpoch++
+	candidate := e.popInput()
+	if _, ok := e.copyInput(candidate, buf); ok || buf[0] != 1 {
+		t.Fatal("stale input escaped the binding fence")
+	}
+	candidate.release()
+	queued := enqueue(4)
+	if err := e.Close(); err != nil || stale.releases != 1 || queued.releases != 1 || first.releases != 1 {
+		t.Fatal("retirement did not release each packet once", err)
+	}
+}
+
+func TestPeerInputTurnRechecksConsentAndDeadlineAtCopy(t *testing.T) {
+	for _, cut := range []string{"consent", "deadline", "close"} {
+		t.Run(cut, func(t *testing.T) {
+			slot := NewCarrierSlot()
+			defer slot.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e := &Endpoint{ctx: ctx, bindingActive: true, input: testInput(3),
+				config: Config{Direct: slot, PathTimeout: time.Minute}}
+			e.read.changed = make(chan struct{})
+			carrier, remote := memoryPair()
+			defer remote.Close()
+			checks := 0
+			err := slot.install(carrier, func() bool {
+				checks++
+				if checks == 2 {
+					switch cut {
+					case "consent":
+						return false
+					case "deadline":
+						_ = e.SetReadDeadline(time.Now())
+					case "close":
+						cancel()
+					}
+				}
+				return true
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			revision := slot.Generation()
+			e.paths[Direct] = &path{carrier: slot, alive: true, ack: time.Now(), revision: revision}
+			var batch [3]queuedPacket
+			var storage [3]countedPacket
+			var dst [3]packetDestination
+			for i := range batch {
+				storage[i].data = []byte{byte(i + 1)}
+				batch[i] = queuedPacket{direct: true, revision: revision, data: storage[i].data, buffer: &storage[i]}
+				dst[i].data = []byte{0}
+			}
+			e.input.Push(batch[:])
+			want := []byte{1, 0, 0}
+			count := 1
+			if cut == "consent" {
+				want[1], count = 3, 2
+			}
+			n, err := e.readInto(dst[:])
+			if err != nil || n != count || e.input.Depth() != 0 {
+				t.Fatal("wrong committed prefix", n, err)
+			}
+			for i := range dst {
+				if dst[i].data[0] != want[i] || storage[i].releases != 1 {
+					t.Fatal("committed stale input or lost storage", i, dst[i], storage[i].releases)
+				}
+			}
+		})
+	}
+}
+
 func TestPeerFragmentsStayWithTheirFixedCarrier(t *testing.T) {
-	e := &Endpoint{input: make(chan queuedPacket, packetQueue)}
+	e := &Endpoint{input: testInput(packetQueue)}
 	left, right := new(path), new(path)
 	data := bytes.Repeat([]byte{7}, tunnelv1.MaxPeerPacketBytes)
 	first := tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: 43, Total: uint16(len(data)), Payload: data[:tunnelv1.PeerFragmentBytes]}
@@ -22,16 +126,16 @@ func TestPeerFragmentsStayWithTheirFixedCarrier(t *testing.T) {
 	second.Fragment, second.Payload = 1, data[tunnelv1.PeerFragmentBytes:]
 	e.assemble(left, first, carrierRevision{})
 	e.assemble(right, second, carrierRevision{})
-	if len(e.input) != 0 {
+	if e.input.Depth() != 0 {
 		t.Fatal("fragments from different relay carriers completed a packet")
 	}
 	e.assemble(right, first, carrierRevision{})
-	if got := <-e.input; !bytes.Equal(got.data, data) {
+	if got := e.popInput(); !bytes.Equal(got.data, data) {
 		t.Fatal("one carrier could not assemble its own packet")
 	}
 	e.assemble(right, first, carrierRevision{})
 	e.assemble(right, second, carrierRevision{})
-	if len(e.input) != 0 {
+	if e.input.Depth() != 0 {
 		t.Fatal("completed packet bypassed the replay window")
 	}
 }
@@ -48,7 +152,7 @@ func TestPeerQueuedInputHonorsDeadlineAndClose(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer e.Close()
-			e.input <- queuedPacket{data: []byte("queued before the fence")}
+			e.input.Push([]queuedPacket{{data: []byte("queued before the fence")}})
 			want := os.ErrDeadlineExceeded
 			if closing {
 				want = net.ErrClosed
@@ -263,7 +367,7 @@ func TestPeerDeclinedProbeIsNotNetworkLoss(t *testing.T) {
 	}
 	revision := slot.Generation()
 	e := &Endpoint{ctx: ctx, config: Config{Key: [32]byte{1}, PathTimeout: time.Second}, binding: testBinding(1), bindingActive: true}
-	p := &path{carrier: slot, revision: revision, queue: make(chan queuedFrame, 2)}
+	p := &path{carrier: slot, revision: revision, queue: newFrameQueue(2)}
 	e.paths[RelayA] = p
 	now := time.Now()
 	e.probeLocked(RelayA, now)
@@ -303,7 +407,10 @@ func TestPeerFlushObservesSenderFailureAfterQueuingItsMarker(t *testing.T) {
 	// flush passed its initial failed-path check before the sender retires.
 	for {
 		select {
-		case frame := <-e.paths[RelayA].queue:
+		case <-e.paths[RelayA].queue.ready:
+			e.mu.Lock()
+			frame := e.paths[RelayA].queue.popReady()
+			e.mu.Unlock()
 			if frame.flushed != nil {
 				release()
 				select {

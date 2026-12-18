@@ -40,7 +40,7 @@ func (s *packetSize) proved(now time.Time) bool {
 
 func (e *Endpoint) probeSizeLocked(index int, p *path, now time.Time) {
 	s := p.size
-	if s == nil || !s.needed || !e.bindingActive || len(p.queue) == cap(p.queue) {
+	if s == nil || !s.needed || !e.bindingActive || p.queue.count == p.queue.capacity() {
 		return
 	}
 	s.refresh()

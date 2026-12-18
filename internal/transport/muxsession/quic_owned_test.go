@@ -159,10 +159,10 @@ func TestQUICOwnedSessionKeepsNativeCapabilitiesAndSocketUntilClose(t *testing.T
 	if !datagrams.SupportsDatagrams() {
 		t.Fatal("owned session lost its native datagram capability")
 	}
-	if err := datagrams.SendDatagram(ctx, []byte("owned datagram")); err != nil {
+	if n, err := datagrams.SendDatagrams(ctx, [][]byte{[]byte("owned datagram")}, nil); err != nil || n != 1 {
 		t.Fatal(err)
 	}
-	if got, err := server.(DatagramSession).ReceiveDatagram(ctx); err != nil || string(got) != "owned datagram" {
+	if got, err := receiveDatagram(ctx, server.(DatagramSession)); err != nil || string(got) != "owned datagram" {
 		t.Fatal("owned datagram did not arrive", string(got), err)
 	}
 	var workers sync.WaitGroup

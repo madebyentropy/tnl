@@ -66,7 +66,7 @@ func (l *Lease) Confirm(request Request, evidence controlv1.PublisherPolicyConfi
 }
 
 type Lease struct {
-	mu                       sync.Mutex
+	mu                       sync.RWMutex
 	scope                    visitorscope.Scope
 	now                      func() time.Time
 	update                   Update

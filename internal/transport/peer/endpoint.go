@@ -63,13 +63,14 @@ type path struct {
 	closeOnce  sync.Once
 	closeErr   error
 	// health, measurements, and counters are protected by Endpoint.mu.
-	alive, failed bool
-	ack           time.Time
-	quality       pathQuality
-	proof         BindingPathProof
-	size          *directPacketSize
-	pacer         *directPacer
-	stats         PathStats
+	alive, failed   bool
+	ack             time.Time
+	quality         pathQuality
+	proof           BindingPathProof
+	probedOnContact bool
+	size            *directPacketSize
+	pacer           *directPacer
+	stats           PathStats
 	// reassembly and replay history survive binding changes under Endpoint.mu.
 	fragments [reassemblySlots]fragment
 	highest   uint64
@@ -139,6 +140,7 @@ func (p *path) resetHealthLocked() {
 	p.ack = time.Time{}
 	p.quality = pathQuality{}
 	p.proof = BindingPathProof{}
+	p.probedOnContact = false
 	p.size = nil
 	p.stats.RTT = 0
 }
@@ -749,6 +751,11 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 		p.stats.ReceivedFrames++
 		if packet.Kind == tunnelv1.PeerProbeReply {
 			e.probeReplyLocked(index, packet, revision, frame.raw, time.Now())
+		} else if packet.Kind == tunnelv1.PeerProbe && index < relayPathCount && e.bindingPending && !p.alive && !p.probedOnContact {
+			// our first challenge may have preceded the other peer's installation.
+			// issue one fresh challenge on contact, never a probe echo loop.
+			p.probedOnContact = true
+			e.probeLocked(index, time.Now())
 		}
 		e.mu.Unlock()
 		if packet.Kind == tunnelv1.PeerProbe {

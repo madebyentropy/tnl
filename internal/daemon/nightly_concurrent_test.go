@@ -179,7 +179,7 @@ func startRetainedWorkload(t *testing.T, ctx context.Context, address string, bu
 	return w
 }
 
-func runConcurrentNAT(t *testing.T, ctx context.Context, scenario connectorNATScenario, address string, n *connectorNATNetwork) {
+func runConcurrentNAT(t *testing.T, ctx context.Context, scenario connectorNATScenario, address string, n *connectorNATNetwork, recorded *rebindingControl) {
 	probe, closePostgres := openConnectorNATPostgres(t, ctx, address)
 	defer closePostgres()
 	interactive := startRetainedWorkload(t, ctx, address, false)
@@ -229,9 +229,16 @@ func runConcurrentNAT(t *testing.T, ctx context.Context, scenario connectorNATSc
 		handoff = 18 * time.Second
 	}
 	for _, action := range []string{"uplink-away", "uplink-home"} {
+		var before int64
+		if recorded != nil {
+			before = recorded.activated.Load()
+		}
 		n.apply(t, ctx, action)
 		window(action, handoff)
 		n.apply(t, ctx, action+"-check")
+		if recorded != nil && recorded.activated.Load() <= before {
+			t.Fatal("source change did not activate a new binding", action)
+		}
 	}
 	direct := func() {
 		n.apply(t, ctx, "relay-restore")

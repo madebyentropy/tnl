@@ -77,8 +77,8 @@ func (n *connectorNATNetwork) runFamilies(t *testing.T, ctx context.Context, sce
 		}
 		n.apply(t, ctx, "relay-restore")
 	}
-	// keep the socket open while offline and resume writes once control has
-	// activated a new binding. include the wait in the first reply time.
+	// the in-flight case writes immediately. both modes must prove activation
+	// and count the entire switch against the first reply deadline.
 	move := func(state string) {
 		t.Helper()
 		before := recorded.activated.Load()
@@ -99,6 +99,9 @@ func (n *connectorNATNetwork) runFamilies(t *testing.T, ctx context.Context, sce
 		}
 		if elapsed := n.timeline[len(n.timeline)-1].FirstReply; elapsed >= familyRecoveryBudget {
 			t.Fatal("recovery reached the peer idle deadline", state, elapsed)
+		}
+		if recorded.activated.Load() <= before {
+			t.Fatal("family change did not activate a new binding", state)
 		}
 	}
 	direct("v4", false)

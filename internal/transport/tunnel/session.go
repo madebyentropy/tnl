@@ -134,7 +134,7 @@ func DialConnector(ctx context.Context, transport muxsession.Session, hello tunn
 			err: err, cause: result.stoppedBy, phase: connectorStopHello,
 		}
 	}
-	return result.session, result.receipt, connectorReplyResult(err,
+	return result.session, result.receipt, connectorExchangeResult(err,
 		result.replyEndedNormally && result.cleanupErr == nil && muxsession.NormalSessionCloseOnly(err))
 }
 
@@ -207,7 +207,7 @@ func dial(ctx context.Context, transport muxsession.Session, hello tunnelv1.Mess
 	response, err := tunnelv1.ReadControl(control)
 	if err != nil {
 		return dialResult{err: fmt.Errorf("tunnel: read hello response: %w", err),
-			replyEndedNormally: native && connectorReplySessionEnded(transport, err),
+			replyEndedNormally: native && connectorSessionEndedNormally(transport, err),
 			stoppedBy:          interrupted.operationCause(err)}
 	}
 	if response.Type == tunnelv1.Error {

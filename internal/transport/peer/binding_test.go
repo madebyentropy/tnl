@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -186,6 +187,56 @@ func TestPeerBindingDuplicateStagePreservesExactEvidence(t *testing.T) {
 	if after, ok := e.BindingProofs(binding); !ok || after != before || e.bindingEpoch != 7 || !e.bindingPending {
 		t.Fatal("duplicate stage replaced the pending binding or its exact evidence")
 	}
+}
+
+func TestPeerBindingProvesStaggeredCarriersBeforeNextTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		binding := testBinding(2)
+		var ends [2]*Endpoint
+		for side := range ends {
+			e, err := New(t.Context(), Config{Key: [32]byte{7}, Role: uint8(side), Paths: [pathCount]Carrier{NewCarrierSlot(), NewCarrierSlot()}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.Close()
+			ends[side] = e
+			if err := e.StageBinding(binding); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// exhaust the initial probe pass while both slots are empty.
+		synctest.Wait()
+		for index := range pathCount {
+			a, b := memoryPair()
+			if err := ends[index].InstallBindingCarrier(binding, index, a); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			// the first challenge can't reach a peer that hasn't installed yet.
+			select {
+			case <-b.in:
+			default:
+				t.Fatal("installation sent no challenge")
+			}
+			if err := ends[1-index].InstallBindingCarrier(binding, index, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		for side, e := range ends {
+			if _, ok := e.BindingProofs(binding); !ok {
+				t.Fatalf("peer %d still needs a periodic probe", side)
+			}
+			if _, active := e.CurrentBinding(); active {
+				t.Fatal("proofs alone activated delivery")
+			}
+			for index := range pathCount {
+				if got := e.Stats(index).SentFrames; got > 4 {
+					t.Fatalf("peer %d path %d sent %d frames, want at most two challenges and two replies", side, index, got)
+				}
+			}
+		}
+	})
 }
 
 func TestPeerBindingProofRequiresBothCurrentPhysicalCarriers(t *testing.T) {

@@ -189,31 +189,33 @@ func TestConnectorPermissionSuspensionPreservesEnteredACKWaitPastShortBudget(t *
 }
 
 func TestControlDeliveryACKClockRetainsBudgetAndAuthority(t *testing.T) {
-	for _, authority := range []bool{false, true} {
-		t.Run(map[bool]string{false: "remaining budget", true: "authority equality"}[authority], func(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		authority, want time.Duration
+		pauses          []time.Duration
+	}{
+		{"uninterrupted", time.Minute, 10 * time.Second, nil},
+		{"repeated recovery", time.Minute, 30 * time.Second, []time.Duration{3 * time.Second, 19 * time.Second}},
+		{"authority equality", 8 * time.Second, 8 * time.Second, []time.Duration{3 * time.Second}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var gate ControlDelivery
-				limit := 30 * time.Second
-				if authority {
-					limit = 8 * time.Second
-				}
-				ctx, cancel := context.WithTimeout(t.Context(), limit)
+				ctx, cancel := context.WithTimeout(t.Context(), test.authority)
 				defer cancel()
 				started := time.Now()
 				done := deliveryACK(t, &gate, ctx, make(chan error))
-				time.Sleep(3 * time.Second)
-				if err := gate.Suspend(time.Now().Add(15 * time.Second)); err != nil {
-					t.Fatal(err)
+				for _, at := range test.pauses {
+					time.Sleep(at - time.Since(started))
+					if err := gate.Suspend(time.Now().Add(15 * time.Second)); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(4 * time.Second)
+					if err := gate.Resume(); err != nil {
+						t.Fatal(err)
+					}
 				}
-				time.Sleep(4 * time.Second)
-				if err := gate.Resume(); err != nil {
-					t.Fatal(err)
-				}
-				want := 14 * time.Second // ten active seconds plus four paused seconds.
-				if authority {
-					want = limit
-				}
-				time.Sleep(want - time.Since(started) - time.Nanosecond)
+				time.Sleep(test.want - time.Since(started) - time.Nanosecond)
 				synctest.Wait()
 				select {
 				case result := <-done:
@@ -222,10 +224,43 @@ func TestControlDeliveryACKClockRetainsBudgetAndAuthority(t *testing.T) {
 				}
 				time.Sleep(time.Nanosecond)
 				result := <-done
-				if result.shared || !errors.Is(result.err, context.DeadlineExceeded) || time.Since(started) != want {
+				if result.shared || !errors.Is(result.err, context.DeadlineExceeded) || time.Since(started) != test.want {
 					t.Fatal("suspension reset the ACK budget or extended authority", result, time.Since(started))
 				}
 			})
 		})
 	}
+}
+
+func TestControlDeliveryRecoveryOnlyCoversInterruptedACKs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate ControlDelivery
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		decision := make(chan error, 1)
+		first := deliveryACK(t, &gate, ctx, decision)
+		time.Sleep(3 * time.Second)
+		handoff := func() {
+			t.Helper()
+			if err := gate.Suspend(time.Now().Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if err := gate.Resume(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// an entire handoff can finish before a waiter runs again.
+		handoff()
+		started := time.Now()
+		next := deliveryACK(t, &gate, ctx, make(chan error))
+		time.Sleep(10 * time.Second)
+		handoff()
+		decision <- nil
+		if result := <-first; result.err != nil {
+			t.Fatal("lost the interrupted permission exchange", result)
+		}
+		if result := <-next; result.shared || !errors.Is(result.err, context.DeadlineExceeded) || time.Since(started) != 10*time.Second {
+			t.Fatal("a later exchange borrowed the first recovery window", result)
+		}
+	})
 }

@@ -295,16 +295,13 @@ the resulting state. Check `step-*-rules.json` for individual drop counters.
 
 `SUITE=concurrent` shares one TCP service across a PostgreSQL transaction,
 an HTTP upgrade and a stream of numbered 32 KiB echoes. The local target
-separates the three protocols. The connector switches access networks
-behind one NAT address. All three must progress on both uplinks,
+separates the three protocols. `nightly-concurrent` switches access networks
+behind one NAT address. `nightly-concurrent-rebind` changes the public source
+IP on both relay paths while keeping control on the original interface.
+All three workloads keep sending during each switch. They must progress on both uplinks,
 with a slow upload, and through relay loss. Closing the bulk stream during
 fallback must leave the upgrade and transaction usable. See `Workloads` in
 `timeline.json` for cumulative progress and reply times.
-
-`SCENARIO=nightly-concurrent-rebind` also changes the public source IP of
-the three streams while keeping the control connection on the original
-interface. This is a manual reproducer: the transaction has closed during
-the switch. The scheduled mobility cases check source changes separately.
 
 `SUITE=regional` registers two ingress processes and two relay services in
 two regions. It cuts both relay paths while direct delivery works, isolates
@@ -317,7 +314,8 @@ the partition drops, surviving relay and new relay run ID.
 
 `SUITE=ip-family` changes the connector, the publisher, then both together
 in separate labs. Select one with `SCENARIO=nightly-ip-family-connector`,
-`nightly-ip-family-publisher` or `nightly-ip-family-both`. Both relay names
+`nightly-ip-family-publisher`, `nightly-ip-family-both` or
+`nightly-ip-family-inflight`. Both relay names
 and control have fixed IPv4 and IPv6 addresses.
 
 ```text
@@ -332,20 +330,18 @@ and blocks IPv4 for two seconds. Once traffic resumes, the lab removes the
 IPv6 address. The relay QUIC idle timeout is four seconds so lost publisher
 connections can expire before the retained session's 30-second deadline.
 
-The same TCP connection must carry ordered echoes after each change. On a
-network switch, writes resume when control activates the new binding. The
-first reply must arrive within 30 seconds of the switch, including that wait.
+The same TCP connection must carry ordered echoes after each change.
+`nightly-ip-family-inflight` silently withdraws IPv4 without resetting the
+publisher's pooled TCP connections. It sends the next echo immediately on
+both switches. The other cases resume writes when control activates the
+new binding. The first reply must arrive within 30 seconds of the switch,
+including any wait.
 The broken-family cases keep both routes, silently drop peer UDP for just
 one family and keep sending echoes throughout the fault. With the relays
 blocked, large packets must cross both routers in both directions on the
 expected family. With direct delivery blocked, the moving endpoint must
 use the IPv6 relay address and then return to IPv4. See `connector.log`
 for the before and after counters.
-
-`SCENARIO=nightly-ip-family-inflight` withdraws IPv4 without resetting
-the publisher's pooled TCP connections first. It sends the next echo
-immediately, with the same 30-second recovery budget. This manual case
-has returned EOF while the publisher was replacing both relay connections.
 
 By default, randomized cases use seed `729184`. On the full campaign `SEED` adds
 a second sequence for each workload. On a single mixed case it selects just

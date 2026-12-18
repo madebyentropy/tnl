@@ -125,7 +125,19 @@ func (e *Endpoint) InstallBindingCarrier(binding BindingRevision, index int, car
 		}
 		return ErrConfiguration
 	}
-	return slot.Install(carrier)
+	if err := slot.Install(carrier); err != nil {
+		return err
+	}
+	// the second peer to install a carrier can prove the path immediately.
+	// waiting a full probe interval can miss an inner QUIC retransmission.
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p := e.paths[index]
+	p.refreshRevisionLocked()
+	if e.bindingPending && e.binding == binding && p.revision.available() && !p.failed {
+		e.probeLocked(index, time.Now())
+	}
+	return nil
 }
 
 // BindingProofs returns evidence only for the exact staged operation and current

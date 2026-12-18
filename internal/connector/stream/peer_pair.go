@@ -299,11 +299,11 @@ func (e *connectorLegAttemptError) disposition(authenticated bool) reconnectDisp
 		if candidate.canceled {
 			continue
 		}
-		normalReplyEnd := (candidate.stage == connectorAttemptHello || candidate.stage == connectorAttemptActivation) &&
-			tunnel.ConnectorReplyEndedNormally(candidate.cause)
+		normalEnd := (candidate.stage == connectorAttemptHello || candidate.stage == connectorAttemptActivation) &&
+			tunnel.ConnectorExchangeEndedNormally(candidate.cause)
 		if connectorReconnectError(candidate.cause) == rebindConnection {
 			stale = true
-		} else if connectorAttemptTemporary(candidate.cause) || normalReplyEnd {
+		} else if connectorAttemptTemporary(candidate.cause) || normalEnd {
 			retry = true
 		} else if candidate.stage != connectorAttemptConnect || !connectorSingleConnectFailure(candidate.cause) {
 			return terminateConnection
@@ -318,15 +318,15 @@ func (e *connectorLegAttemptError) disposition(authenticated bool) reconnectDisp
 	return terminateConnection
 }
 
-// the coordinator may already be replacing this binding while its last hello
-// joins. a received stale reply requests that same replacement; only locally
-// interrupted alternatives and successful closes may accompany it.
+// once the coordinator is replacing this binding, a stale reply requests the
+// same replacement and a capacity reply would only retry the retired leg.
+// only locally interrupted alternatives and successful closes may accompany them.
 func (e *connectorLegAttemptError) replacedBinding(cause error) bool {
 	if cause != context.Canceled || e.cleanup != nil || connectorRetryVeto(e) ||
 		e.context != nil && !failure.Only(e.context, cause) {
 		return false
 	}
-	stale := false
+	superseded := false
 	for _, candidate := range e.candidates[:e.count] {
 		if candidate.cleanup != nil {
 			return false
@@ -348,17 +348,18 @@ func (e *connectorLegAttemptError) replacedBinding(cause error) bool {
 		default:
 			return false
 		}
-		if !connectorStaleReplyOnly(candidate.cause, cause) {
+		if !connectorSupersededReplyOnly(candidate.cause, cause) {
 			return false
 		}
-		stale = true
+		superseded = true
 	}
-	return stale
+	return superseded
 }
 
-func connectorStaleReplyOnly(err, stopped error) bool {
+func connectorSupersededReplyOnly(err, stopped error) bool {
 	var rejected *tunnel.ProtocolError
-	if !errors.As(err, &rejected) || rejected == nil || connectorProtocolDisposition(rejected.Code) != rebindConnection {
+	if !errors.As(err, &rejected) || rejected == nil ||
+		rejected.Code != tunnelv1.CapacityExceeded && connectorProtocolDisposition(rejected.Code) != rebindConnection {
 		return false
 	}
 	var only func(error) bool

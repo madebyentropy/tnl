@@ -10,7 +10,10 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 )
 
-const controlDeliverySuspensionLimit = 30 * time.Second
+const (
+	controlDeliverySuspensionLimit = 30 * time.Second
+	permissionDeliveryBudget       = 10 * time.Second
+)
 
 // ControlDelivery suspends control delivery while a retained session's
 // packet binding is staged. it never changes authority or QUIC idle deadlines.
@@ -18,20 +21,32 @@ const controlDeliverySuspensionLimit = 30 * time.Second
 // permission, admission, and terminal owners supply their own frames and
 // authority deadlines. this owner only serializes delivery and fences pauses.
 type ControlDelivery struct {
-	mu       sync.Mutex
-	changed  chan struct{}
-	pausedAt time.Time
-	until    time.Time
-	paused   time.Duration
-	err      error
-	writing  *controlWrite
-	failed   func(error)
+	mu         sync.Mutex
+	changed    chan struct{}
+	period     *deliveryPeriod
+	until      time.Time
+	err        error
+	writing    *controlWrite
+	failed     func(error)
+	permission bool
+}
+
+// all operations that start in one active period observe its first suspension,
+// even if multiple handoffs finish before a waiter runs again.
+type deliveryPeriod struct{ suspendedAt time.Time }
+
+func (g *ControlDelivery) periodLocked() *deliveryPeriod {
+	if g.period == nil {
+		g.period = new(deliveryPeriod)
+	}
+	return g.period
 }
 
 type controlWrite struct {
 	stream    muxsession.Stream
 	authority time.Time
 	started   time.Time
+	period    *deliveryPeriod
 	paused    time.Duration
 }
 
@@ -42,14 +57,6 @@ func (g *ControlDelivery) notifyLocked() {
 	g.changed = make(chan struct{})
 }
 
-func (g *ControlDelivery) pausedLocked(now time.Time) time.Duration {
-	paused := g.paused
-	if !g.pausedAt.IsZero() {
-		paused += minTime(now, g.until).Sub(g.pausedAt)
-	}
-	return paused
-}
-
 func (g *ControlDelivery) errorLocked(now time.Time) error {
 	if g.err == nil && !g.until.IsZero() && !now.Before(g.until) {
 		g.err = context.DeadlineExceeded
@@ -57,9 +64,27 @@ func (g *ControlDelivery) errorLocked(now time.Time) error {
 	return g.err
 }
 
-func (g *ControlDelivery) writeDeadlineLocked(now time.Time) time.Time {
+// permission frames can stall before path loss is detected. after a binding
+// change, inner QUIC may still be backing off when delivery resumes. bound
+// each interrupted write or ACK wait from its original start, never from
+// activation. the caller's authority and any shorter suspension still win.
+func (g *ControlDelivery) permissionDeadlineLocked(started time.Time, period *deliveryPeriod) time.Time {
+	until := started.Add(permissionDeliveryBudget)
+	if !period.suspendedAt.IsZero() && period.suspendedAt.Before(until) {
+		until = started.Add(controlDeliverySuspensionLimit)
+	}
+	if !g.until.IsZero() {
+		until = minTime(until, g.until)
+	}
+	return until
+}
+
+func (g *ControlDelivery) writeDeadlineLocked() time.Time {
 	w := g.writing
-	deadline := w.started.Add(2*time.Second + g.pausedLocked(now) - w.paused)
+	if g.permission {
+		return minTime(w.authority, g.permissionDeadlineLocked(w.started, w.period))
+	}
+	deadline := w.started.Add(2*time.Second + w.paused)
 	if !g.until.IsZero() {
 		deadline = g.until
 	}
@@ -78,17 +103,17 @@ func (g *ControlDelivery) Suspend(until time.Time) error {
 	if !until.After(now) {
 		return context.DeadlineExceeded
 	}
-	if g.writing != nil && !g.writeDeadlineLocked(now).After(now) {
+	if g.writing != nil && !g.writeDeadlineLocked().After(now) {
 		return context.DeadlineExceeded
 	}
 	if g.until.IsZero() {
-		g.pausedAt = now
+		g.periodLocked().suspendedAt = now
 		g.until = minTime(until, now.Add(controlDeliverySuspensionLimit))
 	} else {
 		g.until = minTime(g.until, until)
 	}
 	if g.writing != nil {
-		g.err = g.writing.stream.SetWriteDeadline(g.writeDeadlineLocked(now))
+		g.err = g.writing.stream.SetWriteDeadline(g.writeDeadlineLocked())
 	}
 	g.notifyLocked()
 	return g.err
@@ -106,10 +131,12 @@ func (g *ControlDelivery) Resume() error {
 	if g.until.IsZero() {
 		return nil
 	}
-	g.paused = g.pausedLocked(now)
-	g.pausedAt, g.until = time.Time{}, time.Time{}
+	if g.writing != nil && !g.permission {
+		g.writing.paused += now.Sub(g.period.suspendedAt)
+	}
+	g.period, g.until = nil, time.Time{}
 	if g.writing != nil {
-		g.err = g.writing.stream.SetWriteDeadline(g.writeDeadlineLocked(now))
+		g.err = g.writing.stream.SetWriteDeadline(g.writeDeadlineLocked())
 	}
 	g.notifyLocked()
 	return g.err
@@ -174,8 +201,8 @@ func (g *ControlDelivery) write(ctx context.Context, stream muxsession.Stream, g
 			g.mu.Unlock()
 			return false, context.DeadlineExceeded
 		}
-		g.writing = &controlWrite{stream: stream, authority: until, started: now, paused: g.pausedLocked(now)}
-		result = stream.SetWriteDeadline(g.writeDeadlineLocked(now))
+		g.writing = &controlWrite{stream: stream, authority: until, started: now, period: g.periodLocked()}
+		result = stream.SetWriteDeadline(g.writeDeadlineLocked())
 		g.mu.Unlock()
 		break
 	}
@@ -208,10 +235,10 @@ func (g *ControlDelivery) write(ctx context.Context, stream muxsession.Stream, g
 }
 
 func (g *ControlDelivery) acknowledged(ctx context.Context, result <-chan error) (sharedFailure bool, err error) {
-	started := time.Now()
 	g.mu.Lock()
-	paused := g.pausedLocked(started)
+	started, period := time.Now(), g.periodLocked()
 	g.mu.Unlock()
+	authority, bounded := ctx.Deadline()
 	accepted := false
 	for {
 		g.mu.Lock()
@@ -220,20 +247,16 @@ func (g *ControlDelivery) acknowledged(ctx context.Context, result <-chan error)
 		}
 		now := time.Now()
 		err, suspended, changed := g.errorLocked(now), !g.until.IsZero(), g.changed
-		until := started.Add(10*time.Second + g.pausedLocked(now) - paused)
-		budgetExpired := !until.After(now)
-		if suspended {
-			until = g.until
-		}
+		until := g.permissionDeadlineLocked(started, period)
 		g.mu.Unlock()
 		if err != nil {
 			return true, err
 		}
+		if !until.After(now) || bounded && !authority.After(now) {
+			return false, context.DeadlineExceeded
+		}
 		if !suspended && accepted {
 			return false, context.Cause(ctx)
-		}
-		if budgetExpired || !until.After(now) {
-			return false, context.DeadlineExceeded
 		}
 		timer := time.NewTimer(time.Until(until))
 		select {

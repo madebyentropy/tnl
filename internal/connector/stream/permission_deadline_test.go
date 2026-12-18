@@ -71,6 +71,51 @@ func TestPreparedConnectorStalePermissionCannotBorrowNewExpiry(t *testing.T) {
 	})
 }
 
+func TestPreparedConnectorHandoffFencesEarlierPermissionReply(t *testing.T) {
+	for _, reject := range []bool{false, true} {
+		t.Run(map[bool]string{false: "accepted", true: "denied"}[reject], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				until := time.Now().Add(20 * time.Second)
+				p, _ := deadlinePreparedFixture(t, until)
+				reply := make(chan error, 1)
+				if err := p.queuePermission(permissionDecision(func() error { return <-reply })); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if err := p.suspendPermission(); err != nil {
+					t.Fatal(err)
+				}
+				waiting := make(chan error, 1)
+				go func() { waiting <- p.waitPermission(p.ctx) }()
+				if reject {
+					reply <- tunnel.ErrConnectorPermissionRejected
+					if err := <-waiting; err == nil || !errors.Is(p.Close(), tunnel.ErrConnectorPermissionRejected) {
+						t.Fatal("handoff hid the denial", err)
+					}
+					return
+				}
+				// activation releases the earlier ACK before the next proof is queued.
+				reply <- nil
+				synctest.Wait()
+				select {
+				case err := <-waiting:
+					t.Fatal("the previous binding released the write fence", err)
+				default:
+				}
+				if !p.permissionUntil.Equal(until) {
+					t.Fatal("the previous binding extended permission")
+				}
+				if err := p.queuePermission(permissionDecision(func() error { return nil })); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-waiting; err != nil {
+					t.Fatal("current permission did not release the waiting write", err)
+				}
+			})
+		})
+	}
+}
+
 func TestPreparedRepeatedPermissionNeedsNoSecondAcknowledgment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()

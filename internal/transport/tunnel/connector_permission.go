@@ -69,6 +69,7 @@ func OpenConnectorPermissionControl(lifetime, setup context.Context, session mux
 	ctx, cancel := context.WithCancelCause(lifetime)
 	w := &ConnectorPermissionWriter{stream: stream, gate: make(chan struct{}, 1), ctx: ctx, cancel: cancel, done: make(chan struct{}), pending: make(map[uint64]*pendingConnectorPermission), scope: scope, terminals: make(map[uint64]*pendingConnectorTerminal)}
 	w.maxStreams = limit
+	w.suspension.permission = true
 	w.suspension.failed = func(err error) { w.fail(ConnectorControlWriterFailure, err) }
 	go w.receive()
 	if cause := context.Cause(lifetime); cause != nil {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -141,6 +142,35 @@ func TestConnectorPermissionRenewalBlockedWriteKeepsDeadlineAndRetiresControl(t 
 	}
 	if len(writer.gate) != 0 || len(writer.pending) != 0 {
 		t.Fatal("failed renewal retained its write gate or pending acknowledgement")
+	}
+}
+
+func TestConnectorPermissionInterruptedFrameKeepsEarlierDeadline(t *testing.T) {
+	for _, authority := range []time.Duration{8 * time.Second, time.Minute} {
+		t.Run(authority.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, client, server := permissionRecoveryPair(t)
+				writer, _ := permissionControlPairContext(t, ctx, client, server)
+				call, stop := context.WithTimeout(ctx, authority)
+				defer stop()
+				started := time.Now()
+				done := tunnelWorker(t, func() { _ = writer.Close() }, func() error { return writer.Renew(call, connectorPermissionFixture()) })
+				synctest.Wait()
+				time.Sleep(3 * time.Second)
+				if err := writer.Suspend(time.Now().Add(15 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(4 * time.Second)
+				if err := writer.Resume(); err != nil {
+					t.Fatal(err)
+				}
+				want := min(authority, 30*time.Second)
+				err := <-done
+				if !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(started) != want || writer.Err() == nil {
+					t.Fatal("stalled frame did not retire shared control at its original bound", time.Since(started), err, writer.Err())
+				}
+			})
+		})
 	}
 }
 

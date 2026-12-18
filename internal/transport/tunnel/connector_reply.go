@@ -8,20 +8,20 @@ func ConnectorHelloStopped(err, cause error) bool {
 	return connectorControlStopped(err, cause, connectorStopHello)
 }
 
-// ConnectorReplyEndedNormally reports a failed connector reply read whose session
-// had already ended normally before owned cleanup. it describes this exact result,
-// not a nested cause, and grants neither authority nor a retry by itself.
-func ConnectorReplyEndedNormally(err error) bool {
-	_, ok := err.(*connectorReplyEnd)
+// ConnectorExchangeEndedNormally reports a hello reply or activation exchange
+// interrupted by a normal session end before owned cleanup. only the exact
+// result carries this evidence; it grants neither authority nor a retry.
+func ConnectorExchangeEndedNormally(err error) bool {
+	_, ok := err.(*connectorExchangeEnd)
 	return ok
 }
 
-type connectorReplyEnd struct{ err error }
+type connectorExchangeEnd struct{ err error }
 
-func (e *connectorReplyEnd) Error() string { return e.err.Error() }
-func (e *connectorReplyEnd) Unwrap() error { return e.err }
+func (e *connectorExchangeEnd) Error() string { return e.err.Error() }
+func (e *connectorExchangeEnd) Unwrap() error { return e.err }
 
-func connectorReplySessionEnded(transport muxsession.Session, operation error) bool {
+func connectorSessionEndedNormally(transport muxsession.Session, operation error) bool {
 	if !muxsession.NormalSessionCloseOnly(operation) {
 		return false
 	}
@@ -33,9 +33,9 @@ func connectorReplySessionEnded(transport muxsession.Session, operation error) b
 	}
 }
 
-func connectorReplyResult(err error, endedNormally bool) error {
+func connectorExchangeResult(err error, endedNormally bool) error {
 	if err != nil && endedNormally {
-		return &connectorReplyEnd{err: err}
+		return &connectorExchangeEnd{err: err}
 	}
 	return err
 }

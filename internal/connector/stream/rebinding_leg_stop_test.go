@@ -127,7 +127,7 @@ func TestConnectorRebindingStopsOldReconnectBeforeReplacement(t *testing.T) {
 }
 
 func TestConnectorRebindingJoinsConcurrentStaleHello(t *testing.T) {
-	for _, kind := range []string{"stale reply", "independent hello failure", "independent close failure", "received denial", "caller stop"} {
+	for _, kind := range []string{"stale reply", "capacity reply", "independent hello failure", "independent close failure", "received denial", "caller stop"} {
 		t.Run(kind, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				budget, finish := context.WithTimeout(t.Context(), 5*time.Second)
@@ -162,6 +162,9 @@ func TestConnectorRebindingJoinsConcurrentStaleHello(t *testing.T) {
 				if kind == "received denial" {
 					script.code = tunnelv1.Unauthenticated
 				}
+				if kind == "capacity reply" {
+					script.code = tunnelv1.CapacityExceeded
+				}
 				stale := newLegRetrySession(t, budget, p.pair, 0, script)
 				gate := &fixtureTLSGate{entered: make(chan struct{}), release: make(chan struct{})}
 				releaseHello := sync.OnceFunc(func() { close(gate.release) })
@@ -182,7 +185,7 @@ func TestConnectorRebindingJoinsConcurrentStaleHello(t *testing.T) {
 				<-closeEntered
 				<-gate.entered
 				// a sibling has already selected rebinding while this old leg joins a
-				// received stale reply and a locally interrupted alternate hello.
+				// received reply and a locally interrupted alternate hello.
 				until, prepared := p.until, p.preparedUntil
 				p.requestRecovery(connectorRebinding)
 				if kind == "caller stop" {
@@ -195,7 +198,7 @@ func TestConnectorRebindingJoinsConcurrentStaleHello(t *testing.T) {
 				p.mu.Unlock()
 				result := errors.Join(cause, serving, cleanup)
 				switch kind {
-				case "stale reply":
+				case "stale reply", "capacity reply":
 					if result != nil {
 						t.Error("handled binding replacement terminated its retained owner", result)
 					}
@@ -226,6 +229,7 @@ func TestConnectorRebindingJoinsConcurrentStaleHello(t *testing.T) {
 
 func TestConnectorReplacedBindingPreservesDeadlineAndIndependentFailures(t *testing.T) {
 	stale := &tunnel.ProtocolError{Code: tunnelv1.StaleNetworkBinding}
+	capacity := &tunnel.ProtocolError{Code: tunnelv1.CapacityExceeded}
 	independent := errors.New("independent operation failure")
 	for _, test := range []struct {
 		name    string
@@ -236,6 +240,10 @@ func TestConnectorReplacedBindingPreservesDeadlineAndIndependentFailures(t *test
 	}{
 		{name: "stale", err: stale, context: context.Canceled, want: true},
 		{name: "stale with stop", err: errors.Join(stale, context.Canceled), context: context.Canceled, want: true},
+		{name: "capacity with stop", err: errors.Join(capacity, context.Canceled), context: context.Canceled, want: true},
+		{name: "capacity and timeout", err: errors.Join(capacity, context.DeadlineExceeded), context: context.Canceled},
+		{name: "capacity and failed cleanup", err: capacity, cleanup: independent, context: context.Canceled},
+		{name: "capacity and denial", err: errors.Join(capacity, &tunnel.ProtocolError{Code: tunnelv1.Unauthenticated}), context: context.Canceled},
 		{name: "original deadline", err: errors.Join(stale, context.DeadlineExceeded), context: context.DeadlineExceeded},
 		{name: "independent result", err: errors.Join(stale, independent), context: context.Canceled},
 		{name: "typed close", err: &CleanupError{Err: stale}, context: context.Canceled},

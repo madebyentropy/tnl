@@ -59,6 +59,13 @@ type connectorPair struct {
 
 func NewConnector(t *testing.T, ca *x509.Certificate, caKey ed25519.PrivateKey, service, run, workload, hostname, target string) *Connector {
 	t.Helper()
+	return NewConnectorWithListeners(t, ca, caKey, service, run, workload, hostname, target, func(int) (net.Listener, error) {
+		return net.Listen("tcp4", "127.0.0.1:0")
+	})
+}
+
+func NewConnectorWithListeners(t *testing.T, ca *x509.Certificate, caKey ed25519.PrivateKey, service, run, workload, hostname, target string, listen func(int) (net.Listener, error)) *Connector {
+	t.Helper()
 	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +90,7 @@ func NewConnector(t *testing.T, ca *x509.Certificate, caKey ed25519.PrivateKey, 
 		n.workers.Wait()
 	})
 	for slot := range 2 {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		listener, err := listen(slot)
 		if err != nil {
 			t.Fatal(err)
 		}

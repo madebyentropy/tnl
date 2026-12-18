@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/publisher/requestlimit"
@@ -124,6 +125,11 @@ func connectorInnerPair(t *testing.T, ctx context.Context, verification *tls.Con
 
 func connectorInnerPairWithConfig(t *testing.T, ctx context.Context, verification *tls.Config, config *quic.Config) (muxsession.Session, muxsession.Session) {
 	t.Helper()
+	return connectorInnerPairOn(t, ctx, verification, config, nil)
+}
+
+func connectorInnerPairOn(t *testing.T, ctx context.Context, verification *tls.Config, config *quic.Config, packets []net.PacketConn) (muxsession.Session, muxsession.Session) {
+	t.Helper()
 	started := time.Now()
 	deadline, bounded := ctx.Deadline()
 	var remaining time.Duration
@@ -134,13 +140,25 @@ func connectorInnerPairWithConfig(t *testing.T, ctx context.Context, verificatio
 	// borrowing visitor or target key material for its client authentication.
 	certificate, trust := managedTestCertificate(t, verification.ServerName)
 	certificateReady := time.Now()
-	listener, err := muxsession.ListenQUIC("127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}}, muxsession.QUICConfig{Config: config})
+	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}}
+	var listener *muxsession.QUICListener
+	var err error
+	if packets != nil {
+		listener, err = muxsession.ListenQUICPacket(packets[0], serverTLS, muxsession.QUICConfig{Config: config})
+	} else {
+		listener, err = muxsession.ListenQUIC("127.0.0.1:0", serverTLS, muxsession.QUICConfig{Config: config})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	listenerReady := time.Now()
-	dialer := transporttest.QUICTransport(t)
+	var dialer muxsession.QUICDialer
+	if packets != nil {
+		dialer = transporttest.PacketDialer(t, packets[1])
+	} else {
+		dialer = transporttest.QUICTransport(t)
+	}
 	dialStarted := time.Now()
 	client, err := (muxsession.QUICConnector{TLSConfig: trust, Config: muxsession.QUICConfig{Config: config}, Dialer: dialer}).Connect(ctx, muxsession.Endpoint{Address: listener.Addr().String(), ServerName: trust.ServerName})
 	if err != nil {
@@ -933,10 +951,14 @@ func (s *heldConnectorPreparationStream) Close() error {
 }
 
 func TestConnectorPreparationCannotPublishAfterSetupCancellation(t *testing.T) {
+	synctest.Test(t, testConnectorPreparationSetupCancellation)
+}
+
+func testConnectorPreparationSetupCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	b, p, verification, opening, _ := connectorPeerFixture(t, "127.0.0.1:1")
-	client, server := connectorInnerPair(t, ctx, verification)
+	client, server := connectorInnerPairOn(t, ctx, verification, tunnel.ConnectorQUICConfig(), transporttest.Packets(t, 2))
 	served := make(chan error, 1)
 	go func() { served <- serveConnectorInner(ctx, p, server) }()
 	connectorControl(t, ctx, client, p)

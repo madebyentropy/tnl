@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -333,10 +334,10 @@ func TestConnectorPairRenewalPreservesExpiredCallCause(t *testing.T) {
 
 func TestConnectorRenewalReplyAfterCallTimeoutRetainsApplication(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
 			var renewals atomic.Int32
 			retried := make(chan struct{})
-			f := newConfiguredConnectorFixture(t, transport, "", func(f *connectorFixture, config *Config) {
+			f := newSimulatedConnectorFixture(t, transport, func(f *connectorFixture, config *Config) {
 				config.Control = renewalControl{Control: f, renew: func(ctx context.Context, service string, body controlv1.ConnectorPeerPairRequest) (controlv1.ConnectorPeerPairRenewal, error) {
 					reply, err := f.RenewConnectorPeerPair(ctx, service, body)
 					switch renewals.Add(1) {

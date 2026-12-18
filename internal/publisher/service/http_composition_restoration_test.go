@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/publisher/httpaccess"
@@ -185,6 +186,10 @@ func TestServiceHTTPCompositionMisdirectedHTTP2RetryKeepsConnection(t *testing.T
 }
 
 func TestServiceHTTPAdmissionSurvivesCanceledFirstRequestPastSetupDeadline(t *testing.T) {
+	synctest.Test(t, testCanceledFirstRequestPastDeadline)
+}
+
+func testCanceledFirstRequestPastDeadline(t *testing.T) {
 	f := newPendingHTTPFixture(t, 1, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))

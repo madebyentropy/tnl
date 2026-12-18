@@ -202,6 +202,10 @@ func directRead(t *testing.T, e *Endpoint, want string) {
 }
 
 func TestPeerDirectUpgradeAndFallback(t *testing.T) {
+	synctest.Test(t, testDirectUpgradeAndFallback)
+}
+
+func testDirectUpgradeAndFallback(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	ends := directEndpoints(t, ctx)

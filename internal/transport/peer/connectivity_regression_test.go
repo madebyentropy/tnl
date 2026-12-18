@@ -8,12 +8,17 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 func TestConnectorConnectivityRegressionSignalResetKeepsReaderAndApplication(t *testing.T) {
+	synctest.Test(t, testSignalReset)
+}
+
+func testSignalReset(t *testing.T) {
 	f := newConnectivityFixture(t)
 	exchange := f.exchange(t)
 	exchange()
@@ -77,6 +82,10 @@ func (c *connectivityRegressionReadContext) AfterFunc(f func()) func() bool {
 }
 
 func TestConnectorConnectivityRegressionReadCancellationRetainsApplication(t *testing.T) {
+	synctest.Test(t, testSignalReadCancellation)
+}
+
+func testSignalReadCancellation(t *testing.T) {
 	f := newConnectivityFixture(t)
 	exchange := f.exchange(t)
 	exchange()
@@ -140,6 +149,10 @@ func TestConnectorConnectivityRegressionReadCancellationRetainsApplication(t *te
 }
 
 func TestConnectorConnectivityRegressionSelectiveSTUNLossFallsBackAndRecovers(t *testing.T) {
+	synctest.Test(t, testSelectiveSTUNLoss)
+}
+
+func testSelectiveSTUNLoss(t *testing.T) {
 	f := newConnectivityFixture(t)
 	exchange := f.exchange(t)
 	exchange()

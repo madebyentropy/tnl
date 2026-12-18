@@ -18,8 +18,8 @@ import (
 
 func TestConnectorInterruptedRenewalReconnectsWithoutReplacingApplication(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
-			f := newConnectorFixture(t, transport)
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
+			f := newSimulatedConnectorFixture(t, transport, nil)
 			setup, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			p, err := prepareConnectorConnection(t.Context(), setup, f.config, f.device)
 			stop()
@@ -94,10 +94,8 @@ func TestConnectorInterruptedRenewalReconnectsWithoutReplacingApplication(t *tes
 
 func TestConnectorReconnectRetainsInnerSessionAndApplication(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
-			f := newConfiguredConnectorFixture(t, transport, "", func(_ *connectorFixture, config *Config) {
-				config.Connectivity.DisableDirect = true
-			})
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
+			f := newSimulatedConnectorFixture(t, transport, nil)
 			setup, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			p, err := prepareConnectorConnection(t.Context(), setup, f.config, f.device)
 			stop()
@@ -166,10 +164,10 @@ func TestConnectorReconnectRetainsInnerSessionAndApplication(t *testing.T) {
 
 func TestConnectorReconnectRetainsOperationAcrossLostHelloAndActivationReplies(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
 			target := newConnectorReconnectTarget(t)
-			f := newConfiguredConnectorFixture(t, transport, target.address, func(_ *connectorFixture, config *Config) {
-				config.Connectivity.DisableDirect = true
+			f := newSimulatedConnectorFixture(t, transport, func(f *connectorFixture, _ *Config) {
+				f.targetListener = target.listener
 			})
 			setup, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			p, err := prepareConnectorConnection(t.Context(), setup, f.config, f.device)

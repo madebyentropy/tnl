@@ -12,8 +12,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
@@ -376,19 +378,24 @@ func (c *socketTestPacket) Close() error {
 }
 
 func TestSocketICEConsentLossReportsFailureBeforeQUICIdle(t *testing.T) {
+	synctest.Test(t, testSocketICEConsentLoss)
+}
+
+func testSocketICEConsentLoss(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapped := &socketTestPacket{PacketConn: packet}
+	packets := transporttest.Packets(t, 2)
+	wrapped := &socketTestPacket{PacketConn: packets[0]}
 	left, err := ListenSocketPacket(ctx, wrapped)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer left.Close()
-	right := socketFixture(t, ctx, "127.0.0.1:0")
+	right, err := ListenSocketPacket(ctx, packets[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer right.Close()
 	a, ac := gatherSocketAgent(t, ctx, left, nil, true, nil)
 	b, bc := gatherSocketAgent(t, ctx, right, nil, true, nil)
 	states := make(chan ice.ConnectionState, 16)

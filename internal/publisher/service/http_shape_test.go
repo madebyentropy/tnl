@@ -144,17 +144,19 @@ func TestServiceHTTPShapeRejectsConnectAndAbsoluteTargetsBeforeAdmission(t *test
 				trust.ServerName, trust.NextProtos = "preview.example.test", []string{"http/1.1"}
 				connection := tls.Client(raw, trust)
 				if _, err := fmt.Fprintf(connection, "%s\r\nHost: preview.example.test\r\n%s: %s\r\n\r\n", line, httpaccess.VisitorTokenHeader, token.Reveal()); err != nil {
-					_ = connection.Close()
+					_ = raw.Close()
 					t.Fatal(err)
 				}
 				response, err := http.ReadResponse(bufio.NewReader(connection), nil)
 				if err != nil {
-					_ = connection.Close()
+					_ = raw.Close()
 					t.Fatal(err)
 				}
 				_, _ = io.Copy(io.Discard, response.Body)
 				_ = response.Body.Close()
-				_ = connection.Close()
+				// the response is complete. avoid simultaneous TLS close_notify
+				// writes on the unbuffered pipe.
+				_ = raw.Close()
 				if response.StatusCode != http.StatusBadRequest || response.Header.Get("Tnl-Error-Code") != "TNL_REQUEST_REJECTED" {
 					t.Fatal("HTTP/1 malformed target bypassed the shared shape gate", line, response.Status, response.Header)
 				}

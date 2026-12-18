@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 )
 
 type deadlineBackend struct {
@@ -27,8 +30,8 @@ func TestConnectionOwnerRenewalUsesOriginalDeadline(t *testing.T) {
 		if late {
 			name = "late"
 		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		transporttest.RunSimulated(t, name, func(t *testing.T) {
+			listener := transporttest.Listen(12001)
 			scope := fixtureScope(t)
 			directory, err := NewDirectory(scope.Directory)
 			if err != nil {
@@ -69,7 +72,8 @@ func TestConnectionOwnerRenewalUsesOriginalDeadline(t *testing.T) {
 			stopped := make(chan struct{})
 			go func() {
 				defer close(stopped)
-				done <- Serve(life, scope, directory, "/test/tnl", OwnerConfig{Backend: b, Done: b.failed}, writer)
+				done <- serveOwner(life, scope, directory, "/test/tnl", OwnerConfig{Backend: b, Done: b.failed}, writer,
+					func(string, string) (net.Listener, error) { return listener, nil })
 			}()
 			t.Cleanup(func() {
 				cancel()
@@ -109,7 +113,7 @@ func TestConnectionOwnerRenewalUsesOriginalDeadline(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: time.Second}
+				client := &http.Client{Transport: &http.Transport{DialContext: listener.DialContext, DisableKeepAlives: true}, Timeout: time.Second}
 				defer client.CloseIdleConnections()
 				for _, operation := range []string{"status", "connect"} {
 					req, err := http.NewRequestWithContext(life, http.MethodPost, handle.URL+"/v1/connections/"+operation, bytes.NewReader(request))

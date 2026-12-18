@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/failure"
@@ -817,6 +818,10 @@ func TestServiceHTTPPendingSourceChargeSurvivesBlockedCleanupAndRelayReplacement
 }
 
 func TestServiceHTTPPendingDeadlineDoesNotRestartAfterMetadataTLSOrHeaders(t *testing.T) {
+	synctest.Test(t, testPendingHTTPDeadline)
+}
+
+func testPendingHTTPDeadline(t *testing.T) {
 	f := newPendingHTTPFixture(t, 1, http.NotFoundHandler())
 	started := time.Now()
 	v := f.mustOpen(t, 0, pendingHTTPSource(0))

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -56,9 +57,9 @@ func TestConnectorObservationProducerPinsInstalledLegAndKeepsOldPeer(t *testing.
 
 func TestConnectorObservationOverlapsLegRenewal(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
 			observations := make(chan tunnelv1.NetworkPathObservation, 32)
-			f := newConfiguredConnectorFixture(t, transport, "", func(f *connectorFixture, _ *Config) {
+			f := newSimulatedConnectorFixture(t, transport, func(f *connectorFixture, _ *Config) {
 				f.observe = func(ctx context.Context, o tunnelv1.NetworkPathObservation) {
 					select {
 					case observations <- o:
@@ -98,22 +99,12 @@ func TestConnectorObservationOverlapsLegRenewal(t *testing.T) {
 			}
 			before := nextObservation()
 			for _, extend := range []bool{true, false} {
-				p.mu.Lock()
-				oldReceipt, oldUntil := leg.receipt, leg.until
-				p.mu.Unlock()
 				gate := &fixtureTLSGate{entered: make(chan struct{}), release: make(chan struct{})}
 				release := sync.OnceFunc(func() { close(gate.release) })
 				defer release()
 				f.mu.Lock()
 				remote := f.peers[pair.PairId]
 				remote.renewalGate[0] = gate
-				if !extend {
-					// a fresh observation with the same remote expiry must not
-					// slide the local deadline forward after reply transit.
-					receipt := oldReceipt
-					receipt.ObservedAt = time.Now()
-					remote.renewalReceipt[0] = &receipt
-				}
 				f.mu.Unlock()
 				p.mu.Lock()
 				p.notifyLocked()
@@ -123,6 +114,11 @@ func TestConnectorObservationOverlapsLegRenewal(t *testing.T) {
 				case <-budget.Done():
 					t.Fatal("renewal never reached its reply barrier", context.Cause(p.ctx))
 				}
+				// an earlier periodic reply can still be in flight when the gate
+				// is installed. take the baseline once this renewal is held.
+				p.mu.Lock()
+				oldReceipt, oldUntil := leg.receipt, leg.until
+				p.mu.Unlock()
 				during := nextObservation()
 				if during.Number <= before.Number {
 					t.Fatal("background producer did not advance during renewal")
@@ -132,6 +128,15 @@ func TestConnectorObservationOverlapsLegRenewal(t *testing.T) {
 				p.mu.Unlock()
 				if !unchanged {
 					t.Fatal("in-flight renewal changed its receipt or deadline")
+				}
+				if !extend {
+					// a fresh observation with the same remote expiry must not
+					// slide the local deadline forward after reply transit.
+					receipt := oldReceipt
+					receipt.ObservedAt = time.Now()
+					f.mu.Lock()
+					remote.renewalReceipt[0] = &receipt
+					f.mu.Unlock()
 				}
 				release()
 				ticker := time.NewTicker(time.Millisecond)

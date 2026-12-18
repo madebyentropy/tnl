@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -65,7 +66,7 @@ func TestConnectorCanceledLegDialRetainsIndependentFailures(t *testing.T) {
 
 func TestConnectorPairDenialKeepsEnteredLegRenewalsUntilReply(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
 			var gates [2]*fixtureTLSGate
 			for slot := range gates {
 				gates[slot] = &fixtureTLSGate{entered: make(chan struct{}), release: make(chan struct{})}
@@ -80,7 +81,7 @@ func TestConnectorPairDenialKeepsEnteredLegRenewalsUntilReply(t *testing.T) {
 			cleanup := errors.New("independent control cleanup failure")
 			deniedEntered := make(chan struct{})
 			var pairID string
-			f := newConfiguredConnectorFixture(t, transport, "", func(f *connectorFixture, config *Config) {
+			f := newSimulatedConnectorFixture(t, transport, func(f *connectorFixture, config *Config) {
 				control, err := NewControlWithConfig(ControlConfig{
 					Signer: f.ConnectorSigner, Resolve: f.ResolveService,
 					Pair: func(ctx context.Context, service string, body controlv1.ConnectorPeerPairRequest) (controlv1.ConnectorPeerPair, error) {
@@ -122,14 +123,14 @@ func TestConnectorPairDenialKeepsEnteredLegRenewalsUntilReply(t *testing.T) {
 			f.denied.Store(true)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
+			until, _ := ctx.Deadline()
+			if err := local.SetReadDeadline(until); err != nil {
+				t.Fatal(err)
+			}
 			select {
 			case <-deniedEntered:
 			case <-ctx.Done():
 				t.Fatal("authority denial did not overlap both real entered leg renewals")
-			}
-			until, _ := ctx.Deadline()
-			if err := local.SetReadDeadline(until); err != nil {
-				t.Fatal(err)
 			}
 			if _, err := local.Read(make([]byte, 1)); err == nil {
 				t.Fatal("authority denial retained the local application")

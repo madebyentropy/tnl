@@ -174,23 +174,11 @@ func TestConfiguredServiceRunRetryLeavesLiveRegistrationShutdownUnstarted(t *tes
 	if first.number != 1 || second.number != 2 || first.shutdown != second.shutdown || f.Runs.Load() != 2 {
 		t.Fatal("fixture did not retire one failed run and serve its replacement", first.number, second.number, f.Runs.Load())
 	}
-	// keep the SDK lease live beyond the first attempt's natural shutdown cap.
-	renew := time.NewTicker(time.Second)
-	defer renew.Stop()
-	bound := time.NewTimer(11 * time.Second)
-	defer bound.Stop()
-wait:
-	for {
-		select {
-		case <-second.shutdown.Done():
-			t.Fatal("ordinary run retirement expired the live registration's terminal fence", context.Cause(second.shutdown))
-		case <-renew.C:
-			if err := a.manager.RenewTarget(registration.RegistrationID, registration.Owner, registration.Target); err != nil {
-				t.Fatal(err)
-			}
-		case <-bound.C:
-			break wait
-		}
+	if err := a.manager.RenewTarget(registration.RegistrationID, registration.Owner, registration.Target); err != nil {
+		t.Fatal(err)
+	}
+	if err := context.Cause(second.shutdown); err != nil {
+		t.Fatal("ordinary run retirement expired the live registration's terminal fence", err)
 	}
 	snapshot, err := a.workers.Check(t.Context(), []string{"web"})
 	if err != nil || len(snapshot.Services) != 1 || !snapshot.Services[0].Registered || !snapshot.Services[0].Routable || !snapshot.Services[0].Ready {
@@ -198,6 +186,12 @@ wait:
 	}
 	if a.manager.Sweep(a.manager.Alive) {
 		t.Fatal("a readiness write asked the live app owner to exit")
+	}
+	// the first stop pins a ten-second cap. starting shutdown now must
+	// yield the full budget, even after the failed run and its replacement.
+	earliest := time.Now().Add(10 * time.Second)
+	if until := a.manager.PublicationShutdownDeadline(registration.RegistrationID); until.Before(earliest) {
+		t.Fatal("retry started the registration's shutdown budget early", until, earliest)
 	}
 	if err := a.manager.UnregisterTarget(registration.RegistrationID, registration.Owner, registration.Target); err != nil {
 		t.Fatal("terminal shutdown failed after the healthy retry", err)

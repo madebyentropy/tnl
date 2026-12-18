@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/client/project/meta"
@@ -23,6 +23,8 @@ import (
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
 	"github.com/madebyentropy/tnl/internal/connector/workload"
 	"github.com/madebyentropy/tnl/internal/security/workloadproof"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
+	"github.com/madebyentropy/tnl/internal/testutil/visitorfixture"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -42,7 +44,7 @@ func newIdentityRefreshFixture(t *testing.T) *identityRefreshFixture {
 	current := authorityv1.WorkloadSession{Id: id, Credential: "wlc_" + strings.Repeat("x", 43), TeamId: "tm_" + strings.Repeat("t", 22), ProjectKey: "project", Workload: "job", Provider: controlv1.WorkloadOIDC, Binding: strings.Repeat("a", 64), Subject: controlv1.VisitorSubject{Kind: "workload_session", WorkloadSessionId: &id}, ServiceIds: []string{}, ExpiresAt: new(now.Add(time.Minute)), IdentityExpiresAt: now.Add(2 * time.Second), LeaseExpiresAt: now.Add(2 * time.Second), RenewAfter: now.Add(30 * time.Second)}
 	var mu sync.Mutex
 	var public ed25519.PublicKey
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := transporttest.HTTPS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -93,9 +95,8 @@ func newIdentityRefreshFixture(t *testing.T) *identityRefreshFixture {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(current)
-	}))
-	t.Cleanup(server.Close)
-	client, err := workload.New(server.URL, server.Client())
+	}), visitorfixture.Certificate(t, "control.example"))
+	client, err := workload.New("https://control.example", server)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +125,10 @@ func (f *identityRefreshFixture) start(acquire func(context.Context) (string, er
 }
 
 func TestConnectionBackgroundRefreshRereadsRotatingFile(t *testing.T) {
+	synctest.Test(t, testRotatingFileRefresh)
+}
+
+func testRotatingFileRefresh(t *testing.T) {
 	f := newIdentityRefreshFixture(t)
 	file := filepath.Join(t.TempDir(), "current.jwt")
 	if err := os.WriteFile(file, []byte("initial.private.jwt"), 0600); err != nil {
@@ -169,7 +174,7 @@ func TestConnectionBackgroundRefreshRereadsRotatingFile(t *testing.T) {
 
 func TestConnectionBackgroundRefreshFailureNeverReplacesIdentity(t *testing.T) {
 	for _, source := range []string{"missing", "wrong identity", "unchanged"} {
-		t.Run(source, func(t *testing.T) {
+		transporttest.RunSimulated(t, source, func(t *testing.T) {
 			f := newIdentityRefreshFixture(t)
 			f.start(func(context.Context) (string, error) {
 				switch source {
@@ -200,6 +205,10 @@ func TestConnectionBackgroundRefreshFailureNeverReplacesIdentity(t *testing.T) {
 }
 
 func TestConnectionBackgroundRefreshCancellationJoinsAcquisition(t *testing.T) {
+	synctest.Test(t, testRefreshCancellation)
+}
+
+func testRefreshCancellation(t *testing.T) {
 	f := newIdentityRefreshFixture(t)
 	entered, stopped := make(chan struct{}), make(chan struct{})
 	f.start(func(ctx context.Context) (string, error) {

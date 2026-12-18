@@ -121,23 +121,28 @@ func (r *CertificateCache) Lock(ctx context.Context) (io.Closer, error) {
 }
 
 func (r *CertificateCache) read(ctx context.Context) (certificateFile, error) {
+	return r.readWithInventory(ctx, new(planInventory))
+}
+
+// a bulk restore checks every record against the same validated checkpoint.
+// never retain this index across calls: an intervening write can add a plan.
+type planInventory map[string]bool
+
+func (r *CertificateCache) readWithInventory(ctx context.Context, inventory *planInventory) (certificateFile, error) {
 	var value certificateFile
 	data, found, err := r.files.Read(ctx, certificateFilename(r.planJSON), maxCertificateFileBytes)
 	defer clear(data)
 	if err != nil {
 		return value, err
 	}
-	plans, err := r.checkpoints(ctx)
-	if err != nil {
-		return value, err
-	}
-	checkpointed := false
-	for _, plan := range plans {
-		if certificateidentity.SamePlan(plan, r.plan) {
-			checkpointed = true
+	if *inventory == nil {
+		_, index, err := r.checkpoints(ctx)
+		if err != nil {
+			return value, err
 		}
+		*inventory = index
 	}
-	if found != checkpointed {
+	if found != (*inventory)[r.planJSON] {
 		return value, identityFileError(ErrPublisherStateConflict)
 	}
 	if !found {
@@ -427,6 +432,7 @@ func validateStoredCertificate(material *storedCertificate, plan controlv1.Certi
 func MaterialExists(ctx context.Context, files Storage, scope Scope, entries []string) (bool, error) {
 	foundAny := false
 	plans := map[string]bool{}
+	var inventory planInventory
 	for _, entry := range entries {
 		if entry == "certificate-plans-v1.json" {
 			continue
@@ -453,7 +459,7 @@ func MaterialExists(ctx context.Context, files Storage, scope Scope, entries []s
 		if entry != certificateFilename(cache.planJSON) {
 			return false, identityFileError(ErrPublisherStateConflict)
 		}
-		checked, err := cache.read(ctx)
+		checked, err := cache.readWithInventory(ctx, &inventory)
 		found := checked.Pending != nil || checked.Current != nil
 		checked.destroy()
 		if err != nil {
@@ -464,8 +470,10 @@ func MaterialExists(ctx context.Context, files Storage, scope Scope, entries []s
 			plans[cache.planJSON] = true
 		}
 	}
+	// check again after scanning: a concurrent append must not make an
+	// incomplete host listing look like a complete restore.
 	probe := &CertificateCache{server: scope.ControlURL, files: files, teamID: scope.TeamID, publisherIdentityID: scope.PublisherIdentityID}
-	checkpoint, err := probe.checkpoints(ctx)
+	checkpoint, _, err := probe.checkpoints(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -487,6 +495,7 @@ func RequirePlans(ctx context.Context, files Storage, scope Scope, plans []contr
 	if len(plans) == 0 {
 		return identityFileError(ErrPublisherStateConflict)
 	}
+	var inventory planInventory
 	for _, plan := range plans {
 		if err := ctx.Err(); err != nil {
 			return context.Cause(ctx)
@@ -495,7 +504,7 @@ func RequirePlans(ctx context.Context, files Storage, scope Scope, plans []contr
 		if err != nil {
 			return err
 		}
-		value, err := cache.read(ctx)
+		value, err := cache.readWithInventory(ctx, &inventory)
 		found := value.Pending != nil || value.Current != nil
 		value.destroy()
 		if err != nil {
@@ -518,37 +527,35 @@ type certificateCheckpoints struct {
 
 const maxCheckpointBytes = 16 << 20
 
-func (r *CertificateCache) checkpoints(ctx context.Context) ([]controlv1.CertificatePlan, error) {
+func (r *CertificateCache) checkpoints(ctx context.Context) ([]controlv1.CertificatePlan, planInventory, error) {
 	data, found, err := r.files.Read(ctx, "certificate-plans-v1.json", maxCheckpointBytes)
 	if err != nil || !found {
-		return nil, err
+		return nil, nil, err
 	}
 	var checkpoint certificateCheckpoints
 	if json.Unmarshal(data, &checkpoint, json.RejectUnknownMembers(true)) != nil || checkpoint.Version != 1 || checkpoint.Server != r.server || checkpoint.Team != r.teamID || checkpoint.Publisher != r.publisherIdentityID || len(checkpoint.Plans) == 0 {
-		return nil, identityFileError(ErrPublisherStateConflict)
+		return nil, nil, identityFileError(ErrPublisherStateConflict)
 	}
-	seen := map[string]bool{}
+	seen := make(planInventory, len(checkpoint.Plans))
 	for _, plan := range checkpoint.Plans {
 		canonical, err := certificateidentity.CanonicalPlan(plan)
 		encoded, _ := json.Marshal(canonical)
 		if err != nil || !certificateidentity.SamePlan(canonical, plan) || seen[string(encoded)] {
-			return nil, identityFileError(ErrPublisherStateConflict)
+			return nil, nil, identityFileError(ErrPublisherStateConflict)
 		}
 		seen[string(encoded)] = true
 	}
-	return checkpoint.Plans, nil
+	return checkpoint.Plans, seen, nil
 }
 
 // checkpoint runs under certificate-plans.lock after the key/CSR file is synced.
 func (r *CertificateCache) checkpoint(ctx context.Context) error {
-	plans, err := r.checkpoints(ctx)
+	plans, index, err := r.checkpoints(ctx)
 	if err != nil {
 		return err
 	}
-	for _, plan := range plans {
-		if certificateidentity.SamePlan(plan, r.plan) {
-			return r.files.Sync(ctx, "certificate-plans-v1.json")
-		}
+	if index[r.planJSON] {
+		return r.files.Sync(ctx, "certificate-plans-v1.json")
 	}
 	plans = append(plans, r.plan)
 	data, err := json.Marshal(certificateCheckpoints{Version: 1, Server: r.server, Team: r.teamID, Publisher: r.publisherIdentityID, Plans: plans})

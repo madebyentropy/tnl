@@ -17,11 +17,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
@@ -40,11 +42,15 @@ func TestServiceRunUnauthenticatedHeartbeatClosesActiveHTTPVisitor(t *testing.T)
 }
 
 func TestServiceRunCertificateExpirationClosesActiveHTTPVisitor(t *testing.T) {
-	assertActiveHTTPFailure(t, activeHTTPFailureOptions{expire: true})
+	synctest.Test(t, func(t *testing.T) {
+		assertActiveHTTPFailure(t, activeHTTPFailureOptions{expire: true, simulated: true})
+	})
 }
 
 func TestServiceRunCertificateExpirationInterruptsActiveHTTPDrain(t *testing.T) {
-	assertActiveHTTPFailure(t, activeHTTPFailureOptions{expire: true, drain: true})
+	synctest.Test(t, func(t *testing.T) {
+		assertActiveHTTPFailure(t, activeHTTPFailureOptions{expire: true, drain: true, simulated: true})
+	})
 }
 
 func TestServiceRunActiveHTTPFailureKeepsIndependentFailuresDuringCancellation(t *testing.T) {
@@ -84,6 +90,7 @@ type activeHTTPFailureOptions struct {
 	slotCleanup, runCleanup error
 	observe                 func(RunStatus)
 	quic                    bool
+	simulated               bool
 }
 
 func assertActiveHTTPFailure(t *testing.T, options activeHTTPFailureOptions) {
@@ -232,7 +239,7 @@ func newActiveHTTPFailureFixture(t *testing.T, options activeHTTPFailureOptions)
 	}
 	release := make(chan struct{})
 	f.unblock = sync.OnceFunc(func() { close(release) })
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.appCalls.Add(1) != 1 {
 			t.Error("terminal lifecycle replayed the target request")
 			return
@@ -244,8 +251,7 @@ func newActiveHTTPFailureFixture(t *testing.T, options activeHTTPFailureOptions)
 			_, _ = io.WriteString(w, f.body)
 		case <-r.Context().Done():
 		}
-	}))
-	t.Cleanup(func() { f.unblock(); upstream.Close() })
+	})
 	cfg, base := lifecycleFixture(t)
 	approved, err := base.GetPublisherService(ctx, cfg.ServiceID, "")
 	if err != nil {
@@ -275,7 +281,17 @@ func newActiveHTTPFailureFixture(t *testing.T, options activeHTTPFailureOptions)
 		}
 		return certificate, err
 	}
-	cfg.Control, cfg.Target, cfg.Metadata.Protocol = control, upstream.Listener.Addr().String(), controlv1.ServiceProtocolHTTP
+	cfg.Control, cfg.Metadata.Protocol = control, controlv1.ServiceProtocolHTTP
+	if options.simulated {
+		// keep certificate and drain timers on the same clock as the
+		// application. the heartbeat and ordinary drain cases use real TCP.
+		cfg.Target, cfg.Handler = "", handler
+		t.Cleanup(f.unblock)
+	} else {
+		upstream := httptest.NewServer(handler)
+		t.Cleanup(func() { f.unblock(); upstream.Close() })
+		cfg.Target = upstream.Listener.Addr().String()
+	}
 	cfg.HeartbeatInterval, cfg.DrainTime = 20*time.Millisecond, 5*time.Second
 	cfg.Connectivity.DisableDirect = true
 	// only the dial location and failure injection are test-owned. Publish owns
@@ -288,6 +304,7 @@ func newActiveHTTPFailureFixture(t *testing.T, options activeHTTPFailureOptions)
 		cfg.RelayQUIC = muxsession.DisabledConnector{}
 	}
 	var listeners [2]io.Closer
+	var relays transporttest.Listeners
 	var accept [2]func() (muxsession.Session, error)
 	for slot := range 2 {
 		var address string
@@ -299,9 +316,16 @@ func newActiveHTTPFailureFixture(t *testing.T, options activeHTTPFailureOptions)
 			listeners[slot], address = listener, listener.Addr().String()
 			accept[slot] = func() (muxsession.Session, error) { return listener.Accept(f.ctx) }
 		} else {
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
+			var listener net.Listener
+			if options.simulated {
+				relay := transporttest.Listen(12000 + slot)
+				relays = append(relays, relay)
+				listener = relay
+			} else {
+				listener, err = net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			listeners[slot], address = listener, listener.Addr().String()
 			accept[slot] = func() (muxsession.Session, error) {
@@ -322,6 +346,9 @@ func newActiveHTTPFailureFixture(t *testing.T, options activeHTTPFailureOptions)
 		base.setup.PublisherConnections[slot].TlsServerName = "relay.test"
 		f.relayReady[slot] = make(chan struct{})
 		f.relayJoined[slot] = make(chan struct{})
+	}
+	if len(relays) != 0 {
+		cfg.RelayWebSocket = muxsession.WebSocketConnector{TLSConfig: roots, Config: muxsession.WebSocketConfig{Dialer: relays, DisableProxy: true}}
 	}
 	type connected struct {
 		slot    uint8

@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -40,8 +41,12 @@ func (c *heldRebindControl) RenewConnectorPeerPair(ctx context.Context, service 
 }
 
 func TestConnectorAssignmentConflictRetainsApplicationWhileControlPreparesRebinding(t *testing.T) {
+	synctest.Test(t, testAssignmentConflict)
+}
+
+func testAssignmentConflict(t *testing.T) {
 	entered := make(chan struct{})
-	f := newConfiguredConnectorFixture(t, "wss", "", func(f *connectorFixture, config *Config) {
+	f := newSimulatedConnectorFixture(t, "wss", func(f *connectorFixture, config *Config) {
 		f.drainRejections = true
 		config.Control = &heldRebindControl{Control: f, fixture: f, entered: entered}
 	})

@@ -269,8 +269,9 @@ jobs:
           go-cache: build
           pnpm: true
 
-      - name: Run tests
-        run: task go:test
+      - name: Run Go tests
+        # keep Linux on one runner and start the longest packages first.
+        run: task go:test:shard SHARD=1/1
 
   go-linux:
     name: Go (Linux)
@@ -359,13 +360,13 @@ jobs:
           jq --exit-status 'all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
 
   go-race-tests:
-    name: Go race (${{ matrix.partition }})
+    name: Go race (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.partition == 'rest' && 15 || 10 }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        partition: [service, rest]
+        shard: [1/3, 2/3, 3/3]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -375,16 +376,17 @@ jobs:
       - name: Set up tools
         uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
         with:
+          tools: go node task
           go-cache: race
-          save-cache: ${{ matrix.partition == 'rest' }}
+          save-cache: ${{ matrix.shard == '1/3' }}
 
       - name: Run race tests
         env:
-          PARTITION: ${{ matrix.partition }}
-        run: task "go:test:race:$PARTITION"
+          SHARD: ${{ matrix.shard }}
+        run: task go:test:race:shard SHARD="$SHARD"
 
       - name: Prune Go build cache before saving
-        if: matrix.partition == 'rest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.shard == '1/3' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/prune-go-cache # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
 
   go-race:
@@ -395,7 +397,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Verify race partitions passed
+      - name: Verify race shards passed
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |

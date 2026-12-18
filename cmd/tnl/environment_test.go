@@ -1,14 +1,33 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/madebyentropy/tnl/internal/client/background"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/failure"
 )
 
 func TestMain(m *testing.M) {
+	// --bg re-execs os.Executable(), which here is the test binary. answer
+	// the dispatch test's bootstrap instead of starting the test suite again.
+	if slices.Equal(os.Args[1:], []string{"runtime", "job"}) {
+		err := background.RunChild(context.Background(), func(_ context.Context, spec background.Bootstrap) error {
+			if spec.Kind != background.KindPublish {
+				return errors.New("unexpected background job")
+			}
+			return failure.Wrap("publish fixture", failure.PublisherSelectionInvalid, errors.New("rejected by child"))
+		})
+		if reason, ok := failure.ReasonOf(err); !ok || reason != failure.PublisherSelectionInvalid {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	// routine tests must not read or create credentials in the user's Keychain.
 	clientstate.UseMemoryKeychainForTesting()
 	// CLI tests opt into each setting explicitly.

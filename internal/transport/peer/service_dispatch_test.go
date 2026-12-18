@@ -5,24 +5,26 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 func TestPeerServiceDispatcherOnAuthenticatedWebSocket(t *testing.T) {
+	synctest.Test(t, testServiceWebSocketDispatcher)
+}
+
+func testServiceWebSocketDispatcher(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	serverTLS, clientTLS := peerTLS(t)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	listener := transporttest.Listen(12001)
 	defer listener.Close()
 	accepted := make(chan muxsession.Session, 1)
 	go func() {
@@ -34,7 +36,8 @@ func TestPeerServiceDispatcherOnAuthenticatedWebSocket(t *testing.T) {
 		s, _ := muxsession.AcceptWebSocket(ctx, conn, serverTLS, muxsession.WebSocketConfig{})
 		accepted <- s
 	}()
-	client, err := (muxsession.WebSocketConnector{TLSConfig: clientTLS}).Connect(ctx, muxsession.Endpoint{Address: listener.Addr().String(), ServerName: "peer.test"})
+	connector := muxsession.WebSocketConnector{TLSConfig: clientTLS, Config: muxsession.WebSocketConfig{Dialer: listener, DisableProxy: true}}
+	client, err := connector.Connect(ctx, muxsession.Endpoint{Address: listener.Addr().String(), ServerName: "peer.test"})
 	if err != nil {
 		t.Fatal(err)
 	}

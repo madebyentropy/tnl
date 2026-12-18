@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -59,8 +60,8 @@ func TestConnectorPairRenewalPreservesContextAtResponseValidation(t *testing.T) 
 
 func TestConnectorRefreshLateResponseRetainsAuthorityAndApplication(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
-			f := newConnectorFixture(t, transport)
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
+			f := newSimulatedConnectorFixture(t, transport, nil)
 			var calls atomic.Int64
 			second, release := make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(release) })

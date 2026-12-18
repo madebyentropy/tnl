@@ -140,6 +140,65 @@ func TestPeerFragmentsStayWithTheirFixedCarrier(t *testing.T) {
 	}
 }
 
+func TestPeerFragmentStorageFollowsPacketThroughRingReuse(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	e := &Endpoint{ctx: ctx, cancel: cancel, input: testInput(2), binding: testBinding(1), bindingActive: true}
+	defer e.Close()
+	p := new(path)
+	e.paths[RelayA] = p
+	send := func(seq uint64, piece uint8, value byte) {
+		data := bytes.Repeat([]byte{value}, tunnelv1.MaxPeerPacketBytes)
+		switch piece {
+		case 0:
+			data = data[:tunnelv1.PeerFragmentBytes]
+		case 1:
+			data = data[tunnelv1.PeerFragmentBytes:]
+		default:
+			piece = 0 // whole packet
+		}
+		e.assemble(p, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, BindingGeneration: 1,
+			Sequence: seq, Fragment: piece, Total: tunnelv1.MaxPeerPacketBytes, Payload: data}, carrierRevision{})
+		clear(data)
+	}
+	const first = 1
+	slot := &p.fragments[first]
+	send(first, 1, 7)
+	held := slot.data
+	send(first, 0, 7)
+	if held == nil || slot.data != nil || e.input.Depth() != 1 {
+		t.Fatal("completed packet still owned by the ring")
+	}
+	send(first+reassemblySlots, 0, 8)
+	send(first+2*reassemblySlots, 1, 9)
+	if e.input.Depth() != 1 || slot.data == nil || slot.data == held {
+		t.Fatal("new tail reused queued bytes or completed with an old head")
+	}
+	send(first+2*reassemblySlots, 0, 9)
+	if e.input.Depth() != 2 {
+		t.Fatal("missing second packet")
+	}
+	for i, value := range []byte{7, 9} {
+		got := e.popInput()
+		if i == 0 && got.buffer != held || cap(got.data) != len(got.data) ||
+			!bytes.Equal(got.data, bytes.Repeat([]byte{value}, tunnelv1.MaxPeerPacketBytes)) {
+			t.Fatal("ring reuse changed the queued packet", i)
+		}
+		got.release()
+	}
+	send(first+3*reassemblySlots, 1, 10)
+	send(first+3*reassemblySlots, 2, 11)
+	if slot.data != nil || e.input.Depth() != 1 {
+		t.Fatal("whole packet did not retire the pending tail")
+	}
+	send(first+4*reassemblySlots, 0, 12)
+	if slot.data == nil {
+		t.Fatal("missing incomplete packet at close")
+	}
+	if err := e.Close(); err != nil || slot.data != nil || e.input.Depth() != 0 {
+		t.Fatal("close retained incomplete or queued packet", err)
+	}
+}
+
 func TestPeerQueuedInputHonorsDeadlineAndClose(t *testing.T) {
 	for _, closing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "deadline", true: "close"}[closing], func(t *testing.T) {

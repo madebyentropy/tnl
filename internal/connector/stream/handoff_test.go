@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -37,8 +38,8 @@ func (c *handoffControl) RenewConnectorPeerPair(ctx context.Context, service str
 
 func TestHandoffWithoutReplacementKeepsAdmittedStream(t *testing.T) {
 	for _, name := range []string{"failed selection", "pinned publisher", "pinned display ID"} {
-		t.Run(name, func(t *testing.T) {
-			f := newConnectorFixture(t, "quic")
+		transporttest.RunSimulated(t, name, func(t *testing.T) {
+			f := newSimulatedConnectorFixture(t, "quic", nil)
 			ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
 			defer stop()
 			c := &handoffControl{Control: f, failure: errors.New("replacement unavailable")}

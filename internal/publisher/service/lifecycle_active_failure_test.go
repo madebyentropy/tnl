@@ -109,19 +109,21 @@ func TestServiceRunPlannedWithdrawalRenewsUntilLastResponse(t *testing.T) {
 }
 
 func TestServiceRunPlannedWithdrawalInterruptsAtCutoff(t *testing.T) {
-	withdraw := make(chan time.Time, 1)
-	f := newActiveHTTPFailureFixture(t, activeHTTPFailureOptions{withdraw: withdraw})
-	response := f.startVisitor()
-	until := time.Now().Add(500 * time.Millisecond)
-	withdraw <- until
-	activeHTTPFailureAwait(t, f.ctx, f.draining)
-	if err := activeHTTPFailureAwait(t, f.ctx, response); err == nil || time.Now().Before(until) {
-		t.Fatal("blocked response was not interrupted at the deadline", err)
-	}
-	if err := activeHTTPFailureAwait(t, f.ctx, f.published); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("forced withdrawal did not report the deadline", err)
-	}
-	f.assertJoined()
+	synctest.Test(t, func(t *testing.T) {
+		withdraw := make(chan time.Time, 1)
+		f := newActiveHTTPFailureFixture(t, activeHTTPFailureOptions{withdraw: withdraw, simulated: true})
+		response := f.startVisitor()
+		until := time.Now().Add(500 * time.Millisecond)
+		withdraw <- until
+		activeHTTPFailureAwait(t, f.ctx, f.draining)
+		if err := activeHTTPFailureAwait(t, f.ctx, response); err == nil || !time.Now().Equal(until) {
+			t.Fatal("blocked response was not interrupted at the deadline", err)
+		}
+		if err := activeHTTPFailureAwait(t, f.ctx, f.published); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("forced withdrawal did not report the deadline", err)
+		}
+		f.assertJoined()
+	})
 }
 
 func TestServiceRunRevocationInterruptsPlannedWithdrawal(t *testing.T) {

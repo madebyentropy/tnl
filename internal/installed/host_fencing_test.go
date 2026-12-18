@@ -1,28 +1,36 @@
 package installed
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/security/integrationproof"
 	"github.com/madebyentropy/tnl/internal/serverhttp"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
+	"github.com/madebyentropy/tnl/internal/testutil/visitorfixture"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 func TestInstalledHostRenewalConflictBlocksOnlyThatInstallation(t *testing.T) {
+	synctest.Test(t, testInstalledHostRenewalConflict)
+}
+
+func testInstalledHostRenewalConflict(t *testing.T) {
 	const first = "0123456789abcdefghijkl"
 	const second = "abcdefghijkl0123456789"
+	const officeLease = 4 * time.Second
 	var mu sync.Mutex
 	installations := map[string]string{}
 	keys := map[string][]string{}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	server := transporttest.HTTPS(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		origin := "https://" + req.Host
 		w.Header().Set("Content-Type", "application/json")
 		mu.Lock()
@@ -64,7 +72,7 @@ func TestInstalledHostRenewalConflictBlocksOnlyThatInstallation(t *testing.T) {
 			id, lifetime := second, time.Minute
 			keys[body.Reference] = append(keys[body.Reference], body.PublicKey)
 			if body.Reference == "setup_"+first {
-				id, lifetime = first, 4*time.Second
+				id, lifetime = first, officeLease
 				if len(keys[body.Reference]) > 1 {
 					serverhttp.WriteProblem(w, http.StatusConflict, "conflict", "registration replaced", "")
 					return
@@ -78,17 +86,16 @@ func TestInstalledHostRenewalConflictBlocksOnlyThatInstallation(t *testing.T) {
 			t.Error("unexpected request", req.URL.Path)
 			http.NotFound(w, req)
 		}
-	}))
-	defer server.Close()
+	}), visitorfixture.Certificate(t, "control.example.test"))
 	original := http.DefaultTransport
-	http.DefaultTransport = server.Client().Transport
+	http.DefaultTransport = server.Transport
 	defer func() { http.DefaultTransport = original }()
 	r := userRegistry(t)
 	root := filepath.Join(t.TempDir(), "hosts")
 	install := func(name, team string) Job {
 		t.Helper()
 		h := deployment.Host{Name: name, StateDir: root}
-		if _, err := h.Pair(t.Context(), server.URL, team, ""); err != nil {
+		if _, err := h.Pair(t.Context(), "https://control.example.test", team, ""); err != nil {
 			t.Fatal(err)
 		}
 		job, err := r.InstallHost(t.Context(), h, deployment.HostCertificates{}, false)
@@ -98,7 +105,8 @@ func TestInstalledHostRenewalConflictBlocksOnlyThatInstallation(t *testing.T) {
 		return job
 	}
 	office, store := install("office", "acme"), install("store", "other")
-	cancel, done := startEngine(t, Engine{Registry: r, PollInterval: 5 * time.Millisecond, RetryMin: 5 * time.Millisecond, RetryMax: 10 * time.Millisecond})
+	engine := Engine{Registry: r, PollInterval: 200 * time.Millisecond, RetryMin: 5 * time.Millisecond, RetryMax: 10 * time.Millisecond}
+	cancel, done := startEngine(t, engine)
 	defer joinEngine(t, cancel, done)
 	status := func(job Job) Status {
 		t.Helper()
@@ -108,16 +116,29 @@ func TestInstalledHostRenewalConflictBlocksOnlyThatInstallation(t *testing.T) {
 		}
 		return current.Status
 	}
-	await(t, func() bool { return status(office).State == JobReady && status(store).State == JobReady })
-	await(t, func() bool { return status(office).State == JobBlocked })
+	synctest.Wait()
+	if status(office).State != JobReady || status(store).State != JobReady {
+		t.Fatal("both installations must be ready before renewal")
+	}
+	synctest.Sleep(officeLease / 2)
+	if status(office).State != JobBlocked || status(store).State != JobReady {
+		t.Fatal("renewal conflict did not isolate the replaced installation")
+	}
 	if err := r.Stop(t.Context(), store.ID); err != nil {
 		t.Fatal(err)
 	}
-	await(t, func() bool { return status(store).State == JobStopped })
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	if err := r.WaitStopped(ctx, store.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Start(t.Context(), store.ID); err != nil {
 		t.Fatal(err)
 	}
-	await(t, func() bool { return status(store).State == JobReady })
+	synctest.Sleep(engine.PollInterval)
+	if s := status(store); s.State != JobReady {
+		t.Fatal("independent installation did not restart", s)
+	}
 	if s := status(office); s.State != JobBlocked || s.Failure != string(failure.ServerConflict) || s.Attempts != 1 {
 		t.Fatal("supervisor retried the replaced publisher", s)
 	}

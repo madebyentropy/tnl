@@ -144,7 +144,10 @@ func TestCloudAssignmentRejectsSavedServiceDriftBeforeAWS(t *testing.T) {
 }
 
 func TestCloudAssignmentChangedDescriptorPreparesIndependentPin(t *testing.T) {
-	fixture := deploymentdiscovery.New(t)
+	deploymentdiscovery.RunSimulated(t, testCloudAssignmentChangedDescriptor)
+}
+
+func testCloudAssignmentChangedDescriptor(t *testing.T, fixture *deploymentdiscovery.Fixture) {
 	fixture.HoldCertificate.Store(true)
 	r := fixture.Runtime(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

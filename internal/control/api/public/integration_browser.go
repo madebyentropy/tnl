@@ -74,12 +74,16 @@ Amazon ECS on Fargate</p>
 </form>
 {{else}}
 {{if eq .Provider "aws"}}
+{{if .UnsupportedRegion}}
+<p>This release has no AWS builds for {{.Region}}. Choose a supported region when creating the integration.</p>
+{{else}}
 {{if .ConsoleURL}}
 <p><a href="{{.ConsoleURL}}" target="_blank" rel="noopener noreferrer">Launch in AWS Console ↗</a></p>
 {{else}}
 <p>Supply regional artifact pins when deploying. This server has no published bundle for {{.Compute}} in {{.Region}}.</p>
 {{end}}
 <p>Download <a href="?download=cloudformation">CloudFormation</a> · <a href="?download=pulumi">Pulumi</a> · <a href="?download=terraform">Terraform</a></p>
+{{end}}
 {{else}}
 <p>Run this command on your host:</p>
 <pre><code>tnl publisher pair {{.Name}} --team {{.TeamName}} --server {{.ControlURL}} --registration {{.ID}}</code></pre>
@@ -241,13 +245,21 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var setup awsstack.Setup
+	var unsupported bool
 	if !review.Paired && review.Installation == nil && review.Provider == "aws" {
 		setup = awsstack.Setup{Name: review.Name, Team: review.TeamName, Registration: review.ID, ControlURL: h.config.ControlURL,
-			Region: review.Region, Distribution: h.config.AWSIntegrations[review.Region]}
+			Region: review.Region}
+		if h.config.HostedAWSBuilds {
+			setup.Regions = h.config.AWSIntegrations
+			_, supported := setup.Regions[review.Region]
+			unsupported = !supported
+		} else {
+			setup.Distribution = h.config.AWSIntegrations[review.Region]
+		}
 	}
 	if query := r.URL.Query(); query.Has("download") {
 		kind := query.Get("download")
-		if setup.Registration == "" || len(query["download"]) != 1 || (kind != "cloudformation" && kind != "pulumi" && kind != "terraform") {
+		if unsupported || setup.Registration == "" || len(query["download"]) != 1 || (kind != "cloudformation" && kind != "pulumi" && kind != "terraform") {
 			writeProblem(w, 404, controlv1.NotFound, "installation download not found")
 			return
 		}
@@ -271,5 +283,6 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 	_ = integrationPage.Write(w, browserpage.Page{Title: "pair integration", Content: struct {
 		state.IntegrationReview
 		Binding, ConsoleURL, ControlURL string
-	}{review, binding, setup.ConsoleURL(), h.config.ControlURL}})
+		UnsupportedRegion               bool
+	}{review, binding, setup.ConsoleURL(), h.config.ControlURL, unsupported}})
 }

@@ -12,7 +12,7 @@ deploy/*
 deploy/aws/*
 !deploy/aws/*.go
 deploy/aws/*_test.go
-!deploy/aws/regions.json
+!deploy/aws/regions
 !deploy/aws/stack.yaml
 !deploy/aws/pulumi.ts
 !deploy/aws/main.tf

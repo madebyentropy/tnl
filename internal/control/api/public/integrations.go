@@ -77,6 +77,12 @@ func (h *handler) CreateIntegration(w http.ResponseWriter, r *http.Request, para
 		return
 	}
 	spec := state.IntegrationSpec{Name: body.Name, Provider: string(body.Provider), Compute: string(body.Compute), AccountID: body.AccountId, Region: body.Region}
+	if h.config.HostedAWSBuilds && spec.Provider == "aws" {
+		if _, ok := h.config.AWSIntegrations[spec.Region]; !ok {
+			writeProblem(w, 400, controlv1.InvalidRequest, "choose an AWS region supported by this tnl release")
+			return
+		}
+	}
 	i, err := h.dependencies.Integrations.CreateIntegration(r.Context(), params.TeamId, actor, spec, time.Now())
 	if err != nil {
 		integrationProblem(w, r, err)

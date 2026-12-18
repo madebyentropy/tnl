@@ -28,7 +28,11 @@ var pulumi []byte
 var terraform []byte
 
 func Digest() string {
-	sum := sha256.Sum256(source)
+	return digest(source)
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
@@ -60,9 +64,19 @@ func Load(path string) (Catalog, error) {
 
 func parseCatalog(data []byte) (Catalog, error) {
 	var catalog Catalog
+	if json.Unmarshal(data, &catalog, json.RejectUnknownMembers(true)) != nil {
+		return nil, errors.New("invalid AWS integration catalog")
+	}
+	if err := catalog.Validate(); err != nil {
+		return nil, err
+	}
+	return catalog, nil
+}
+
+func (catalog Catalog) Validate() error {
 	invalid := errors.New("invalid AWS integration catalog")
-	if json.Unmarshal(data, &catalog, json.RejectUnknownMembers(true)) != nil || len(catalog) == 0 {
-		return nil, invalid
+	if len(catalog) == 0 {
+		return invalid
 	}
 	digest := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	for region, d := range catalog {
@@ -73,10 +87,10 @@ func parseCatalog(data []byte) (Catalog, error) {
 			d.ControlRole != "" && !regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@/-]+$`).MatchString(d.ControlRole) ||
 			!digest.MatchString(d.Image) || !regexp.MustCompile(`^[a-z0-9][a-z0-9_./-]+$`).MatchString(d.Repository) ||
 			d.RepositoryAccount != "" && !regexp.MustCompile(`^[0-9]{12}$`).MatchString(d.RepositoryAccount) {
-			return nil, invalid
+			return invalid
 		}
 	}
-	return catalog, nil
+	return nil
 }
 
 type Setup struct {
@@ -93,7 +107,10 @@ func (d Distribution) pins() map[string]string {
 }
 
 func (s Setup) parameters() map[string]string {
-	params := map[string]string{"Integration": s.Name, "ControlUrl": s.ControlURL}
+	params := map[string]string{"ControlUrl": s.ControlURL}
+	if s.Name != "" {
+		params["Integration"] = s.Name
+	}
 	if s.Team != "" {
 		params["Team"] = s.Team
 	}
@@ -107,10 +124,23 @@ func (s Setup) parameters() map[string]string {
 }
 
 func (s Setup) ConsoleURL() string {
-	if s.Bucket == "" || s.Image == "" {
+	dist, hash := s.Distribution, Digest()
+	if len(s.Regions) != 0 {
+		var ok bool
+		dist, ok = s.Regions[s.Region]
+		if !ok || s.Bucket != "" {
+			return ""
+		}
+		template, err := s.Regions.ConsoleTemplate()
+		if err != nil {
+			return ""
+		}
+		hash = digest(template)
+	}
+	if dist.Bucket == "" || dist.Image == "" {
 		return ""
 	}
-	template := "https://" + s.Bucket + ".s3." + s.Region + ".amazonaws.com/" + Digest() + ".yaml"
+	template := "https://" + dist.Bucket + ".s3." + s.Region + ".amazonaws.com/" + hash + ".yaml"
 	q := url.Values{"templateURL": {template}, "stackName": {"tnl-" + s.Name}}
 	for name, value := range s.parameters() {
 		if value != "" {

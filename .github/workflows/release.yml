@@ -76,9 +76,53 @@ jobs:
             fi
           done
 
+  aws:
+    name: Publish regional AWS integrations
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: aws-release
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      catalog: ${{ steps.publish.outputs.catalog }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up tools
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build publisher and Lambda binaries
+        run: task release:aws:build
+
+      - name: Assume the integration release role
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::${{ vars.TNL_AWS_RELEASE_ACCOUNT }}:role/tnl-integration-release
+          role-session-name: integration-release-${{ github.run_id }}
+          allowed-account-ids: ${{ vars.TNL_AWS_RELEASE_ACCOUNT }}
+
+      - name: Publish and verify every region
+        id: publish
+        env:
+          ACCOUNT: ${{ vars.TNL_AWS_RELEASE_ACCOUNT }}
+          REGIONS: ${{ vars.TNL_AWS_RELEASE_REGIONS }}
+        run: |
+          dist/aws/distribute -publish -commit "$GITHUB_SHA" -account "$ACCOUNT" -regions "$REGIONS" \
+            -control-role arn:aws:iam::405474549090:role/tnl-serving-production-control-task
+          printf 'catalog=%s\n' "$(cat dist/aws/hosted.json)" >> "$GITHUB_OUTPUT"
+
   archives:
     name: Publish release archives
-    needs: validate
+    needs: [validate, aws]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -98,6 +142,13 @@ jobs:
           tools: go node pnpm python uv task aqua:goreleaser/goreleaser aqua:anchore/syft aqua:sigstore/cosign aqua:WebAssembly/binaryen
           pnpm: true
 
+      - name: Embed verified AWS builds
+        env:
+          CATALOG: ${{ needs.aws.outputs.catalog }}
+        run: |
+          test -n "$CATALOG"
+          printf '%s' "$CATALOG" > deploy/aws/regions/hosted.json
+
       - name: Build draft release
         run: goreleaser release --clean
         env:
@@ -115,6 +166,9 @@ jobs:
             tar -xOzf "$archive" LICENSE | grep -F -x 'BSD 3-Clause License' >/dev/null
           done
           (cd dist && sha256sum --check checksums.txt)
+          tar -xzf "dist/tnl_${GITHUB_REF_NAME#v}_linux_amd64.tar.gz" -C "$RUNNER_TEMP" tnl
+          "$RUNNER_TEMP/tnl" --no-telemetry integration create release-check --generate terraform --output-dir "$RUNNER_TEMP/tnl-aws"
+          grep -q 'RegionalBuilds:' "$RUNNER_TEMP/tnl-aws/stack.yaml"
 
       - name: Attest release artifacts
         if: github.event.repository.visibility == 'public'
@@ -154,7 +208,7 @@ jobs:
 
   image:
     name: Publish container image
-    needs: validate
+    needs: [validate, aws]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -185,6 +239,15 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      - name: Embed verified AWS builds
+        id: aws
+        env:
+          CATALOG: ${{ needs.aws.outputs.catalog }}
+        run: |
+          test -n "$CATALOG"
+          printf '%s' "$CATALOG" > deploy/aws/regions/hosted.json
+          printf 'digest=%s\n' "$(sha256sum deploy/aws/regions/hosted.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push image
         id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -198,6 +261,7 @@ jobs:
           build-args: |
             VERSION=${{ needs.validate.outputs.version }}
             COMMIT=${{ github.sha }}
+            AWS_CATALOG_SHA256=${{ steps.aws.outputs.digest }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha,scope=tnl-release-image

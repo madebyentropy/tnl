@@ -1,8 +1,9 @@
 package awsstack
 
 import (
-	"bytes"
-	_ "embed"
+	"embed"
+	"errors"
+	"io/fs"
 
 	"github.com/madebyentropy/tnl/internal/naming"
 	"go.yaml.in/yaml/v3"
@@ -11,17 +12,37 @@ import (
 // only published builds belong here. source builds without a hosted
 // distribution still accept an operator catalog or explicit deployment pins.
 //
-//go:embed regions.json
-var hosted []byte
+//go:embed regions
+var hosted embed.FS
 
 func OfflineCatalog(origin, path string) (Catalog, error) {
+	return catalogFor(hosted, origin, path)
+}
+
+func catalogFor(build fs.FS, origin, path string) (Catalog, error) {
 	if path != "" {
 		return Load(path)
 	}
-	if origin != naming.DefaultControlURL || bytes.Equal(bytes.TrimSpace(hosted), []byte("{}")) {
+	if origin != naming.DefaultControlURL {
 		return nil, nil
 	}
-	return parseCatalog(hosted)
+	data, err := fs.ReadFile(build, "regions/hosted.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseCatalog(data)
+}
+
+// the release uploads this exact template before building tnl and tnld.
+// only the customer's setup link contains a registration or team name.
+func (c Catalog) ConsoleTemplate() ([]byte, error) {
+	if len(c) == 0 {
+		return nil, errors.New("missing regional builds")
+	}
+	return (Setup{ControlURL: naming.DefaultControlURL, Regions: c}).template()
 }
 
 // replace artifact parameters with lookups in the same deployment region.
@@ -29,12 +50,25 @@ func OfflineCatalog(origin, path string) (Catalog, error) {
 // account, image, or activation principal.
 func (c Catalog) bind(root *yaml.Node, origin string) error {
 	builds := map[string]map[string]string{}
+	shared := 0
 	for region, d := range c {
 		builds[region] = d.pins()
+		if d.RepositoryAccount != "" {
+			shared++
+		}
 	}
+	// only a mixed operator catalog needs to choose the owner at deployment.
+	fixedOwner := shared == 0 || shared == len(c)
 	pins := Distribution{}.pins()
 	var replace func(*yaml.Node)
 	replace = func(node *yaml.Node) {
+		if fixedOwner && node.Tag == "!If" && node.Content[0].Value == "SharedRepository" {
+			branch := 1
+			if shared == 0 {
+				branch = 2
+			}
+			*node = *node.Content[branch]
+		}
 		if _, ok := pins[node.Value]; ok && node.Tag == "!Ref" {
 			key := node.Value
 			*node = yaml.Node{Kind: yaml.SequenceNode, Tag: "!FindInMap", Style: yaml.FlowStyle, Content: []*yaml.Node{
@@ -67,6 +101,14 @@ func (c Catalog) bind(root *yaml.Node, origin string) error {
 			}
 			section.Content = keep
 		case "Resources", "Conditions":
+			if fixedOwner && root.Content[i].Value == "Conditions" {
+				for j := 0; j < len(section.Content); j += 2 {
+					if section.Content[j].Value == "SharedRepository" {
+						section.Content = append(section.Content[:j], section.Content[j+2:]...)
+						break
+					}
+				}
+			}
 			replace(section)
 		}
 	}

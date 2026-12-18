@@ -61,6 +61,7 @@ type Config struct {
 	DispatchPublisher                 func(context.Context, controlstate.PublisherDemand) error
 	IntegrationAWS                    integrationproof.AWSVerifier
 	AWSIntegrations                   awsstack.Catalog
+	HostedAWSBuilds                   bool
 	IngressReadiness                  func() error
 	RelayReadiness                    func() error
 }

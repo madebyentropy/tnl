@@ -333,6 +333,16 @@ LICENSE.txt
 License text: [Apache-2.0]
 
 --------------------------------------------------------------------------------
+Package: github.com/aws/aws-sdk-go-v2/service/ecr
+Version: v1.67.6
+License: Apache-2.0
+Source: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/ecr@v1.67.6?tab=licenses
+
+LICENSE.txt
+
+License text: [Apache-2.0]
+
+--------------------------------------------------------------------------------
 Package: github.com/aws/aws-sdk-go-v2/service/ecs
 Version: v1.105.0
 License: Apache-2.0

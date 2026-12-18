@@ -22,6 +22,42 @@ tasks:
       - goreleaser check
       - goreleaser release --snapshot --clean --skip=sign
 
+  release:aws:build:
+    desc: Build the AWS integration binaries and publisher image without AWS credentials
+    vars:
+      OUTPUT: '{{default "dist/aws" .OUTPUT}}'
+    env:
+      BUILD_DIR: "{{.OUTPUT}}"
+    cmds:
+      - mkdir -p "$BUILD_DIR/container"
+      - CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w" -o "$BUILD_DIR/" ./deploy/aws/pairing ./deploy/aws/launcher ./deploy/aws/publisher
+      - mv "$BUILD_DIR/publisher" "$BUILD_DIR/container/"
+      - cp LICENSE NOTICE THIRD_PARTY_LICENSES.txt "$BUILD_DIR/container/"
+      - >-
+        docker buildx build --platform linux/arm64 --provenance=false
+        --build-arg SOURCE_DATE_EPOCH=0
+        --output "type=oci,dest=$BUILD_DIR/image,tar=false,rewrite-timestamp=true"
+        -f deploy/aws/publisher/Dockerfile "$BUILD_DIR/container"
+      - go build -mod=readonly -o "$BUILD_DIR/distribute" ./scripts/release/aws
+
+  release:aws:check:
+    desc: Prepare a two-region release locally without publishing to AWS
+    vars:
+      OUTPUT: '{{default "dist/aws" .OUTPUT}}'
+    env:
+      BUILD_DIR: "{{.OUTPUT}}"
+    cmds:
+      - task: release:aws:build
+        vars:
+          OUTPUT: "{{.OUTPUT}}"
+      - >-
+        "$BUILD_DIR/distribute" -dir "$BUILD_DIR" -commit "$(git rev-parse HEAD)"
+        -regions us-east-1,us-west-2 -account 123456789012
+        -control-role arn:aws:iam::234567890123:role/control
+      - test ! -e "$BUILD_DIR/hosted.json"
+      - unzip -t "$BUILD_DIR/pairing.zip" bootstrap LICENSE NOTICE THIRD_PARTY_LICENSES.txt
+      - unzip -t "$BUILD_DIR/launcher.zip" bootstrap LICENSE NOTICE THIRD_PARTY_LICENSES.txt
+
   release:npm-package:
     desc: Lint the packed npm launcher and check installed npm and pnpm consumers
     preconditions:

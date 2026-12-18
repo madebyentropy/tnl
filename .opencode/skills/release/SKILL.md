@@ -55,11 +55,15 @@ override.
 5. Run the relevant Task checks from `contributing.md`. The release commit must
    have successful `checks.yml` and `integration.yml` push runs on `main`.
    `mise exec -- task package` builds and verifies local release packages.
+   `mise exec -- task release:aws:check` builds the ARM64 publisher and Lambda
+   archives with a local example catalog. Only the tag workflow publishes them.
 
 ## publish
 
 ```text
 reviewed PR -> main + passing CI -> signed tag -> release CI
+                                                   |
+                                     verify regional S3 + ECR
                                                    |
                          archives + image + npm + Python
                                                    |
@@ -75,6 +79,13 @@ Confirm the published release notes, version, artifacts, and image digest.
 Report the release URL and any incomplete publication. Published tags and
 artifacts stay fixed; fixes get a new version. Release CI publishes artifacts;
 production deployment is a separate operation.
+
+The `aws-release` GitHub environment supplies `TNL_AWS_RELEASE_ACCOUNT` and
+`TNL_AWS_RELEASE_REGIONS`. Bootstrap each region first using the
+[hosted AWS instructions](https://github.com/madebyentropy/tnl.dev/blob/main/deploy/aws/README.md#integration-releases).
+If any region fails, fix the distribution and rerun the workflow for the same
+commit. A retry must match existing objects and image digests. Never substitute
+a preview catalog or remove a region to finish a partial publication.
 
 ## inspiration
 

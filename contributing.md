@@ -545,6 +545,11 @@ with npm and pnpm to check the CLI and SDK.
 All include `LICENSE`, `NOTICE`, and `THIRD_PARTY_LICENSES.txt`. Add dependency
 licenses only to `THIRD_PARTY_LICENSES.txt`.
 
+To check the AWS integration build, run `mise exec -- task release:aws:check`
+with Docker Buildx. Inspect the ARM64 image, both Lambda archives and
+`console.yaml` in `dist/aws/`. The example uses two regions and needs no AWS
+credentials. `task package` replaces `dist/`.
+
 For publishing, use the [release skill](.opencode/skills/release/SKILL.md).
 
 ## send a pull request

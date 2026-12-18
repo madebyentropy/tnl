@@ -322,7 +322,9 @@ for (const name of ["pairing", "publisher"]) {
   mkdirSync(certs, { recursive: true });
   writeFileSync(join(certs, "lab.pem"), fixture.roots);
 }
-let dockerfile = readFileSync("development/customer-lab/Dockerfile", "utf8").replace(
+for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"])
+  copyFileSync(file, join(dir, "publisher", file));
+let dockerfile = readFileSync("deploy/aws/publisher/Dockerfile", "utf8").replace(
   "COPY publisher /publisher",
   "COPY publisher /publisher\nCOPY certs/lab.pem /certs/lab.pem",
 );

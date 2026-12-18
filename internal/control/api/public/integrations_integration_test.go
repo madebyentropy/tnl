@@ -1,7 +1,9 @@
 package public
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -280,14 +282,20 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 }
 
 func TestIntegrationBrowserPairing(t *testing.T) {
+	t.Run("operator", func(t *testing.T) { testIntegrationBrowserPairing(t, false) })
+	t.Run("hosted", func(t *testing.T) { testIntegrationBrowserPairing(t, true) })
+}
+
+func testIntegrationBrowserPairing(t *testing.T, hosted bool) {
 	f := newCompanyHTTPFixture(t, "integration_setup")
 	owner := f.basic("owner")
 	team := owner.Identity.Memberships[0].TeamId
 	actor := owner.Identity.Identity.Id
 	ctx := state.WithControlPrincipal(t.Context(), f.principal(owner))
+	builds := awsstack.Catalog{"us-west-2": {Bucket: "regional-artifacts", Pairing: strings.Repeat("1", 64), Launcher: strings.Repeat("3", 64), Repository: "tnl", Image: strings.Repeat("2", 64)}}
 	api, err := NewHandler(Config{ControlURL: f.server.URL, ManagedDomain: "example.test", OIDCIssuer: f.issuer.URL, OIDCClientID: "tnl-control",
-		AWSIntegrations: awsstack.Catalog{"us-west-2": {Bucket: "regional-artifacts", Pairing: strings.Repeat("1", 64), Launcher: strings.Repeat("3", 64), Repository: "tnl", Image: strings.Repeat("2", 64)}},
-		OIDCScopes:      []string{"openid"}, HTTPClient: f.issuer.Client(), AccessTokenLifetime: time.Hour}, DatabaseStores(f.d), f.d, nil)
+		AWSIntegrations: builds, HostedAWSBuilds: hosted,
+		OIDCScopes: []string{"openid"}, HTTPClient: f.issuer.Client(), AccessTokenLifetime: time.Hour}, DatabaseStores(f.d), f.d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,12 +356,23 @@ func TestIntegrationBrowserPairing(t *testing.T) {
 	if page.Header().Get("Cache-Control") != "no-store" || !strings.Contains(page.Body.String(), "Waiting") || strings.Contains(page.Body.String(), "<form") {
 		t.Fatal("pending setup permitted approval")
 	}
-	for _, want := range []string{"Review permissions", "us-west-2.console.aws.amazon.com", "param_Registration=" + i.ID, awsstack.Digest() + ".yaml", "download=terraform", "download=pulumi"} {
+	digest := awsstack.Digest()
+	if hosted {
+		template, err := builds.ConsoleTemplate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest = fmt.Sprintf("%x", sha256.Sum256(template))
+	}
+	for _, want := range []string{"Review permissions", "us-west-2.console.aws.amazon.com", "param_Registration=" + i.ID, digest + ".yaml", "download=terraform", "download=pulumi"} {
 		if !strings.Contains(page.Body.String(), want) {
 			t.Errorf("missing %s", want)
 		}
 	}
 	download := call("GET", path+"?download=cloudformation", "", "", 200)
+	if strings.Contains(page.Body.String(), "param_ImageDigest=") == hosted || strings.Contains(download.Body.String(), "RegionalBuilds:") != hosted {
+		t.Fatal("console and download did not select the expected regional builds")
+	}
 	if download.Header().Get("Content-Disposition") != `attachment; filename="tnl-production.yaml"` || !strings.Contains(download.Body.String(), i.ID) || strings.Contains(download.Body.String(), cookie.Value) {
 		t.Fatal("expected a prefilled template without sign-in credentials")
 	}
@@ -411,7 +430,8 @@ func TestIntegrationTeamInfrastructureHTTP(t *testing.T) {
 	mux := http.NewServeMux()
 	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
-	h, err := NewHandler(Config{ControlURL: server.URL, ManagedURLMode: naming.ManagedURLModeSimple}, DatabaseStores(d), d, nil)
+	h, err := NewHandler(Config{ControlURL: server.URL, ManagedURLMode: naming.ManagedURLModeSimple,
+		HostedAWSBuilds: true, AWSIntegrations: awsstack.Catalog{"us-west-2": {}}}, DatabaseStores(d), d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,6 +447,12 @@ func TestIntegrationTeamInfrastructureHTTP(t *testing.T) {
 	spec := controlv1.IntegrationSpec{Name: "aws-projects", Provider: "aws", Compute: "ecs", Region: "us-west-2", AccountId: "123456789012"}
 	if _, err := anon.CreateIntegration(ctx, team, spec); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("anonymous creation", err)
+	}
+	unsupported := spec
+	unsupported.Region = "us-east-1"
+	_, err = owner.CreateIntegration(ctx, team, unsupported)
+	if problem, ok := errors.AsType[*clientcontrol.ProblemError](err); !ok || problem.Status != http.StatusBadRequest || problem.Problem.Code != controlv1.InvalidRequest {
+		t.Fatal("reserved an integration without regional builds", err)
 	}
 	i, err := owner.CreateIntegration(ctx, team, spec)
 	if err != nil || i.Paired || i.CanUse || i.Spec != spec {

@@ -407,16 +407,28 @@ jobs:
   container:
     name: Container
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Set up tools
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+        with:
+          go-cache: build
+
       - name: Set up Buildx
         id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Prepare AWS integration fixtures for the local image
+        id: aws
+        run: |
+          task release:aws:check
+          cp dist/aws/preview.json deploy/aws/regions/hosted.json
+          printf 'digest=%s\n' "$(sha256sum deploy/aws/regions/hosted.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Restore container Go build cache
         if: github.event_name == 'pull_request'
@@ -456,6 +468,7 @@ jobs:
           build-args: |
             VERSION=ci
             COMMIT=ci
+            AWS_CATALOG_SHA256=${{ steps.aws.outputs.digest }}
           cache-from: type=gha,scope=tnl-container-check
 
       - name: Smoke-test image
@@ -464,6 +477,8 @@ jobs:
           test "$(docker run --rm --network none tnl:ci version)" = "tnl ci (ci)"
           test "$(docker run --rm --network none --entrypoint /usr/local/bin/tnld tnl:ci version)" = "tnld ci (ci)"
           test "$(docker image inspect tnl:ci --format '{{ .Config.User }}')" = "65532:65532"
+          docker run --rm --network none tnl:ci --no-telemetry integration create office --generate terraform --output-dir /tmp/tnl |
+            grep -F 'Included regions: us-east-1, us-west-2'
           docker run --rm --network none tnl:ci --no-telemetry status --all --last-known --output json |
             jq -e '.schema_version == 1 and .scope == "local" and .projects == []' > /dev/null
 

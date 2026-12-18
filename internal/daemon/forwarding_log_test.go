@@ -19,7 +19,6 @@ import (
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
-	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -164,7 +163,7 @@ func peerCommandDiagnostic(t *testing.T) (error, tunnelv1.ServiceForwardingHeade
 	}
 	reports := make(chan error, 1)
 	acceptor, err := relay.NewForwardingAcceptor(relay.ForwardingAcceptorConfig{
-		ServiceRegistry: relay.NewServiceRegistry(), CurrentLease: func() relayv1.RelayLease { return relayv1.RelayLease{} },
+		ServiceRegistry: relay.NewServiceRegistry(), CurrentLease: func() *relay.LeaseSnapshot { return nil },
 		StreamCapacity: 1, ClusterSecrets: secrets, Report: func(err error) { reports <- err },
 	})
 	if err != nil {

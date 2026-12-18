@@ -207,7 +207,7 @@ func (s *RelaySocket) DispatchReady(messages []ipv4.Message) int {
 		// never learn a destination from this packet. only the authenticated
 		// management connection can validate a same-IP port change.
 		addr, ok := m.Addr.(*net.UDPAddr)
-		if !ok || addr == nil || addr.Zone != "" || addr.Port < 1 || addr.Port > 65535 || addr.AddrPort().Addr().Unmap() != p.ip {
+		if m.Flags&udpTruncated != 0 || !ok || addr == nil || addr.Zone != "" || addr.Port < 1 || addr.Port > 65535 || addr.AddrPort().Addr().Unmap() != p.ip {
 			continue
 		}
 		if record, valid := p.open(wire); valid {

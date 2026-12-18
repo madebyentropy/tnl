@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -263,5 +264,72 @@ func TestConnectorBindingPreparedInputDropsDataAndStillChecksEachSourceRead(t *t
 	}
 	if err := binding.Send(t.Context(), connectorBindingFrame(t, tunnelv1.PeerData)); !errors.Is(err, errConnectorSocketSourceChanged) {
 		t.Fatal("probe-only filtering skipped source authority", err)
+	}
+}
+
+type connectorBatchFixture struct {
+	*connectorSourceTestCarrier
+	frames []peer.ForwardDatagram
+	sent   []tunnelv1.PeerPacketKind
+	moved  func()
+}
+
+func (c *connectorBatchFixture) ReceivePackets(_ context.Context, dst []peer.ForwardDatagram) (int, error) {
+	n := copy(dst, c.frames)
+	if c.moved != nil {
+		c.moved()
+	}
+	return n, nil
+}
+
+func (c *connectorBatchFixture) SendPacketsBefore(_ context.Context, frames []peer.ForwardDatagram, _ time.Time, _ context.Context) error {
+	for i := range frames {
+		p, _ := frames[i].Header()
+		c.sent = append(c.sent, p.Kind)
+	}
+	if c.moved != nil {
+		c.moved()
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+func TestConnectorBatchKeepsIntroductionAndSourceChecks(t *testing.T) {
+	for _, during := range []string{"send", "receive"} {
+		t.Run(during, func(t *testing.T) {
+			accepted, source, raw := connectorSourceFixture(t)
+			physical := &connectorBatchFixture{connectorSourceTestCarrier: raw}
+			for _, kind := range []tunnelv1.PeerPacketKind{tunnelv1.PeerProbe, tunnelv1.PeerData, tunnelv1.PeerProbeReply} {
+				physical.frames = append(physical.frames, peer.ForwardDatagram{Data: connectorBindingFrame(t, kind)})
+			}
+			binding := newConnectorBindingCarrier(physical, source.source, connectorProbe, func() { t.Error("lost stale control result") })
+			batch := binding.forwardingCarrier().(peer.BatchCarrier)
+			send := func() error {
+				frames := append([]peer.ForwardDatagram(nil), physical.frames...)
+				return batch.SendPacketsBefore(t.Context(), frames, time.Now().Add(time.Second), t.Context())
+			}
+			if err := send(); err != nil || len(physical.sent) != 0 {
+				t.Fatal("submitted before introduction", err)
+			}
+			var dst [3]peer.ForwardDatagram
+			if n, err := batch.ReceivePackets(t.Context(), dst[:]); err != nil || n != 2 || !binding.ready.Load() {
+				t.Fatal("prepared input lost a challenge or included data", n, err)
+			}
+			if err := send(); err != nil || len(physical.sent) != 2 || physical.sent[0] != tunnelv1.PeerProbe || physical.sent[1] != tunnelv1.PeerProbeReply {
+				t.Fatal("prepared output crossed the admission fence", err, physical.sent)
+			}
+			physical.moved = func() { accepted.move("192.0.2.2:443") }
+			if during == "send" {
+				if err := send(); !errors.Is(err, errConnectorSocketSourceChanged) || !errors.Is(err, io.ErrShortWrite) {
+					t.Fatal("write lost migration or transport failure", err)
+				}
+			} else if n, err := batch.ReceivePackets(t.Context(), dst[:]); n != 0 || !errors.Is(err, errConnectorSocketSourceChanged) || dst[0].Data != nil {
+				t.Fatal("a migrated read escaped", n, err)
+			}
+			accepted.move("192.0.2.1:12345")
+			if err := send(); !errors.Is(err, errConnectorSocketSourceChanged) {
+				t.Fatal("returning source revived a retired carrier", err)
+			}
+		})
 	}
 }

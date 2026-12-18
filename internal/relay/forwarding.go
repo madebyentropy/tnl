@@ -18,7 +18,7 @@ import (
 
 type ForwardingAcceptorConfig struct {
 	ServiceRegistry  *ServiceRegistry
-	CurrentLease     func() relayv1.RelayLease
+	CurrentLease     func() *LeaseSnapshot
 	ClusterSecrets   serverhttp.BearerSecrets
 	StreamCapacity   int
 	StreamsDelta     func(int)
@@ -34,7 +34,7 @@ type ForwardingAcceptorConfig struct {
 // connected publishers. it never receives the ingress routing table.
 type ForwardingAcceptor struct {
 	registry         *ServiceRegistry
-	currentLease     func() relayv1.RelayLease
+	snapshot         func() *LeaseSnapshot
 	secrets          serverhttp.BearerSecrets
 	streams          chan struct{}
 	streamsDelta     func(int)
@@ -69,11 +69,13 @@ func NewForwardingAcceptor(config ForwardingAcceptorConfig) (*ForwardingAcceptor
 		config.StreamRejected = func(string) {}
 	}
 	return &ForwardingAcceptor{
-		registry: config.ServiceRegistry, currentLease: config.CurrentLease, secrets: config.ClusterSecrets, streams: make(chan struct{}, config.StreamCapacity),
+		registry: config.ServiceRegistry, snapshot: config.CurrentLease, secrets: config.ClusterSecrets, streams: make(chan struct{}, config.StreamCapacity),
 		streamsDelta: config.StreamsDelta, capacityRejected: config.CapacityRejected, streamRejected: config.StreamRejected,
 		now: config.Now, report: config.Report, observeClose: config.ObserveClose, observer: config.Observer,
 	}, nil
 }
+
+func (a *ForwardingAcceptor) currentLease() relayv1.RelayLease { return a.snapshot().Lease() }
 
 func (a *ForwardingAcceptor) Accept(ctx context.Context, transport muxsession.Session) error {
 	return a.AcceptSetup(ctx, ctx, transport, func() {})

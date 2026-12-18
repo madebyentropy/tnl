@@ -39,6 +39,7 @@ func (s peerLifetimeStream) CloseWrite() error {
 // revision. replacing the bridge cannot inherit any of its capacity.
 type servicePeerCarrier struct {
 	header     tunnelv1.ServiceForwardingHeader
+	grant      ingressPacketGrant
 	connection *serviceConnection
 	cancel     context.CancelFunc
 	mu         sync.Mutex
@@ -46,6 +47,14 @@ type servicePeerCarrier struct {
 	changed    chan struct{}
 	closed     bool
 	revision   uint64
+}
+
+func newServicePeerCarrier(life context.Context, cancel context.CancelFunc, h tunnelv1.ServiceForwardingHeader, authority packetAuthority, now func() time.Time) *servicePeerCarrier {
+	rc := &servicePeerCarrier{header: h, connection: authority.connection, cancel: cancel,
+		visitors: make(map[string]struct{}), changed: make(chan struct{}), revision: h.Peer.Revision}
+	rc.grant.authority, rc.grant.life, rc.grant.now = authority, life, now
+	rc.grant.publish(h)
+	return rc
 }
 
 func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream, ingress *peer.SharedSession) (result error) {
@@ -99,11 +108,13 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		}
 		return err
 	}
-	lease := a.currentLease()
+	opening := a.snapshot()
+	lease := opening.Lease()
 	connection, ok := a.registry.candidate(h, lease, a.now())
 	if !ok {
 		return reject(tunnelv1.StaleConnectionAssignment)
 	}
+	authority := connection.packetAuthority(a.snapshot, opening)
 	path := tunnelv1.ServiceNetworkPath{Version: 1}
 	if h.NetworkPath != nil {
 		path = *h.NetworkPath
@@ -121,16 +132,19 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		return reject(tunnelv1.InvalidMessage)
 	}
 	life, cancel := context.WithCancel(ctx)
-	rc := &servicePeerCarrier{header: h, connection: connection, cancel: cancel, visitors: make(map[string]struct{}), changed: make(chan struct{}), revision: h.Peer.Revision}
+	rc := newServicePeerCarrier(life, cancel, h, authority, a.now)
 	a.peerMu.Lock()
 	if a.peers == nil {
 		a.peers = make(map[servicePeerCarrierKey]*servicePeerCarrier)
 	}
 	old := a.peers[key]
-	if old != nil && old.revision >= h.Peer.Revision {
+	if old != nil && old.revision >= h.Peer.Revision || !rc.permitsOpening() {
 		a.peerMu.Unlock()
 		cancel()
 		return reject(tunnelv1.StaleConnectionAssignment)
+	}
+	if old != nil {
+		old.cancel()
 	}
 	a.peers[key] = rc
 	if a.peerOwners == nil {
@@ -138,9 +152,6 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 	}
 	a.peerOwners[rc] = struct{}{}
 	a.peerMu.Unlock()
-	if old != nil {
-		old.cancel()
-	}
 	// physical stream closure and watcher joins precede capacity return.
 	release = func() {
 		cancel()
@@ -150,6 +161,7 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		}
 		a.peerMu.Unlock()
 		rc.mu.Lock()
+		rc.grant.until.Store(nil)
 		rc.closed = true
 		for id := range rc.visitors {
 			rc.releaseVisitorLocked(a, id)
@@ -169,12 +181,7 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		diagnostic.cleanup = errors.Join(diagnostic.cleanup, slot.Close())
 	})
 	defer closePackets()
-	binding, err := peer.ServiceDelivery(h, 1, func(tunnelv1.PeerPacket) bool {
-		rc.mu.Lock()
-		defer rc.mu.Unlock()
-		current, valid := a.registry.validatedCandidate(rc.header, a.currentLease(), a.now(), true)
-		return life.Err() == nil && !rc.closed && valid && current == connection
-	})
+	binding, err := peer.ServiceDelivery(h, 1, func(tunnelv1.PeerPacket) bool { return rc.permitsPackets() })
 	if err != nil {
 		return reject(tunnelv1.InvalidMessage)
 	}
@@ -196,6 +203,9 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 	bridge, err = connection.packets.RegisterForwarding(binding, true, slot)
 	if err != nil {
 		return reject(tunnelv1.Unavailable)
+	}
+	if !rc.permitsOpening() {
+		return reject(tunnelv1.StaleConnectionAssignment)
 	}
 	if err := incoming.AcceptPeer(); err != nil {
 		return err
@@ -227,8 +237,7 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 			rc.mu.Lock()
 			header, changed := rc.header, rc.changed
 			rc.mu.Unlock()
-			current, valid := a.registry.establishedCarrier(header, a.currentLease(), a.now())
-			if !valid || current != connection {
+			if !rc.permitsPackets() {
 				cancel()
 				return
 			}
@@ -335,37 +344,59 @@ func (a *ForwardingAcceptor) peerCarrierCommand(key servicePeerCarrierKey, incom
 func (rc *servicePeerCarrier) applyCommand(a *ForwardingAcceptor, h tunnelv1.ServiceForwardingHeader) tunnelv1.ErrorCode {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	code := tunnelv1.ErrorCode("")
-	current, valid := a.registry.candidate(h, a.currentLease(), a.now())
-	if h.Peer.Mode == tunnelv1.ServicePeerRenew || h.Peer.Mode == tunnelv1.ServicePeerRelease {
-		current, valid = a.registry.establishedCarrier(h, a.currentLease(), a.now())
+	established := h.Peer.Mode == tunnelv1.ServicePeerRenew || h.Peer.Mode == tunnelv1.ServicePeerRelease
+	if rc.closed || rc.revision != h.Peer.Revision ||
+		rc.header.PublicService.IngressID != h.PublicService.IngressID || rc.header.PublicService.IngressRunID != h.PublicService.IngressRunID ||
+		rc.header.PublicService.IngressLeaseRevision != h.PublicService.IngressLeaseRevision ||
+		!rc.commandAllowedLocked(a, h, established) {
+		return tunnelv1.StaleConnectionAssignment
 	}
-	if rc.closed || !rc.header.ExpiresAt.After(a.now()) || !rc.header.ServingUntil.After(a.now()) || !valid || current != rc.connection || rc.revision != h.Peer.Revision ||
-		rc.header.PublicService.IngressRunID != h.PublicService.IngressRunID || rc.header.PublicService.IngressLeaseRevision != h.PublicService.IngressLeaseRevision {
-		code = tunnelv1.StaleConnectionAssignment
-	} else {
-		switch h.Peer.Mode {
-		case tunnelv1.ServicePeerRenew:
-			// the new routing observation replaces only its own absolute fence.
-			// it does not copy a visitor's deadline into the shared bridge.
-			rc.header = h
-			close(rc.changed)
-			rc.changed = make(chan struct{})
-		case tunnelv1.ServicePeerReserve:
-			if !rc.reserveVisitorsLocked(a, []string{h.VisitorConnectionID}) {
-				code = tunnelv1.CapacityExceeded
-			}
-		case tunnelv1.ServicePeerReserveBatch:
-			if !rc.reserveVisitorsLocked(a, h.Peer.VisitorConnectionIDs) {
-				code = tunnelv1.CapacityExceeded
-			}
-		case tunnelv1.ServicePeerRelease:
-			rc.releaseVisitorLocked(a, h.VisitorConnectionID)
-		default:
-			code = tunnelv1.InvalidMessage
+	switch h.Peer.Mode {
+	case tunnelv1.ServicePeerRenew:
+		// the new routing observation replaces only its own absolute fence.
+		// it does not copy a visitor's deadline into the shared bridge.
+		rc.header = h
+		rc.grant.publish(h)
+		close(rc.changed)
+		rc.changed = make(chan struct{})
+	case tunnelv1.ServicePeerReserve:
+		if !rc.reserveVisitorsLocked(a, []string{h.VisitorConnectionID}) {
+			return tunnelv1.CapacityExceeded
+		}
+	case tunnelv1.ServicePeerReserveBatch:
+		if !rc.reserveVisitorsLocked(a, h.Peer.VisitorConnectionIDs) {
+			return tunnelv1.CapacityExceeded
+		}
+	case tunnelv1.ServicePeerRelease:
+		rc.releaseVisitorLocked(a, h.VisitorConnectionID)
+	default:
+		return tunnelv1.InvalidMessage
+	}
+	return ""
+}
+
+func (rc *servicePeerCarrier) commandAllowedLocked(a *ForwardingAcceptor, h tunnelv1.ServiceForwardingHeader, established bool) bool {
+	// validate the command against the opening assignment. after the
+	// registry wait, sample the current lease again: an uninterrupted
+	// renewal may change the deadline while leaving that assignment live.
+	current, valid := a.registry.findCandidate(h, a.currentLease(), a.now(), established)
+	if !valid || current != rc.connection {
+		return false
+	}
+	for range 2 {
+		snapshot := rc.grant.authority.live()
+		if snapshot == nil {
+			return false
+		}
+		now := a.now()
+		allowed := rc.header.ExpiresAt.After(now) && rc.header.ServingUntil.After(now) &&
+			h.ExpiresAt.After(now) && h.ServingUntil.After(now) && leasePermits(&snapshot.lease, now, established) &&
+			rc.grant.life.Err() == nil && (established || !a.registry.draining.Load())
+		if rc.grant.authority.current(snapshot) {
+			return allowed
 		}
 	}
-	return code
+	return false
 }
 
 // reserveVisitorsLocked publishes a complete set or returns only its pending

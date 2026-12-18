@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
@@ -63,7 +64,7 @@ type Controller struct {
 	observer           OperationObserver
 
 	mu                  sync.RWMutex
-	lease               relayv1.RelayLease
+	lease               atomic.Pointer[LeaseSnapshot]
 	certificateNotAfter time.Time
 	leaseUpdated        chan struct{}
 	servingLost         bool
@@ -124,13 +125,13 @@ func (c *Controller) watchServingDeadline(ctx context.Context) error {
 	for {
 		delay := c.retryInterval
 		c.mu.Lock()
-		lease := cloneLease(c.lease)
+		lease := c.Lease()
 		updated := c.leaseUpdated
 		if lease.RelayLeaseRevision > 0 {
 			delay = lease.ServingUntil.Sub(c.now())
 			if delay <= 0 {
 				c.servingLost = true
-				c.lease = relayv1.RelayLease{}
+				c.lease.Store(nil)
 				c.mu.Unlock()
 				c.leaseChanged(lease, relayv1.RelayLease{})
 				return controloutage.ErrDeadline
@@ -310,11 +311,49 @@ func (c *Controller) certificateCurrent(at time.Time) bool {
 	return c.certificateNotAfter.After(at)
 }
 
-func (c *Controller) Lease() relayv1.RelayLease {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return cloneLease(c.lease)
+// LeaseSnapshot is immutable. renewal publishes a new snapshot, retaining
+// continuity only while the controller has held the same lease without a gap.
+type LeaseSnapshot struct {
+	lease      relayv1.RelayLease
+	continuity *leaseIdentity
 }
+
+type leaseIdentity struct {
+	service, process, run string
+	revision              int64
+}
+
+func leaseID(l *relayv1.RelayLease) leaseIdentity {
+	return leaseIdentity{l.RelayServiceId, l.RelayId, l.RelayRunId, l.RelayLeaseRevision}
+}
+
+func NewLeaseSnapshot(lease relayv1.RelayLease) *LeaseSnapshot {
+	return &LeaseSnapshot{lease: cloneLease(lease), continuity: new(leaseID(&lease))}
+}
+
+func (s *LeaseSnapshot) Lease() relayv1.RelayLease {
+	if s == nil {
+		return relayv1.RelayLease{}
+	}
+	return cloneLease(s.lease)
+}
+
+func (s *LeaseSnapshot) renewed(lease relayv1.RelayLease) *LeaseSnapshot {
+	next := NewLeaseSnapshot(lease)
+	if s != nil && s.continuity != nil && *s.continuity == *next.continuity {
+		next.continuity = s.continuity
+		// connector claims bind to this exact uninterrupted signing key.
+		// restoring the same bytes after a change cannot revive old claims.
+		old, key := s.lease.PeerSigningPublicKey, next.lease.PeerSigningPublicKey
+		if old != nil && key != nil && *old == *key {
+			next.lease.PeerSigningPublicKey = old
+		}
+	}
+	return next
+}
+
+func (c *Controller) Snapshot() *LeaseSnapshot  { return c.lease.Load() }
+func (c *Controller) Lease() relayv1.RelayLease { return c.Snapshot().Lease() }
 
 func (c *Controller) Drain(ctx context.Context, deadline time.Time) (retErr error) {
 	finish := startOperation(ctx, c.observer, observability.OpRelayBeginDrain)
@@ -364,26 +403,28 @@ func (c *Controller) setLease(lease relayv1.RelayLease) error {
 		return err
 	}
 	c.mu.Lock()
-	if c.servingLost || c.lease.RelayLeaseRevision > 0 && !c.lease.ServingUntil.After(c.now()) {
+	old := c.Snapshot()
+	previous := old.Lease()
+	if c.servingLost || previous.RelayLeaseRevision > 0 && !previous.ServingUntil.After(c.now()) {
 		c.mu.Unlock()
 		return controloutage.ErrDeadline
 	}
-	if c.lease.RelayLeaseRevision != 0 && c.lease.RelayLeaseRevision != lease.RelayLeaseRevision {
+	if previous.RelayLeaseRevision != 0 && previous.RelayLeaseRevision != lease.RelayLeaseRevision {
 		c.mu.Unlock()
 		return errors.New("relay: control changed the active relay lease revision")
 	}
-	if c.lease.RelayLeaseRevision == lease.RelayLeaseRevision && c.lease.RelayLeaseRevision != 0 &&
-		(lease.RenewedAt.Before(c.lease.RenewedAt) || c.lease.Draining && !lease.Draining) {
+	if previous.RelayLeaseRevision == lease.RelayLeaseRevision && previous.RelayLeaseRevision != 0 &&
+		(lease.RenewedAt.Before(previous.RenewedAt) || previous.Draining && !lease.Draining) {
 		c.mu.Unlock()
 		return nil
 	}
-	previous := cloneLease(c.lease)
-	c.lease = cloneLease(lease)
+	next := old.renewed(lease)
+	c.lease.Store(next)
 	if c.leaseUpdated != nil {
 		close(c.leaseUpdated)
 	}
 	c.leaseUpdated = make(chan struct{})
-	current := cloneLease(c.lease)
+	current := next.Lease()
 	c.mu.Unlock()
 	c.leaseChanged(previous, current)
 	return nil
@@ -392,12 +433,12 @@ func (c *Controller) setLease(lease relayv1.RelayLease) error {
 func (c *Controller) clearLease() {
 	c.mu.Lock()
 	// drain acknowledgement is terminal for this process run, even after expiry.
-	if c.lease.Draining {
+	previous := c.Lease()
+	if previous.Draining {
 		c.mu.Unlock()
 		return
 	}
-	previous := cloneLease(c.lease)
-	c.lease = relayv1.RelayLease{}
+	c.lease.Store(nil)
 	c.mu.Unlock()
 	if previous.RelayLeaseRevision > 0 {
 		c.leaseChanged(previous, relayv1.RelayLease{})
@@ -555,6 +596,9 @@ func cloneLease(source relayv1.RelayLease) relayv1.RelayLease {
 	if source.DrainDeadline != nil {
 		value := *source.DrainDeadline
 		result.DrainDeadline = &value
+	}
+	if source.PeerSigningPublicKey != nil {
+		result.PeerSigningPublicKey = new(*source.PeerSigningPublicKey)
 	}
 	return result
 }

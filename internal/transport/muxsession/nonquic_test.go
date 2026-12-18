@@ -54,8 +54,8 @@ func TestQUICBorrowedDialerResolvesAndPreservesTransportConfiguration(t *testing
 }
 
 func TestNonQUICChildCloseAndDeadlinesLeaveSharedQUICAlive(t *testing.T) {
-	for _, pinned := range []bool{false, true} {
-		t.Run(map[bool]string{false: "transport", true: "source-pinned"}[pinned], func(t *testing.T) {
+	for _, mode := range []string{"transport", "shared", "source-pinned"} {
+		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			started := time.Now()
@@ -63,8 +63,11 @@ func TestNonQUICChildCloseAndDeadlinesLeaveSharedQUICAlive(t *testing.T) {
 			serverTLS, clientTLS := testTLSConfigs(t)
 			tlsReady := time.Now()
 			config := QUICConfig{}
-			if pinned {
+			switch mode {
+			case "source-pinned":
 				config.PinnedRemoteIPLimit = 4
+			case "shared":
+				config.Config = &quic.Config{EnableDatagrams: true}
 			}
 			listener, err := ListenQUIC("127.0.0.1:0", serverTLS, config)
 			if err != nil {
@@ -116,6 +119,9 @@ func TestNonQUICChildCloseAndDeadlinesLeaveSharedQUICAlive(t *testing.T) {
 			n, reply, err := serverPackets.ReadFrom(buffer)
 			if err != nil || string(buffer[:n]) != "\x00binding request" {
 				t.Fatal("shared socket did not deliver a non-QUIC packet", err)
+			}
+			if _, plain := reply.(*net.UDPAddr); plain != (mode != "source-pinned") {
+				t.Fatal("discovery changed its reply address contract")
 			}
 			if _, err := serverPackets.WriteTo([]byte("\x00binding response"), reply); err != nil {
 				t.Fatal(err)

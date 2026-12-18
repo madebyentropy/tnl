@@ -20,10 +20,10 @@ func serviceAcceptorFixture(t *testing.T, client *privateClaimControlStub, confi
 	t.Helper()
 	header := privateLifecycleHeader()
 	ref := tunnel.ServiceForwardingRef(header)
-	controller := &Controller{client: client, now: time.Now, lease: relayv1.RelayLease{
+	controller := controllerWithLease(client, relayv1.RelayLease{
 		RelayServiceId: ref.RelayServiceID, RelayId: header.RelayID, RelayRunId: header.RelayRunID,
 		RelayLeaseRevision: int64(header.RelayLeaseRevision), ServingUntil: header.ServingUntil,
-	}}
+	})
 	registry := NewServiceRegistry()
 	t.Cleanup(func() { _ = registry.Close() })
 	config := PublisherAcceptorConfig{Select: func(id string) (ServicePublisherTarget, bool) {
@@ -89,10 +89,10 @@ func TestPublisherClaimFailedHandshakeDisconnectsOnceAndKeepsBothErrors(t *testi
 		}
 	}
 	// cleanup uses the captured claim even after the process lease has changed.
-	claim.target.Control.mu.Lock()
-	claim.target.Control.lease.RelayRunId += "-restarted"
-	claim.target.Control.lease.RelayLeaseRevision++
-	claim.target.Control.mu.Unlock()
+	next := claim.target.Control.Lease()
+	next.RelayRunId += "-restarted"
+	next.RelayLeaseRevision++
+	claim.target.Control.lease.Store(NewLeaseSnapshot(next))
 	admissionErr := errors.Join(context.Canceled, errors.New("publisher acceptance failed"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

@@ -38,9 +38,15 @@ func (s *sourceQUICListener) nonQUICPackets(parent context.Context) net.PacketCo
 		case <-s.ctx.Done():
 			return 0, nil, net.ErrClosed
 		case packet := <-queue:
+			if s.shared != nil {
+				return copy(b, packet.data), packet.address, nil
+			}
 			return copy(b, packet.data), &nonQUICReplyAddr{address: packet.address, oob: packet.oob, owner: s}, nil
 		}
 	}, func(b []byte, addr net.Addr) (int, error) {
+		if s.shared != nil {
+			return s.shared.WriteTo(b, addr)
+		}
 		reply, ok := addr.(*nonQUICReplyAddr)
 		if !ok || reply.owner != s {
 			return 0, errors.New("muxsession: non-QUIC write requires a received reply address")

@@ -28,6 +28,7 @@ type PairBinding struct {
 	Role     uint8
 	Path     uint8
 	service  bool
+	grant    *servicePacketGrant
 	// AdmitPacket is an optional role-owned admission fence. it runs before
 	// queueing with only the header (nil payload). callbacks must be nonblocking,
 	// concurrency-safe, and never call back into this session.
@@ -44,11 +45,37 @@ func (b PairBinding) authentic(frame []byte, sender uint8) bool {
 	return valid && b.admit(p)
 }
 
-func (b PairBinding) admit(p tunnelv1.PeerPacket) bool {
+func (b *PairBinding) admit(p tunnelv1.PeerPacket) bool {
+	return b.admitExcept(p, nil)
+}
+
+func (b *PairBinding) admitExcept(p tunnelv1.PeerPacket, shared *servicePacketGrant) bool {
 	// admission needs only the authenticated header. a callback must not
 	// change bytes that another owner has already signed or verified.
 	p.Payload = nil
-	return b.AdmitPacket == nil || b.AdmitPacket(p)
+	return (b.AdmitPacket == nil || b.AdmitPacket(p)) && (b.grant == nil || b.grant == shared || b.grant.admit(p))
+}
+
+// check both installations before each physical submission. when the
+// relay installed one grant on both legs, check it once for this packet.
+// independent registration checks still apply on both sides.
+func (b *PairBinding) admitsFrom(p tunnelv1.PeerPacket, udp *sharedPeer, stream *SharedStreamCarrier) bool {
+	var src *PairBinding
+	switch {
+	case udp != nil:
+		if udp.ctx.Err() != nil {
+			return false
+		}
+		src = &udp.binding
+	case stream != nil:
+		if !stream.current() {
+			return false
+		}
+		src = &stream.pair.binding
+	default:
+		return b.admit(p)
+	}
+	return src.admitExcept(p, b.grant) && b.admit(p)
 }
 
 func (b PairBinding) packet(frame []byte, sender uint8) (tunnelv1.PeerPacket, bool) {
@@ -89,19 +116,23 @@ type sharedPeer struct {
 
 // ForwardDatagram moves one packet from the reader through admission to
 // the endpoint or forwarding writer. Data is immutable until Release.
-// only the shared reader can supply a verified delivery envelope. a stream
-// supplies standalone data; a nominated reader supplies a verified packet.
+// only a shared reader can supply a verified delivery envelope. only a
+// nominated reader can supply an endpoint-authenticated direct packet.
 type ForwardDatagram struct {
 	Data      []byte
 	source    *sharedPeer
 	wire      []byte
 	record    *muxsession.DatagramBuffer
+	stream    *streamRecord
 	packet    tunnelv1.PeerPacket
 	nominated packetStorage
 	revision  carrierRevision
 }
 
 func (f *ForwardDatagram) Release() {
+	if f.stream != nil {
+		f.stream.Release()
+	}
 	if f.nominated != nil {
 		f.nominated.Release()
 	}
@@ -116,13 +147,24 @@ func releaseDatagrams(frames []ForwardDatagram) {
 }
 
 func (e *ForwardDatagram) owns(frame []byte) bool {
-	return e != nil && e.source != nil && len(frame) != 0 &&
-		len(frame)+tunnelv1.PeerDeliveryHeaderBytes+tunnelv1.PeerDeliveryTagBytes == len(e.wire) &&
-		&frame[0] == &e.wire[tunnelv1.PeerDeliveryHeaderBytes]
+	if e == nil || len(frame) == 0 {
+		return false
+	}
+	start := tunnelv1.PeerDeliveryHeaderBytes
+	if e.stream != nil {
+		// stream records include the length prefix in their immutable bytes.
+		if e.source != nil || e.stream.source == nil || len(e.wire) == 0 || &e.wire[0] != &e.stream.bytes[0] {
+			return false
+		}
+		start += 2
+	} else if e.source == nil {
+		return false
+	}
+	return len(frame)+start+tunnelv1.PeerDeliveryTagBytes == len(e.wire) && &frame[0] == &e.wire[start]
 }
 
 // Header never exposes the payload to role admission. a standalone frame
-// or one from a stream has no delivery proof and needs its own parse.
+// has no delivery proof and needs its own parse.
 func (f *ForwardDatagram) Header() (tunnelv1.PeerPacket, bool) {
 	p, ok := f.parse(f.Data)
 	p.Payload = nil
@@ -138,10 +180,14 @@ func (e *ForwardDatagram) parse(frame []byte) (tunnelv1.PeerPacket, bool) {
 }
 
 func (e *ForwardDatagram) matches(dst PairBinding, frame []byte) bool {
-	if !e.owns(frame) {
-		return false
-	}
-	src := e.source.binding
+	return e != nil && e.source != nil && e.owns(frame) && e.source.binding.opposite(dst)
+}
+
+func (e *ForwardDatagram) matchesStream(dst PairBinding, frame []byte) bool {
+	return e != nil && e.stream != nil && e.owns(frame) && e.stream.source.pair.binding.opposite(dst)
+}
+
+func (src *PairBinding) opposite(dst PairBinding) bool {
 	return src.Delivery == dst.Delivery && src.service == dst.service && src.Role != dst.Role &&
 		src.Path == dst.Path && subtle.ConstantTimeCompare(src.Key[:], dst.Key[:]) == 1
 }
@@ -153,6 +199,8 @@ type deliveryDatagram struct {
 	// a relay can move a verified input record straight to its output
 	// scheduler. it still writes a fresh protected record on the other leg.
 	forwarded muxsession.OwnedDatagram
+	stream    *SharedStreamCarrier
+	source    *sharedPeer
 	peer      *sharedPeer
 	n         int
 	header    tunnelv1.PeerPacket
@@ -193,6 +241,8 @@ func (d *deliveryDatagram) release() {
 		d.fence = deliveryFence{}
 		d.retired = nil
 		d.peer = nil
+		d.stream = nil
+		d.source = nil
 		deliveryDatagrams.Put(d)
 	}
 }
@@ -215,10 +265,6 @@ type replayWindow struct {
 	sequence  [64]uint64
 	fragments [64]uint8
 	revision  [64]carrierRevision
-}
-
-func (w *replayWindow) accept(frame []byte) bool {
-	return w.acceptRevision(frame, carrierRevision{})
 }
 
 // the first fragment binds its sequence to one local carrier revision.
@@ -455,7 +501,7 @@ func (s *SharedDatagrams) admitRecords(records []muxsession.OwnedDatagram) int {
 			revision = p.destination.Generation()
 		}
 		_, frame, packet, err := p.receiveAuth.OpenPacket(data)
-		if err == nil && p.binding.matches(packet, 1-p.binding.Role) && p.binding.admit(packet) && p.replay.acceptPacket(packet, carrierRevision{}) {
+		if err == nil && p.binding.matches(packet, 1-p.binding.Role) && p.binding.admit(packet) && p.replay.acceptPacket(packet, revision) {
 			frames[count] = ForwardDatagram{Data: frame, revision: revision,
 				source: p, wire: data, record: record, packet: packet}
 			events[count] = PacketEvent{RelayUDP, packet.Path, Received, packet.Kind, len(packet.Payload)}
@@ -620,6 +666,14 @@ func (c *SharedDatagramCarrier) prepare(buf *deliveryDatagram, frame []byte, env
 	// header for fresh role checks without reparsing or lending the payload.
 	packet.Payload = nil
 	buf.header, buf.until, buf.peer = packet, until, c.peer
+	if envelope != nil {
+		buf.source = envelope.source
+	}
+	if envelope != nil && envelope.stream != nil {
+		// the mixed path needs a datagram proof, but keeps its stream
+		// installation through the last physical submission check.
+		buf.stream = envelope.stream.source
+	}
 	// the destination still checks its own authority, revision and deadline
 	// and seals a fresh AES-GCM record with its own key and packet number.
 	// a changed key or binding always needs a new delivery MAC.
@@ -719,7 +773,7 @@ func (c *SharedDatagramCarrier) Receive(ctx context.Context) ([]byte, error) {
 
 // Carrier.Receive transfers a standalone slice; it has no release callback.
 func (e *ForwardDatagram) detach() []byte {
-	if e.record == nil && e.nominated == nil {
+	if e.record == nil && e.nominated == nil && e.stream == nil {
 		return e.Data
 	}
 	data := bytes.Clone(e.Data)

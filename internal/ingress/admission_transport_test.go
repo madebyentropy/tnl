@@ -30,7 +30,7 @@ type admissionTransportFixture struct {
 	header          tunnelv1.ServiceForwardingHeader
 	server          *forwardingTestServer
 	publisherServer *forwardingTestServer
-	lease           atomic.Pointer[relayv1.RelayLease]
+	lease           atomic.Pointer[relay.LeaseSnapshot]
 	released        chan struct{}
 }
 
@@ -156,9 +156,9 @@ func newAdmissionTransportFixture(t *testing.T, observers ...admissionTransportO
 	t.Cleanup(func() { publisherServer.cancel(); _ = publisher.Close() })
 	ingressAwait(t, ready)
 	f := &admissionTransportFixture{publisher: publisher, publisherServer: publisherServer, wire: transport, released: make(chan struct{}, 16)}
-	f.lease.Store(&lease)
+	f.lease.Store(relay.NewLeaseSnapshot(lease))
 	forwardingConfig := relay.ForwardingAcceptorConfig{ServiceRegistry: registry,
-		CurrentLease: func() relayv1.RelayLease { return *f.lease.Load() }, ClusterSecrets: forwardingTestSecrets(t), StreamCapacity: 1,
+		CurrentLease: f.lease.Load, ClusterSecrets: forwardingTestSecrets(t), StreamCapacity: 1,
 		StreamsDelta: func(delta int) {
 			if delta == -1 {
 				f.released <- struct{}{}
@@ -282,9 +282,9 @@ func TestServiceForwardingLeaseAndCapacityRejectionBeforeAcknowledgment(t *testi
 				assertAdmissionCode(t, err, tunnelv1.CapacityExceeded)
 			}
 			if boundary == "lease" {
-				lease := *f.lease.Load()
+				lease := f.lease.Load().Lease()
 				lease.RelayRunId += "-restarted"
-				f.lease.Store(&lease)
+				f.lease.Store(relay.NewLeaseSnapshot(lease))
 			}
 			if boundary == "cancellation" {
 				cancel()

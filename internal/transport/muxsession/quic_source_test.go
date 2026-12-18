@@ -104,6 +104,70 @@ func TestQUICSourcePinRejectsMigratedFramesBeforeDispatch(t *testing.T) {
 	}
 }
 
+func TestSharedQUICUsesOneManagementSocketAcrossSources(t *testing.T) {
+	for _, mode := range []string{"basic", "metadata"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			labels := &relabeledQUICSocket{PacketConn: packet}
+			var socket net.PacketConn = labels
+			if mode == "metadata" {
+				socket = &relabeledQUICOOBSocket{labels}
+			}
+			serverTLS, clientTLS := testTLSConfigs(t)
+			config := QUICConfig{Config: &quic.Config{EnableDatagrams: true}}
+			listener, err := ListenQUICPacket(socket, serverTLS, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			var pairs [][2]Session
+			for i, want := range []string{"127.0.0.1", "127.0.0.2"} {
+				labels.moved.Store(i == 1)
+				client, err := (QUICConnector{TLSConfig: clientTLS, Config: config, Dialer: testQUICTransport(t)}).Connect(ctx,
+					Endpoint{Address: listener.Addr().String(), ServerName: "relay.test"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer client.Close()
+				server, err := listener.Accept(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer server.Close()
+				if server.(*quicSession).RemoteIPBound() || server.(AcceptedPeer).RemoteAddr().(*net.UDPAddr).IP.String() != want {
+					t.Fatal("management connection lost its observed source", want)
+				}
+				pairs = append(pairs, [2]Session{client, server})
+			}
+			if err := listener.StopAccepting(); err != nil {
+				t.Fatal(err)
+			}
+			if listener.sources.shared == nil || len(listener.sources.sources) != 0 {
+				t.Fatal("shared listener allocated per-source transports")
+			}
+			for i, pair := range pairs {
+				labels.moved.Store(i == 1)
+				if n, err := pair[0].(DatagramSession).SendDatagrams(ctx, [][]byte{{byte(i)}}, nil); err != nil || n != 1 {
+					t.Fatal(n, err)
+				}
+				got, err := receiveDatagram(ctx, pair[1].(DatagramSession))
+				if err != nil || !bytes.Equal(got, []byte{byte(i)}) {
+					t.Fatal("draining changed the protected source", i, err)
+				}
+				assertRoundTrip(t, pair[0], pair[1], "drain shared management")
+			}
+			if err := listener.Close(); err != nil || listener.sources.queuedBytes != 0 {
+				t.Fatal("shutdown retained shared socket buffers", err)
+			}
+		})
+	}
+}
+
 func testQUICSourcePinRejectsMigratedFramesBeforeDispatch(t *testing.T, mode string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -321,6 +385,7 @@ func TestQUICSourcePinRejectsInvalidStartupBeforeTakingTraffic(t *testing.T) {
 	for _, config := range []QUICConfig{
 		{PinnedRemoteIPLimit: -1},
 		{PinnedRemoteIPLimit: 3, Config: &quic.Config{Versions: []quic.Version{0}}},
+		{Config: &quic.Config{EnableDatagrams: true, Versions: []quic.Version{0}}},
 	} {
 		packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
 		if err != nil {

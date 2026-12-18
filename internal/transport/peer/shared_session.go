@@ -90,7 +90,7 @@ func (s *SharedSession) RegisterForwarding(binding PairBinding, initiate bool, d
 	if err != nil {
 		return nil, err
 	}
-	return &ForwardingRegistration{publisher: publisher, connector: destination, fixed: binding.service}, nil
+	return newForwardingRegistration(publisher, destination, binding.service), nil
 }
 
 func (s *SharedSession) register(binding PairBinding, initiate bool, destination *CarrierSlot) (forwardingCarrier, error) {

@@ -18,10 +18,20 @@ func ServiceDelivery(h tunnelv1.ServiceForwardingHeader, role uint8, admit func(
 		return PairBinding{}, ErrConfiguration
 	}
 	id := sha256.Sum256([]byte("tnl-service-delivery-v2\x00" + h.Peer.PeerID + string([]byte{h.ConnectionSlot})))
-	return PairBinding{
+	b := PairBinding{
 		Delivery: tunnelv1.PeerDelivery{Pair: [16]byte(id[:16]), Generation: h.Peer.Revision},
-		Key:      [32]byte(h.Peer.DeliveryKey), Role: role, Path: h.ConnectionSlot, service: true, AdmitPacket: admit,
-	}, nil
+		Key:      [32]byte(h.Peer.DeliveryKey), Role: role, Path: h.ConnectionSlot, service: true,
+	}
+	if admit != nil {
+		b.grant = &servicePacketGrant{admit}
+	}
+	return b, nil
+}
+
+// the relay copies this one grant into both legs when it opens a circuit.
+// equal keys or delivery IDs alone do not imply the same live authority.
+type servicePacketGrant struct {
+	admit func(tunnelv1.PeerPacket) bool
 }
 
 // register before acknowledging activation, so a WSS introduction can never

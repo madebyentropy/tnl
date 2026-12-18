@@ -92,7 +92,7 @@ func (r *ServiceRegistry) connectorCandidate(ref tunnelv1.ServicePublisherConnec
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.connections[ref.PublisherConnectionID]
-	if r.closed || c == nil || c.ref != ref || c.packets == nil || c.lease.RelayServiceId != lease.RelayServiceId || c.lease.RelayId != lease.RelayId || c.lease.RelayRunId != lease.RelayRunId || c.lease.RelayLeaseRevision != lease.RelayLeaseRevision {
+	if r.closed.Load() || r.draining.Load() || c == nil || c.ref != ref || c.packets == nil || leaseID(&c.lease) != leaseID(&lease) {
 		return nil, false
 	}
 	c.paths.mu.Lock()
@@ -108,6 +108,7 @@ type connectorDelivery struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	claim           connectorClaim
+	grant           connectorPacketGrant
 	proof           tunnelv1.ConnectorPairLegProof
 	carrier         *connectorBindingCarrier
 	bridge          atomic.Pointer[connectorBridge]
@@ -117,9 +118,9 @@ type connectorDelivery struct {
 // a candidate spends one immutable opening deadline. activation joins its
 // preparation worker before transferring authority to the bridge; no carrier
 // timer remains that could later cancel an independently renewed binding.
-func newConnectorDelivery(ctx context.Context, publisher <-chan struct{}, proof tunnelv1.ConnectorPairLegProof, claim connectorClaim) *connectorDelivery {
+func newConnectorDelivery(ctx context.Context, publisher <-chan struct{}, proof tunnelv1.ConnectorPairLegProof, claim connectorClaim, grant connectorPacketGrant) *connectorDelivery {
 	life, cancel := context.WithCancel(ctx)
-	d := &connectorDelivery{ctx: life, cancel: cancel, proof: proof, claim: claim}
+	d := &connectorDelivery{ctx: life, cancel: cancel, proof: proof, claim: claim, grant: grant}
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -160,7 +161,8 @@ func (d *connectorDelivery) admit(packet tunnelv1.PeerPacket) bool {
 		defer b.mu.Unlock()
 		return b.admitLocked(d, packet)
 	}
-	return d.ctx.Err() == nil && d.claim.receipt.ExpiresAt.After(time.Now()) && d.claim.source.check() == nil && connectorProbe(packet)
+	return connectorProbe(packet) && d.claim.source.check() == nil && d.grant.live(d.claim.receipt.ExpiresAt) &&
+		d.ctx.Err() == nil && d.bridge.Load() == nil
 }
 
 func (d *connectorDelivery) renew(ctx context.Context, a *ConnectorAcceptor, outer muxsession.Session, proof tunnelv1.ConnectorPairLegProof) (tunnelv1.ConnectorPairLegAccepted, error) {
@@ -211,6 +213,9 @@ func (d *connectorDelivery) renew(ctx context.Context, a *ConnectorAcceptor, out
 	if err = errors.Join(err, d.claim.source.check(), context.Cause(d.ctx), context.Cause(call), bridgeCause); err != nil {
 		return tunnelv1.ConnectorPairLegAccepted{}, connectorClaimError(err)
 	}
+	if !d.grant.live(until) {
+		return tunnelv1.ConnectorPairLegAccepted{}, &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
+	}
 	if b == nil && next.receipt.ExpiresAt.Before(until) {
 		// an immutable candidate cannot adopt a shorter preparation grant.
 		// retire it rather than later activating under the older opening budget.
@@ -238,6 +243,7 @@ type connectorBridge struct {
 	forwardErr error
 	cleanupErr error
 	publisher  *peer.ForwardingRegistration
+	grant      connectorPacketGrant
 	connector  *peer.CarrierSlot
 	replace    sync.Mutex
 	mu         sync.Mutex
@@ -264,9 +270,12 @@ func (p *connectorPacketSession) selectBridge(ctx context.Context, a *ConnectorA
 	if err := d.claim.source.check(); err != nil {
 		return nil, err
 	}
+	if !d.claim.receipt.ExpiresAt.After(time.Now()) {
+		return nil, denied
+	}
 	lease, valid := a.currentLease(d.proof)
 	connection, present := a.Publishers.connectorCandidate(d.claim.ref, lease)
-	if !valid || !present || connection.packets != p {
+	if !valid || !present || connection.packets != p || d.grant.authority.connection != connection || !d.grant.live(d.claim.receipt.ExpiresAt) {
 		return nil, &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 	}
 	if _, replacement := activation.Replacement(); replacement {
@@ -303,13 +312,17 @@ func (p *connectorPacketSession) selectBridge(ctx context.Context, a *ConnectorA
 	// must start a fresh initial activation, never inherit its handoff history.
 	lease, valid = a.currentLease(d.proof)
 	connection, present = a.Publishers.connectorCandidate(d.claim.ref, lease)
-	if !valid || !present || connection.packets != p {
+	if !valid || !present || connection.packets != p || d.grant.authority.connection != connection {
 		return nil, &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 	}
 	p.mu.Lock()
 	if !d.claim.receipt.ExpiresAt.After(time.Now()) {
 		p.mu.Unlock()
 		return nil, denied
+	}
+	if !d.grant.live(d.claim.receipt.ExpiresAt) {
+		p.mu.Unlock()
+		return nil, &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 	}
 	if p.stoppedLocked() || ctx.Err() != nil || d.ctx.Err() != nil {
 		p.mu.Unlock()
@@ -328,7 +341,7 @@ func (p *connectorPacketSession) selectBridge(ctx context.Context, a *ConnectorA
 	// bridge. serve observes the actual borrowed transport lifetime and Close
 	// joins every registered bridge before the packet owner returns.
 	life, cancel := context.WithCancel(context.Background())
-	b = &connectorBridge{ctx: life, cancel: cancel, done: make(chan struct{}),
+	b = &connectorBridge{ctx: life, cancel: cancel, done: make(chan struct{}), grant: d.grant,
 		connector: connector, active: d, until: d.claim.receipt.ExpiresAt, state: d.claim.receipt.BindingState, claim: d.claim, proof: d.proof,
 		handoff: initialHandoff(activation, d.proof.RequestedAt)}
 	carrier, err := p.RegisterForwarding(peerBinding(d.claim, id, 0, b.admit), true, connector)
@@ -344,7 +357,7 @@ func (p *connectorPacketSession) selectBridge(ctx context.Context, a *ConnectorA
 	// commit the stable initial operation before installing its candidate. a
 	// canceled socket or lost acknowledgement must not strand this generation.
 	p.bridges[id] = b
-	go b.serve(p, a, connection, id)
+	go b.serve(p, id)
 	p.mu.Unlock()
 	return b.installCarrier(ctx, d, nil)
 }
@@ -366,8 +379,8 @@ func (b *connectorBridge) admit(packet tunnelv1.PeerPacket) bool {
 }
 
 func (b *connectorBridge) admitLocked(d *connectorDelivery, packet tunnelv1.PeerPacket) bool {
-	return b.ctx.Err() == nil && b.until.After(time.Now()) && b.active == d && d.ctx.Err() == nil && d.claim.source.check() == nil &&
-		(b.state == tunnelv1.ConnectorPeerLegBindingActive || connectorProbe(packet))
+	return b.active == d && (b.state == tunnelv1.ConnectorPeerLegBindingActive || connectorProbe(packet)) &&
+		d.claim.source.check() == nil && d.grant.live(b.until) && b.ctx.Err() == nil && d.ctx.Err() == nil
 }
 
 func (p *connectorPacketSession) removeBridge(id [16]byte, b *connectorBridge) {
@@ -403,6 +416,11 @@ func (b *connectorBridge) replaceCarrier(ctx context.Context, d *connectorDelive
 		b.claim.key != d.claim.key || b.claim.ref != d.claim.ref || b.claim.receipt.SourceIP != d.claim.receipt.SourceIP {
 		b.mu.Unlock()
 		return nil, denied
+	}
+	if b.grant.authority.lease != d.grant.authority.lease || b.grant.authority.installed != d.grant.authority.installed ||
+		b.grant.signer != d.grant.signer || !d.grant.live(b.until) {
+		b.mu.Unlock()
+		return nil, &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 	}
 	handoff := b.handoff
 	switch handoff.record(selection, d.proof.RequestedAt) {
@@ -443,6 +461,7 @@ func (b *connectorBridge) installCarrier(ctx context.Context, d, old *connectorD
 	}
 	b.mu.Lock()
 	expired := !b.until.After(time.Now())
+	stale := !d.grant.live(b.until)
 	current := err == nil && b.ctx.Err() == nil && !expired
 	lost := ctx.Err() != nil || d.ctx.Err() != nil
 	if lost && b.active == d {
@@ -456,6 +475,10 @@ func (b *connectorBridge) installCarrier(ctx context.Context, d, old *connectorD
 	if !current {
 		b.cancel()
 		return nil, errors.Join(&tunnel.ProtocolError{Code: tunnelv1.Unavailable}, err, context.Cause(ctx))
+	}
+	if stale {
+		b.cancel()
+		return nil, &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 	}
 	if sourceErr := d.claim.source.check(); sourceErr != nil {
 		b.mu.Lock()
@@ -489,7 +512,7 @@ func (b *connectorBridge) detach(d *connectorDelivery) {
 	}
 }
 
-func (b *connectorBridge) serve(owner *connectorPacketSession, a *ConnectorAcceptor, connection *serviceConnection, id [16]byte) {
+func (b *connectorBridge) serve(owner *connectorPacketSession, id [16]byte) {
 	var workers sync.WaitGroup
 	finished := make(chan struct{}, 2)
 	var results [2]error
@@ -539,8 +562,10 @@ func (b *connectorBridge) serve(owner *connectorPacketSession, a *ConnectorAccep
 		case <-timer.C:
 		case <-ticker.C:
 			timer.Stop()
-			lease, valid := a.currentLease(b.proof)
-			if c, present := a.Publishers.connectorCandidate(b.claim.ref, lease); !valid || !present || c != connection {
+			b.mu.Lock()
+			current := b.grant.live(b.until)
+			b.mu.Unlock()
+			if !current {
 				return
 			}
 		}

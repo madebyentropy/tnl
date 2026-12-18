@@ -193,17 +193,7 @@ func ListenQUICPacket(packet net.PacketConn, tlsConfig *tls.Config, config QUICC
 		_ = packet.Close()
 		return nil, err
 	}
-	if config.PinnedRemoteIPLimit > 0 {
-		return listenSourceQUIC(packet, serverConfig, config, ALPN)
-	}
-	transport := &quic.Transport{Conn: packet}
-	listener, err := transport.Listen(serverConfig, quicConfig(config.Config))
-	if err != nil {
-		_ = transport.Close()
-		_ = packet.Close()
-		return nil, fmt.Errorf("muxsession: listen QUIC: %w", err)
-	}
-	return &QUICListener{listener: listener, transport: transport, packetConn: packet, alpn: ALPN}, nil
+	return listenQUICSocket(packet, serverConfig, config, ALPN)
 }
 
 func listenQUICWithALPN(address string, tlsConfig *tls.Config, config QUICConfig, alpn string) (*QUICListener, error) {
@@ -226,7 +216,11 @@ func listenQUICWithALPN(address string, tlsConfig *tls.Config, config QUICConfig
 	if err != nil {
 		return nil, fmt.Errorf("muxsession: listen QUIC UDP: %w", err)
 	}
-	if config.PinnedRemoteIPLimit > 0 {
+	return listenQUICSocket(packetConn, serverConfig, config, alpn)
+}
+
+func listenQUICSocket(packetConn net.PacketConn, serverConfig *tls.Config, config QUICConfig, alpn string) (*QUICListener, error) {
+	if config.PinnedRemoteIPLimit > 0 || config.Config != nil && config.Config.EnableDatagrams {
 		return listenSourceQUIC(packetConn, serverConfig, config, alpn)
 	}
 	transport := &quic.Transport{Conn: packetConn}
@@ -270,12 +264,12 @@ func (l *QUICListener) Accept(ctx context.Context) (Session, error) {
 		if l.sources != nil {
 			return l.sources.relay
 		}
-		return l.relay.start(l.transport)
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	session.remoteIPBound = l.sources != nil
+	session.remoteIPBound = l.sources != nil && l.sources.limit > 0
 	return session, nil
 }
 

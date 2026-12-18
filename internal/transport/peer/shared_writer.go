@@ -117,7 +117,7 @@ func (t *deliveryTurn) contains(p *sharedPeer) bool {
 }
 
 func (d *deliveryDatagram) current() bool {
-	return d.peer.ctx.Err() == nil && d.peer.binding.admit(d.header) &&
+	return d.peer.ctx.Err() == nil && d.peer.binding.admitsFrom(d.header, d.source, d.stream) &&
 		(d.retired == nil || d.retired.Err() == nil) && (d.until.IsZero() || time.Now().Before(d.until))
 }
 

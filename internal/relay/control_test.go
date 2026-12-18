@@ -28,6 +28,17 @@ func TestRelayControlErrorHandlesEmptyProblem(t *testing.T) {
 	}
 }
 
+func controllerWithLease(client ControlClient, lease relayv1.RelayLease) *Controller {
+	c := &Controller{client: client, now: time.Now}
+	c.lease.Store(NewLeaseSnapshot(lease))
+	return c
+}
+
+func fixedLease(lease relayv1.RelayLease) func() *LeaseSnapshot {
+	snapshot := NewLeaseSnapshot(lease)
+	return func() *LeaseSnapshot { return snapshot }
+}
+
 func TestDirectClaimProblemsPreserveProtocolCodesAndClearStaleLease(t *testing.T) {
 	credential, _, err := credentials.NewPublisherConnectionCredential()
 	if err != nil {
@@ -58,14 +69,15 @@ func TestDirectClaimProblemsPreserveProtocolCodesAndClearStaleLease(t *testing.T
 			t.Fatalf("direct adapter accepted store error %v", test.failure)
 		}
 		cleared := false
-		controller := &Controller{lease: relayv1.RelayLease{RelayLeaseRevision: 1}, leaseChanged: func(previous, current relayv1.RelayLease) {
+		controller := controllerWithLease(nil, relayv1.RelayLease{RelayLeaseRevision: 1})
+		controller.leaseChanged = func(previous, current relayv1.RelayLease) {
 			cleared = previous.RelayLeaseRevision == 1 && current.RelayLeaseRevision == 0
-		}}
+		}
 		if code := ControlErrorCode(controller.responseError("claim", err)); code != test.code {
 			t.Fatalf("%v: code = %s, want %s", test.failure, code, test.code)
 		}
-		if want := errors.Is(test.failure, controlstate.ErrRelayLeaseStale); cleared != want || (controller.lease.RelayLeaseRevision == 0) != want {
-			t.Fatalf("%v: cleared=%v, lease=%#v", test.failure, cleared, controller.lease)
+		if want := errors.Is(test.failure, controlstate.ErrRelayLeaseStale); cleared != want || (controller.Lease().RelayLeaseRevision == 0) != want {
+			t.Fatalf("%v: cleared=%v, lease=%#v", test.failure, cleared, controller.Lease())
 		}
 	}
 }

@@ -14,7 +14,7 @@ import (
 )
 
 func TestPublicPeerCarrierReserveBatchIsAtomicAndIdempotent(t *testing.T) {
-	f := newPeerReservationsFixture(3)
+	f := newPeerReservationsFixture(t, 3)
 	ids := relayBatchVisitorIDs(5)
 	f.reserve(t, true, ids[0])
 	f.reserve(t, true, ids[:3]...)
@@ -54,7 +54,7 @@ func TestPublicPeerCarrierReserveBatchBoundIsNotVisitorCapacity(t *testing.T) {
 }
 
 func TestPublicPeerCarrierReserveBatchesCannotPartiallyInterleave(t *testing.T) {
-	f := newPeerReservationsFixture(3)
+	f := newPeerReservationsFixture(t, 3)
 	ids := relayBatchVisitorIDs(5)
 	f.reserve(t, true, ids[0])
 	batches := [][]string{{ids[0], ids[1], ids[2]}, {ids[0], ids[3], ids[4]}}
@@ -91,18 +91,22 @@ type peerReservationsFixture struct {
 	header   tunnelv1.ServiceForwardingHeader
 }
 
-func newPeerReservationsFixture(capacity int) *peerReservationsFixture {
+func newPeerReservationsFixture(t *testing.T, capacity int) *peerReservationsFixture {
+	t.Helper()
 	f := &peerReservationsFixture{}
 	now := time.Now()
 	f.header = servicePeerTestHeader(now)
 	lease := relayv1.RelayLease{RelayServiceId: f.header.RelayServiceID, RelayId: f.header.RelayID, RelayRunId: f.header.RelayRunID,
 		RelayLeaseRevision: int64(f.header.RelayLeaseRevision), ServingUntil: f.header.ServingUntil}
 	f.acceptor = &ForwardingAcceptor{streams: make(chan struct{}, capacity),
-		now: func() time.Time { return now }, currentLease: func() relayv1.RelayLease { return lease },
+		now: func() time.Time { return now }, snapshot: fixedLease(lease),
 		streamsDelta: func(delta int) { f.charged += delta }, capacityRejected: func() {}}
 	connection := &serviceConnection{paths: newStreamLifetime(nil), ref: tunnel.ServiceForwardingRef(f.header), lease: lease}
-	f.carrier = &servicePeerCarrier{connection: connection, visitors: make(map[string]struct{}), header: f.header, revision: f.header.Peer.Revision}
-	f.acceptor.registry = &ServiceRegistry{connections: map[string]*serviceConnection{connection.ref.PublisherConnectionID: connection}}
+	f.acceptor.registry = NewServiceRegistry()
+	if err := f.acceptor.registry.insert(connection); err != nil {
+		t.Fatal(err)
+	}
+	f.carrier = newServicePeerCarrier(t.Context(), nil, f.header, connection.packetAuthority(f.acceptor.snapshot, f.acceptor.snapshot()), f.acceptor.now)
 	return f
 }
 
@@ -164,7 +168,10 @@ func TestPublicPeerCarrierReserveBatchRequiresCurrentCarrierAndLease(t *testing.
 		"carrier lease": func(f *servicePeerBatchFixture, _ *tunnelv1.ServiceForwardingHeader) {
 			f.carrier.header.ServingUntil = f.now
 		},
-		"current lease":  func(f *servicePeerBatchFixture, _ *tunnelv1.ServiceForwardingHeader) { f.lease.ServingUntil = f.now },
+		"current lease": func(f *servicePeerBatchFixture, _ *tunnelv1.ServiceForwardingHeader) {
+			f.lease.ServingUntil = f.now
+			f.acceptor.snapshot = fixedLease(f.lease)
+		},
 		"relay revision": func(_ *servicePeerBatchFixture, h *tunnelv1.ServiceForwardingHeader) { h.RelayLeaseRevision++ },
 		"assignment revision": func(_ *servicePeerBatchFixture, h *tunnelv1.ServiceForwardingHeader) {
 			h.ConnectionAssignmentRevision++
@@ -199,7 +206,6 @@ func newServicePeerBatchFixture(t *testing.T, capacity int) *servicePeerBatchFix
 	t.Helper()
 	f := &servicePeerBatchFixture{servicePeerCleanupFixture: newServicePeerCleanupFixture(t), now: time.Now()}
 	f.lease = f.acceptor.currentLease()
-	f.acceptor.currentLease = func() relayv1.RelayLease { return f.lease }
 	f.acceptor.now = func() time.Time { return f.now }
 	f.acceptor.streams = make(chan struct{}, capacity)
 	h := f.request.Header
@@ -207,7 +213,7 @@ func newServicePeerBatchFixture(t *testing.T, capacity int) *servicePeerBatchFix
 	if !ok {
 		t.Fatal("batch fixture has no current publisher")
 	}
-	f.carrier = &servicePeerCarrier{header: h, connection: connection, visitors: make(map[string]struct{}), changed: make(chan struct{}), revision: h.Peer.Revision}
+	f.carrier = newServicePeerCarrier(f.ctx, f.cancel, h, connection.packetAuthority(f.acceptor.snapshot, f.acceptor.snapshot()), f.acceptor.now)
 	key := servicePeerCarrierKey{f.request.OwnerSession(), h.Peer.PeerID, h.ConnectionSlot}
 	f.acceptor.peers = map[servicePeerCarrierKey]*servicePeerCarrier{key: f.carrier}
 	return f

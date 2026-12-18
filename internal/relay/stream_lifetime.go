@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 )
@@ -17,7 +18,7 @@ type streamLifetime struct {
 	session *tunnel.Session
 
 	mu             sync.Mutex
-	draining       bool
+	draining       atomic.Bool
 	closed         bool
 	opening        int
 	carrierOpening int
@@ -99,7 +100,7 @@ func (c *streamLifetime) Drain(ctx context.Context) error {
 		c.mu.Unlock()
 		return net.ErrClosed
 	}
-	c.draining = true
+	c.draining.Store(true)
 	for c.opening != 0 || len(c.streams) != 0 {
 		changed := c.changed
 		c.mu.Unlock()
@@ -122,7 +123,7 @@ func (c *streamLifetime) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.closed = true
-		c.draining = true
+		c.draining.Store(true)
 		streams := c.snapshotLocked()
 		c.notifyLocked()
 		c.mu.Unlock()
@@ -146,7 +147,7 @@ func (c *streamLifetime) stateErrorLocked() error {
 	if c.closed {
 		return net.ErrClosed
 	}
-	if c.draining {
+	if c.draining.Load() {
 		return ErrDraining
 	}
 	return nil

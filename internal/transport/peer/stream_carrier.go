@@ -5,7 +5,9 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -65,10 +67,6 @@ func (c *registeredStreamCarrier) carrier(ctx context.Context, send bool) (*Shar
 }
 
 func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error {
-	return c.sendFrame(ctx, frame, carrierRevision{})
-}
-
-func (c *registeredStreamCarrier) sendFrame(ctx context.Context, frame []byte, source carrierRevision) error {
 	// a QUIC peer may be probing across a mixed bridge, or still have
 	// size evidence from before the other leg switched to a stream.
 	if len(frame) > tunnelv1.MaxPeerFrameBytes {
@@ -77,8 +75,72 @@ func (c *registeredStreamCarrier) sendFrame(ctx context.Context, frame []byte, s
 		}
 		return tunnelv1.ErrPeerPacket
 	}
-	_, err := c.sendPackets(ctx, []queuedFrame{{data: frame, revision: source}}, nil)
+	_, err := c.sendPackets(ctx, []queuedFrame{{data: frame}}, nil)
 	return err
+}
+
+// the connector stream is retired with its slot. interrupt an entered
+// write on removal; its partial prefix can never reach a successor.
+func (c *registeredStreamCarrier) SendPacketsBefore(ctx context.Context, frames []ForwardDatagram, until time.Time, retired context.Context) error {
+	if len(frames) == 0 || len(frames) > muxsession.DatagramBurst {
+		return ErrConfiguration
+	}
+	if until.IsZero() {
+		until = time.Now().Add(time.Second)
+	}
+	call, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	if retired != nil {
+		if retired.Err() != nil {
+			return ErrFrameDropped
+		}
+		stop := context.AfterFunc(retired, cancel)
+		defer stop()
+	}
+	return c.forwardPackets(call, frames, frames[0].revision)
+}
+
+// never combine a probe with data, or put a whole UDP packet on a stream.
+// the retained publisher stream finishes an entered write under its original
+// deadline. the next write checks the same source revision again.
+func (c *registeredStreamCarrier) forwardPackets(ctx context.Context, ready []ForwardDatagram, revision carrierRevision) error {
+	var frames [directBurst]queuedFrame
+	submitted := 0
+	for len(ready) != 0 {
+		n := 0
+		for n < min(len(ready), len(frames)) {
+			f := &ready[n]
+			if f.revision.slot != nil && f.revision != revision {
+				return ErrFrameDropped
+			}
+			packet, ok := f.Header()
+			if !ok {
+				return tunnelv1.ErrPeerPacket
+			}
+			if len(f.Data) > tunnelv1.MaxPeerFrameBytes || n != 0 && packet.Kind != tunnelv1.PeerData {
+				break
+			}
+			frames[n] = queuedFrame{data: f.Data, envelope: f, revision: revision, kind: packet.Kind}
+			n++
+			if packet.Kind != tunnelv1.PeerData {
+				break
+			}
+		}
+		if n == 0 {
+			ready = ready[1:]
+			continue
+		}
+		sent, err := c.sendPackets(ctx, frames[:n], nil)
+		if err != nil && err != ErrFrameDropped {
+			return err
+		}
+		submitted += sent
+		ready = ready[n:]
+	}
+	if submitted == 0 {
+		return ErrFrameDropped
+	}
+	return nil
 }
 
 // write only already queued fragments from one endpoint and one revision.
@@ -113,6 +175,31 @@ func (e *Endpoint) streamWriteCurrent(frame queuedFrame) bool {
 		(frame.kind != tunnelv1.PeerData || e.bindingActive)
 }
 
+func (f *ForwardDatagram) streamWriteAllowed(header tunnelv1.PeerPacket, dst *PairBinding) bool {
+	switch {
+	case f == nil:
+		return dst.admit(header)
+	case f.stream != nil:
+		return dst.admitsFrom(header, nil, f.stream.source)
+	default:
+		return dst.admitsFrom(header, f.source, nil)
+	}
+}
+
+// these are registration bytes, never TLS ciphertext. a different mode,
+// key or delivery always needs the destination's own proof.
+func (p *StreamPair) frameTo(dst []byte, frame queuedFrame) (int, error) {
+	if frame.envelope.matchesStream(p.binding, frame.data) {
+		wire := frame.envelope.wire
+		if len(wire) > len(dst) {
+			return 0, io.ErrShortBuffer
+		}
+		return copy(dst, wire), nil
+	}
+	wire, err := p.auth.SealFrameTo(dst, p.binding.Delivery, frame.data)
+	return len(wire), err
+}
+
 func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame, endpoint *Endpoint) (int, error) {
 	if len(frames) == 0 || len(frames) > directBurst {
 		return 0, tunnelv1.ErrPeerPacket
@@ -122,25 +209,27 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 	defer streamBursts.Put(b)
 	var events [directBurst]PacketEvent
 	var headers [directBurst]tunnelv1.PeerPacket
+	var sources [directBurst]*ForwardDatagram
 	var ends [directBurst]int
 	count, used := 0, 0
 	for _, frame := range frames {
-		packet, valid := p.binding.packet(frame.data, p.binding.Role)
-		if !valid || len(frames) > 1 && packet.Kind != tunnelv1.PeerData {
+		packet, valid := frame.envelope.parse(frame.data)
+		if !valid || !p.binding.matches(packet, p.binding.Role) || len(frames) > 1 && packet.Kind != tunnelv1.PeerData {
 			return 0, tunnelv1.ErrPeerPacket
 		}
 		if !p.binding.admit(packet) {
 			continue
 		}
-		wire, err := p.auth.SealFrameTo(b[used:], p.binding.Delivery, frame.data)
+		size, err := p.frameTo(b[used:], frame)
 		if err != nil {
 			return 0, err
 		}
-		used += len(wire)
+		used += size
 		ends[count] = used
 		events[count] = PacketEvent{RelayWSS, packet.Path, Attempted, packet.Kind, len(packet.Payload)}
 		packet.Payload = nil
 		headers[count] = packet
+		sources[count] = frame.envelope
 		count++
 	}
 	if count == 0 {
@@ -160,8 +249,8 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 		if !c.current() {
 			return net.ErrClosed
 		}
-		for _, header := range headers[:count] {
-			if !p.binding.admit(header) {
+		for i, header := range headers[:count] {
+			if !sources[i].streamWriteAllowed(header, &p.binding) {
 				return ErrFrameDropped
 			}
 		}
@@ -201,16 +290,14 @@ func (c *registeredStreamCarrier) Receive(ctx context.Context) ([]byte, error) {
 }
 
 func (c *registeredStreamCarrier) ReceivePackets(ctx context.Context, dst []ForwardDatagram) (int, error) {
+	if len(dst) == 0 {
+		return 0, nil
+	}
 	live, err := c.carrier(ctx, false)
 	if err != nil {
 		return 0, err
 	}
-	frame, err := live.receive(ctx)
-	if err != nil {
-		return 0, err
-	}
-	dst[0] = ForwardDatagram{Data: frame.data, revision: frame.revision}
-	return 1, nil
+	return live.receivePackets(ctx, dst)
 }
 
 func (c *registeredStreamCarrier) Close() error { return c.pair.Close() }

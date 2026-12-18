@@ -23,8 +23,9 @@ const (
 	sourceQUICOOBBytes     = 128
 )
 
-// sourceQUICListener owns one UDP reader and bounded virtual sockets, one for
-// each canonical source IP. each socket has a separate QUIC connection-ID table,
+// sourceQUICListener dispatches protected UDP before management QUIC. ingress
+// shares one bounded virtual socket. pinned listeners instead use one socket
+// per canonical source IP. each socket has a separate QUIC connection-ID table,
 // so a packet from another IP cannot reach an established connection, even with
 // a current connection ID and valid encryption. quic-go dispatches frames before
 // updating RemoteAddr; checking that address after dispatch is not an IP fence.
@@ -43,6 +44,7 @@ type sourceQUICListener struct {
 	ctx                  context.Context
 	cancel               context.CancelFunc
 	mu                   sync.Mutex
+	shared               *sourceQUICSocket
 	sources              map[netip.Addr]*sourceQUICSocket
 	pending, queuedBytes int
 	stopped              bool
@@ -107,28 +109,42 @@ type sourceQUICSocket struct {
 func listenSourceQUIC(packet net.PacketConn, trust *tls.Config, config QUICConfig, alpn string) (*QUICListener, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &sourceQUICListener{packet: packet, trust: trust, config: quicConfig(config.Config), limit: config.PinnedRemoteIPLimit,
-		ctx: ctx, cancel: cancel, sources: make(map[netip.Addr]*sourceQUICSocket), stop: make(chan struct{}), accepted: make(chan *quic.Conn, sourceQUICPendingLimit)}
+		ctx: ctx, cancel: cancel, stop: make(chan struct{})}
 	s.relay = NewRelaySocket(packet, packet.WriteTo)
 	s.oob, _ = packet.(quic.OOBCapablePacketConn)
-	// validate TLS and QUIC configuration at startup, not silently on the first
-	// source's packet. this probe owns no physical socket or accepted connection.
-	probeCtx, stopProbe := context.WithCancel(ctx)
-	probe := &sourceQUICSocket{owner: s, ctx: probeCtx, cancel: stopProbe, packets: make(chan sourceQUICPacket), readChanged: make(chan struct{})}
-	transport := &quic.Transport{Conn: probe.packetConn()}
-	listener, err := transport.Listen(trust, s.config)
-	stopProbe()
-	if listener != nil {
-		_ = listener.Close()
-	}
-	_ = transport.Close()
+	// validate the configuration before starting the physical reader. pinned
+	// listeners discard the probe; the shared listener keeps this transport.
+	socket, err := s.listen(netip.Addr{})
 	if err != nil {
 		cancel()
 		_ = packet.Close()
-		return nil, fmt.Errorf("muxsession: listen source-bound QUIC: %w", err)
+		return nil, fmt.Errorf("muxsession: listen QUIC: %w", err)
+	}
+	if s.limit == 0 {
+		s.shared = socket
+	} else {
+		socket.close()
+		s.sources = make(map[netip.Addr]*sourceQUICSocket)
+		s.accepted = make(chan *quic.Conn, sourceQUICPendingLimit)
+		s.wait.Go(s.expire)
 	}
 	s.wait.Go(s.receive)
-	s.wait.Go(s.expire)
 	return &QUICListener{packetConn: packet, alpn: alpn, sources: s}, nil
+}
+
+func (s *sourceQUICListener) listen(ip netip.Addr) (*sourceQUICSocket, error) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	p := &sourceQUICSocket{owner: s, ip: ip, ctx: ctx, cancel: cancel, packets: make(chan sourceQUICPacket, sourceQUICQueue),
+		created: time.Now(), pending: ip.IsValid(), readChanged: make(chan struct{})}
+	p.transport = &quic.Transport{Conn: p.packetConn()}
+	var err error
+	p.listener, err = p.transport.Listen(s.trust, s.config)
+	if err != nil {
+		cancel()
+		_ = p.transport.Close()
+		return nil, err
+	}
+	return p, nil
 }
 
 func (s *sourceQUICListener) receive() {
@@ -198,7 +214,7 @@ func (s *sourceQUICListener) receiveBatch(socket *net.UDPConn) bool {
 
 func (s *sourceQUICListener) dispatch(buffer, oob []byte, flags int, address net.Addr) {
 	udp, ok := address.(*net.UDPAddr)
-	if !ok || udp == nil || udp.Zone != "" {
+	if !ok || udp == nil || udp.Zone != "" || udp.Port < 1 || udp.Port > 65535 || flags&udpTruncated != 0 {
 		return
 	}
 	ip := udp.AddrPort().Addr().Unmap()
@@ -216,21 +232,15 @@ func (s *sourceQUICListener) dispatch(buffer, oob []byte, flags int, address net
 		s.mu.Unlock()
 		return
 	}
-	source := s.sources[ip]
+	source := s.shared
+	if source == nil {
+		source = s.sources[ip]
+	}
 	if source == nil && !s.stopped && s.ctx.Err() == nil && len(s.sources) < s.limit && s.pending < sourceQUICPendingLimit && n >= 1200 && buffer[0]&0xc0 == 0xc0 {
 		// only a possible long-header handshake allocates a transport. the
 		// QUIC implementation, not this demultiplexer, validates its contents.
-		ctx, cancel := context.WithCancel(s.ctx)
-		source = &sourceQUICSocket{owner: s, ip: ip, ctx: ctx, cancel: cancel, packets: make(chan sourceQUICPacket, sourceQUICQueue),
-			created: time.Now(), pending: true, readChanged: make(chan struct{})}
-		source.transport = &quic.Transport{Conn: source.packetConn()}
-		var err error
-		source.listener, err = source.transport.Listen(s.trust, s.config)
-		if err != nil {
-			cancel()
-			_ = source.transport.Close()
-			source = nil
-		} else {
+		source, _ = s.listen(ip)
+		if source != nil {
 			s.sources[ip] = source
 			s.pending++
 			s.wait.Go(source.accept)
@@ -285,6 +295,19 @@ func (p *sourceQUICSocket) accept() {
 }
 
 func (s *sourceQUICListener) accept(ctx context.Context) (*quic.Conn, error) {
+	if s.shared != nil {
+		// keep quic-go's own accept queue and connection lifetime. only
+		// per-IP transports need fan-in and idle expiry.
+		conn, err := s.shared.listener.Accept(ctx)
+		if err != nil {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.err != nil {
+				return nil, s.err
+			}
+		}
+		return conn, err
+	}
 	select {
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)
@@ -344,6 +367,17 @@ func (s *sourceQUICListener) expire() {
 	}
 }
 
+func (s *sourceQUICListener) socketsLocked() []*sourceQUICSocket {
+	if s.shared != nil {
+		return []*sourceQUICSocket{s.shared}
+	}
+	sockets := make([]*sourceQUICSocket, 0, len(s.sources))
+	for _, p := range s.sources {
+		sockets = append(sockets, p)
+	}
+	return sockets
+}
+
 func (s *sourceQUICListener) stopAccepting() error {
 	s.mu.Lock()
 	if s.stopped {
@@ -352,10 +386,7 @@ func (s *sourceQUICListener) stopAccepting() error {
 	}
 	s.stopped = true
 	close(s.stop)
-	sources := make([]*sourceQUICSocket, 0, len(s.sources))
-	for _, p := range s.sources {
-		sources = append(sources, p)
-	}
+	sources := s.socketsLocked()
 	var queued []*quic.Conn
 	draining := true
 	for draining {
@@ -380,12 +411,9 @@ func (s *sourceQUICListener) close() error {
 	s.once.Do(func() {
 		_ = s.stopAccepting()
 		s.cancel()
-		_ = s.packet.Close()
+		closeErr := s.packet.Close()
 		s.mu.Lock()
-		sources := make([]*sourceQUICSocket, 0, len(s.sources))
-		for _, p := range s.sources {
-			sources = append(sources, p)
-		}
+		sources := s.socketsLocked()
 		s.mu.Unlock()
 		for _, p := range sources {
 			p.close()
@@ -393,6 +421,7 @@ func (s *sourceQUICListener) close() error {
 		s.wait.Wait()
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.err = errors.Join(s.err, closeErr)
 		s.sources = nil
 		s.pending = 0
 		// a borrowed discovery reader can still consume a queued packet after
@@ -485,7 +514,9 @@ func (p *sourceQUICSocket) WriteTo(buffer []byte, address net.Addr) (int, error)
 
 func (p *sourceQUICSocket) checkDestination(address net.Addr) error {
 	udp, ok := address.(*net.UDPAddr)
-	if !ok || udp == nil || udp.Zone != "" || udp.AddrPort().Addr().Unmap() != p.ip {
+	if !ok || udp == nil || udp.Zone != "" || udp.Port < 1 || udp.Port > 65535 ||
+		!udp.AddrPort().Addr().IsValid() || udp.IP.IsUnspecified() ||
+		p.owner.limit > 0 && udp.AddrPort().Addr().Unmap() != p.ip {
 		return errors.New("muxsession: QUIC destination changed its bound source IP")
 	}
 	if p.ctx.Err() != nil {

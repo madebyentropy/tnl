@@ -315,7 +315,7 @@ func (d *daemon) startRelayRuntime(
 	if !ok {
 		return nil, errors.New("relay connector admission requires the accepted-socket claim client")
 	}
-	runtime.connector = &relay.ConnectorAcceptor{CurrentLease: controller.Lease, SigningKey: privateKey, Claim: claim, Publishers: serviceRegistry, Observer: runtimeConfig.metrics}
+	runtime.connector = &relay.ConnectorAcceptor{CurrentLease: controller.Snapshot, SigningKey: privateKey, Claim: claim, Publishers: serviceRegistry, Observer: runtimeConfig.metrics}
 	runtimeConfig.metrics.RegisterRelayConnectorCapacity(relay.ConnectorSessionCapacity, relay.ConnectorRunSessionCapacity, relay.ConnectorLegSessionCapacity)
 	publisherAcceptor, err := relay.NewPublisherAcceptor(relay.PublisherAcceptorConfig{
 		Observer: runtimeConfig.metrics,
@@ -365,7 +365,7 @@ func (d *daemon) startRelayRuntime(
 	logCtx := observability.WithMetrics(ctx, runtimeConfig.metrics)
 	forwardingAcceptor, err := relay.NewForwardingAcceptor(relay.ForwardingAcceptorConfig{
 		Observer:        runtimeConfig.metrics,
-		CurrentLease:    controller.Lease,
+		CurrentLease:    controller.Snapshot,
 		ServiceRegistry: serviceRegistry,
 		ClusterSecrets:  runtimeConfig.clusterSecrets, StreamCapacity: streamCapacity,
 		StreamsDelta: func(delta int) {

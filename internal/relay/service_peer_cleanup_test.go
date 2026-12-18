@@ -459,7 +459,7 @@ func newServicePeerCleanupFixtureWithHeader(t *testing.T, header tunnelv1.Servic
 	if err != nil {
 		t.Fatal(err)
 	}
-	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets, StreamCapacity: 1})
+	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: fixedLease(lease), ClusterSecrets: secrets, StreamCapacity: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

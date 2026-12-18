@@ -51,7 +51,7 @@ func testForwardingHeaderIsolation(t *testing.T, variant string) {
 		t.Fatal(err)
 	}
 	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{
-		ServiceRegistry: NewServiceRegistry(), CurrentLease: func() relayv1.RelayLease { return relayv1.RelayLease{} },
+		ServiceRegistry: NewServiceRegistry(), CurrentLease: fixedLease(relayv1.RelayLease{}),
 		ClusterSecrets: secrets, StreamCapacity: 2,
 		Report: func(err error) { reports <- err },
 	})
@@ -158,7 +158,7 @@ func testForwardingRejectionMetrics(t *testing.T, cancelRejection bool) {
 		t.Fatal(err)
 	}
 	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{
-		ServiceRegistry: NewServiceRegistry(), CurrentLease: func() relayv1.RelayLease { return relayv1.RelayLease{} },
+		ServiceRegistry: NewServiceRegistry(), CurrentLease: fixedLease(relayv1.RelayLease{}),
 		ClusterSecrets: secrets, StreamCapacity: 1, Observer: observer,
 	})
 	if err != nil {

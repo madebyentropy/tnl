@@ -93,7 +93,7 @@ func TestConnectorHTTPClaimPreservesExactStaleNetworkProblem(t *testing.T) {
 	}
 	proof := f.proof
 	proof.RequestedAt = proof.RequestedAt.UTC()
-	lease := f.acceptor.CurrentLease()
+	lease := f.acceptor.CurrentLease().Lease()
 	_, err = client.ClaimConnectorPeerPairLegFromAcceptedSocket(context.Background(), lease, netip.MustParseAddr("192.0.2.1"), proof, make([]byte, 64))
 	var raw *serverhttp.ProblemError
 	var classified *tunnel.ProtocolError

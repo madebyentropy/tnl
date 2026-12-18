@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"sync/atomic"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
@@ -55,24 +56,26 @@ func connectorSocketIP(accepted muxsession.AcceptedPeer) (netip.Addr, error) {
 	if accepted == nil {
 		return netip.Addr{}, errConnectorSocketSource
 	}
-	address := accepted.RemoteAddr()
-	switch socket := address.(type) {
+	var ip netip.Addr
+	switch socket := accepted.RemoteAddr().(type) {
 	case *net.TCPAddr:
-		if socket == nil {
+		if socket == nil || socket.Zone != "" || socket.Port < 0 || socket.Port > 65535 {
 			return netip.Addr{}, errConnectorSocketSource
 		}
+		ip = socket.AddrPort().Addr()
 	case *net.UDPAddr:
-		if socket == nil {
+		if socket == nil || socket.Zone != "" || socket.Port < 0 || socket.Port > 65535 {
 			return netip.Addr{}, errConnectorSocketSource
 		}
+		ip = socket.AddrPort().Addr()
 	default:
 		return netip.Addr{}, errConnectorSocketSource
 	}
-	socket, err := netip.ParseAddrPort(address.String())
-	if err != nil || socket.Addr().Unmap().IsUnspecified() || socket.Addr().Zone() != "" {
+	ip = ip.Unmap()
+	if !ip.IsValid() || ip.IsUnspecified() {
 		return netip.Addr{}, errConnectorSocketSource
 	}
-	return socket.Addr().Unmap(), nil
+	return ip, nil
 }
 
 func (s *connectorSocketSource) check() error {
@@ -124,11 +127,16 @@ func newConnectorBindingCarrier(carrier peer.Carrier, source *connectorSocketSou
 }
 
 func (c *connectorBindingCarrier) permits(frame []byte) bool {
-	packet, err := tunnelv1.ParsePeerPacket(frame)
+	packet, err := tunnelv1.ParseRelayPeerPacket(frame)
+	packet.Payload = nil
 	return err == nil && c.admitPacket(packet)
 }
 
 func (c *connectorBindingCarrier) Send(ctx context.Context, frame []byte) error {
+	return c.send(ctx, frame, nil, peer.DatagramEnvelope{}, time.Time{}, nil)
+}
+
+func (c *connectorBindingCarrier) send(ctx context.Context, frame []byte, packets *peer.SharedDatagramCarrier, envelope peer.DatagramEnvelope, until time.Time, retired context.Context) error {
 	if err := c.source.check(); err != nil {
 		return err
 	}
@@ -137,11 +145,20 @@ func (c *connectorBindingCarrier) Send(ctx context.Context, frame []byte) error 
 	if !c.ready.Load() || !c.permits(frame) {
 		return context.Cause(ctx)
 	}
-	err := c.Carrier.Send(ctx, frame)
+	var err error
+	if packets == nil {
+		err = c.Carrier.Send(ctx, frame)
+	} else {
+		err = packets.SendBefore(ctx, frame, envelope, until, retired)
+		if changed := c.source.check(); changed != nil {
+			err = errors.Join(err, changed)
+		}
+	}
 	if err == peer.ErrFrameDropped {
 		return err
 	}
-	if c.observer != nil {
+	// the shared UDP writer reports success after physical submission.
+	if c.observer != nil && (packets == nil || err != nil) {
 		c.observer.ObserveRelayConnectorPacket(true, len(frame), err)
 	}
 	if err != nil && !errors.Is(err, errConnectorSocketSourceChanged) {
@@ -151,25 +168,66 @@ func (c *connectorBindingCarrier) Send(ctx context.Context, frame []byte) error 
 }
 
 func (c *connectorBindingCarrier) Receive(ctx context.Context) ([]byte, error) {
+	frame, _, err := c.receive(ctx, nil)
+	return frame, err
+}
+
+func (c *connectorBindingCarrier) receive(ctx context.Context, packets *peer.SharedDatagramCarrier) ([]byte, peer.DatagramEnvelope, error) {
 	for {
-		frame, err := c.Carrier.Receive(ctx)
+		var frame []byte
+		var record peer.DatagramEnvelope
+		var err error
+		if packets == nil {
+			frame, err = c.Carrier.Receive(ctx)
+		} else if err = c.source.check(); err == nil {
+			frame, record, err = packets.ReceiveOwned(ctx)
+			if changed := c.source.check(); changed != nil {
+				err = errors.Join(err, changed)
+			}
+		}
 		if err != nil {
+			record.Release()
 			if c.observer != nil {
 				c.observer.ObserveRelayConnectorPacket(false, 0, err)
 			}
 			if !errors.Is(err, errConnectorSocketSourceChanged) {
 				c.cancel()
 			}
-			return nil, err
+			return nil, peer.DatagramEnvelope{}, err
 		}
 		if c.permits(frame) {
 			c.ready.Store(true)
 			if c.observer != nil {
 				c.observer.ObserveRelayConnectorPacket(false, len(frame), nil)
 			}
-			return frame, nil
+			return frame, record, nil
+		}
+		record.Release()
+	}
+}
+
+// preserve the packet owner's buffer lifetime through the source fence.
+// stream delivery still needs per-call cancellation and write deadlines.
+type connectorDatagrams struct {
+	*connectorBindingCarrier
+	packets *peer.SharedDatagramCarrier
+}
+
+func (c *connectorBindingCarrier) forwardingCarrier() peer.Carrier {
+	if source, ok := c.Carrier.(*connectorSourceCarrier); ok {
+		if packets, ok := source.Carrier.(*peer.SharedDatagramCarrier); ok {
+			return &connectorDatagrams{c, packets}
 		}
 	}
+	return c
+}
+
+func (c *connectorDatagrams) SendBefore(ctx context.Context, b []byte, envelope peer.DatagramEnvelope, until time.Time, retired context.Context) error {
+	return c.send(ctx, b, c.packets, envelope, until, retired)
+}
+
+func (c *connectorDatagrams) ReceiveOwned(ctx context.Context) ([]byte, peer.DatagramEnvelope, error) {
+	return c.receive(ctx, c.packets)
 }
 
 func (c *connectorBindingCarrier) Close() error {

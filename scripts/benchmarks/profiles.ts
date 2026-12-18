@@ -1,4 +1,4 @@
-import { benchmarkProfiles } from "./schema.ts";
+import { benchmarkProfiles, peerCases } from "./schema.ts";
 
 // every tier uses the same fixed workloads, including the measurement windows.
 export const referenceProfiles = [
@@ -14,13 +14,16 @@ export const referenceProfiles = [
   { id: "fleet8", profile: "fleet", rate: 128, services: 8 },
   { id: "fleet32", profile: "fleet", rate: 128, services: 32 },
   { id: "postgres", profile: "postgres", rate: 256, services: 1 },
-  // give the relays a longer RTT than the local UDP path, keeping both
-  // available for probes and for the retained-socket fallback measurement.
-  { id: "udp-auto", profile: "connector-udp", rate: 64, services: 1, scenario: "latency" },
-  { id: "udp-prefer-direct", profile: "connector-udp", rate: 64, services: 1, scenario: "latency" },
-  // compare relay-only and adaptive delivery on the same unshaped bridge.
-  { id: "udp-relay-only", profile: "connector-udp", rate: 64, services: 1 },
-  { id: "udp-adaptive", profile: "connector-udp", rate: 64, services: 1 },
+  ...peerCases.map(
+    (p) =>
+      ({
+        ...p,
+        profile: p.id.startsWith("ingress-") ? "ingress-peer" : "connector-udp",
+        rate: 64,
+        services: 1,
+        scenario: p.path === "udp" ? "latency" : "relay-restart",
+      }) as const,
+  ),
 ] as const;
 
 export type ReferenceProfile = (typeof referenceProfiles)[number];
@@ -88,7 +91,7 @@ export const referenceEnvironment = {
 } as const;
 
 export function profileArguments(profile: ReferenceProfile, results: string): string[] {
-  const udp = profile.profile === "connector-udp";
+  const udp = "first" in profile;
   const workers = udp ? 16 : profile.profile === "postgres" ? 8 : 64;
   return [
     "go:test:load:runtime",

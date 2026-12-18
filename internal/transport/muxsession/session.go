@@ -7,9 +7,11 @@ import (
 	"net"
 )
 
-const ALPN = "tnl-tunnel/1"
+const ALPN = "tnl-tunnel/2"
 
 var ErrClosed = errors.New("muxsession: closed")
+
+var ErrIncompatibleTunnel = errors.New("muxsession: incompatible tunnel version; upgrade both tunnel peers together")
 
 // ErrConnectorDisabled identifies an intentionally omitted dial candidate.
 var ErrConnectorDisabled = errors.New("muxsession: connector disabled")

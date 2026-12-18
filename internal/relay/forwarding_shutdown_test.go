@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,29 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
+
+func TestForwardingOwnerJoinsPacketCloseAndLifetimeCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	diagnostic := &ForwardingError{cleanup: errors.Join(context.Canceled, io.ErrClosedPipe)}
+	err := diagnostic.finish(net.ErrClosed)
+	if forwardingOwnerError(ctx, err) != err {
+		t.Fatal("live owner lost the forwarding failure")
+	}
+	cancel()
+	if got := forwardingOwnerError(ctx, err); got != nil {
+		t.Fatal("packet closure plus lifetime cancellation failed shutdown", got)
+	}
+	fault := errors.New("independent failure")
+	for _, failure := range []error{
+		(&ForwardingError{cleanup: context.Canceled}).finish(errors.Join(net.ErrClosed, fault)),
+		(&ForwardingError{cleanup: errors.Join(context.Canceled, fault)}).finish(net.ErrClosed),
+		(&ForwardingError{cleanup: context.Canceled}).finish(&muxsession.QUICTransportCloseError{Err: net.ErrClosed}),
+	} {
+		if forwardingOwnerError(ctx, failure) != failure {
+			t.Fatal("shutdown discarded a forwarding diagnostic")
+		}
+	}
+}
 
 func TestForwardingAcceptSetupRetainsShutdownFailures(t *testing.T) {
 	copyFailure := errors.New("copy failed during shutdown")

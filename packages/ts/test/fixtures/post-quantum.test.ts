@@ -58,7 +58,7 @@ test("preflight sends no credentials and closes a successfully upgraded host soc
   expect(fetcher).toHaveBeenCalledWith(
     "https://localhost:10005/tnl/v1/connect",
     expect.objectContaining({
-      headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "tnl-yamux-v1" },
+      headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "tnl-yamux-v2" },
     }),
   );
   expect(socket.accept).toHaveBeenCalledOnce();

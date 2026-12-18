@@ -13,7 +13,7 @@ import (
 // binary messages are arbitrary chunks of yamux, never application boundaries.
 const (
 	WebSocketPath     = "/tnl/v1/connect"
-	WebSocketProtocol = "tnl-yamux-v1"
+	WebSocketProtocol = "tnl-yamux-v2"
 	WebSocketMaxBytes = 64 << 10
 )
 

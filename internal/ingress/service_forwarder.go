@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -85,7 +86,15 @@ func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.Servic
 		}
 		f.observe(ctx, operation, err, started)
 		if err == nil {
-			return &serviceForwardingConn{Conn: stream, unregister: unregister, session: session, transport: transport, header: header}, nil
+			conn := &serviceForwardingConn{Conn: stream, unregister: unregister, session: session, transport: transport, header: header}
+			if peerOpening {
+				f.mu.Lock()
+				if entry := f.sessions[target.key()]; entry != nil && entry.session == session {
+					conn.packets = entry.packets
+				}
+				f.mu.Unlock()
+			}
+			return conn, nil
 		}
 		unregister()
 		var rejected *tunnel.ProtocolError
@@ -103,6 +112,7 @@ func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.Servic
 
 type serviceForwardingConn struct {
 	net.Conn
+	packets    *peer.SharedSession
 	session    *tunnel.Session
 	transport  tunnel.Transport
 	header     tunnelv1.ServiceForwardingHeader

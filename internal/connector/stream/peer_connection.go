@@ -73,7 +73,7 @@ type connectorConnection struct {
 	ownedSocket     bool
 	connectivity    *peer.Connectivity
 	transport       *peer.SessionTransport
-	udpTransport    *muxsession.QUICTransport
+	udpTransport    *peer.Socket
 	connection      *quic.Conn
 	session         muxsession.Session
 	permissions     *tunnel.ConnectorPermissionWriter
@@ -270,6 +270,12 @@ func connectorOwnedCancellationOnly(err, cause error) bool {
 				return false
 			}
 			if candidate.stage == connectorAttemptConnect && candidate.cause == muxsession.ErrConnectorDisabled {
+				// a disabled primary would immediately start the fallback.
+				// one result and a stopped race mean it never started.
+				// two disabled candidates are a configuration failure.
+				if attempt.count == 1 && cause != nil && failure.Only(attempt.context, cause) {
+					stopped = true
+				}
 				continue
 			}
 			observed := candidate.stage == connectorAttemptHello && tunnel.ConnectorHelloStopped(candidate.cause, cause) ||
@@ -468,7 +474,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	var starts sync.WaitGroup
 	stage = "relay legs"
 	if peer.HostUDP && config.RelayQUIC == nil {
-		transport, udpErr := muxsession.ListenQUICTransport("udp", ":0")
+		transport, udpErr := peer.ListenSocket(context.WithoutCancel(packetLife), "udp", ":0")
 		if udpErr == nil {
 			p.udpTransport = transport
 			config.RelayQUIC = muxsession.QUICConnector{TLSConfig: config.TransportTLS, Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}, Dialer: transport}
@@ -500,7 +506,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	for slot := range 2 {
 		path := &p.paths[slot]
 		path.carrier = peer.NewCarrierSlot()
-		if result = path.carrier.Install(connectorLegCarrier{path.leg}); result != nil {
+		if result = path.carrier.Install(path.leg.packetCarrier()); result != nil {
 			return nil, result
 		}
 		path.leg.observation.Carrier = path.carrier.Generation()
@@ -514,7 +520,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	if peer.HostUDP && p.socket != nil {
 		direct = peer.NewCarrierSlot()
 	}
-	p.endpoint, result = peer.New(packetLife, peer.Config{Key: frameKey, Role: 0, Paths: [2]peer.Carrier{p.paths[0].carrier, p.paths[1].carrier}, Direct: direct, Binding: initialBinding, PathSelection: config.PathSelection})
+	p.endpoint, result = peer.New(packetLife, peer.Config{Key: frameKey, Role: 0, Paths: [2]peer.Carrier{p.paths[0].carrier, p.paths[1].carrier}, Direct: direct, Binding: initialBinding, PathSelection: config.PathSelection, ObservePacket: config.Connectivity.ObservePacket})
 	if result != nil {
 		return nil, result
 	}
@@ -1240,7 +1246,7 @@ func (p *connectorConnection) reconnectLeg(binding context.Context, slot int, pr
 			return retirePath, stateErr
 		}
 		// no authority lock spans physical cancellation or joined carrier work.
-		if err := p.paths[slot].carrier.Install(connectorLegCarrier{next}); err != nil {
+		if err := p.paths[slot].carrier.Install(next.packetCarrier()); err != nil {
 			if cleanup := connectorCleanupFailure(next.Close()); cleanup != nil {
 				return terminateConnection, errors.Join(err, cleanup)
 			}

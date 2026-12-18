@@ -17,6 +17,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
 )
 
 const relaySessionSetupTimeout = 10 * time.Second
@@ -41,8 +42,7 @@ type ForwarderConfig struct {
 	TLSConfig            *tls.Config
 	ClusterSecret        string
 	TransportConfig      muxsession.WebSocketConfig
-	// QUIC optionally supplies a borrowed transport; nil uses an owned UDP socket
-	// per pooled connection. DisabledConnector selects WSS without opening UDP.
+	// QUIC optionally supplies a borrowed transport; nil shares the peer socket.
 	QUIC                     muxsession.Connector
 	Observer                 OperationObserver
 	ObserveCapacityRejection func(string)
@@ -123,7 +123,12 @@ func NewForwarder(config ForwarderConfig) (*Forwarder, error) {
 	}
 	f.quic = config.QUIC
 	if f.quic == nil {
-		f.quic = muxsession.OwnedQUICConnector{TLSConfig: config.TLSConfig.Clone()}
+		udp := muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}
+		if f.peerSocket != nil {
+			f.quic = muxsession.QUICConnector{TLSConfig: config.TLSConfig.Clone(), Config: udp, Dialer: f.peerSocket}
+		} else {
+			f.quic = muxsession.OwnedQUICConnector{TLSConfig: config.TLSConfig.Clone(), Config: udp}
+		}
 	}
 	f.observer = config.Observer
 	f.observeCapacityRejection = config.ObserveCapacityRejection
@@ -156,7 +161,6 @@ func (f *Forwarder) Close() error {
 		return f.closeErr
 	}
 	f.closed = true
-	f.cancel()
 	f.closeDone = make(chan struct{})
 	done := f.closeDone
 	entries := make([]*relaySession, 0, len(f.sessions))
@@ -176,6 +180,9 @@ func (f *Forwarder) Close() error {
 	for _, p := range sharedPeers {
 		<-p.done
 	}
+	// canceling the pool also closes its UDP socket. each peer must finish
+	// its bounded lifetime exchange before the transport goes away.
+	f.cancel()
 	result = errors.Join(result, closeRelaySessions(entries))
 	if f.ownedPeerSocket {
 		result = errors.Join(result, f.peerSocket.Close())
@@ -205,6 +212,7 @@ func (t relayTarget) key() relaySessionKey {
 type relaySessionKey relayTarget
 
 type relaySession struct {
+	packets   *peer.SharedSession
 	transport tunnel.Transport
 	ready     chan struct{}
 	done      chan struct{}
@@ -306,6 +314,22 @@ func (f *Forwarder) connect(ctx context.Context, key relaySessionKey, target rel
 			Credential: f.connector.Credential(),
 		})
 	entry.cancel()
+	if err == nil && f.peerState != nil {
+		var outer muxsession.Session
+		outer, err = session.BorrowIngressTransport()
+		if err == nil {
+			entry.packets, err = peer.NewDispatchedSharedSession(f.context, outer)
+		}
+		if entry.packets != nil {
+			defer func() {
+				if err := entry.packets.Close(); err != nil {
+					f.mu.Lock()
+					f.closeErr = errors.Join(f.closeErr, err)
+					f.mu.Unlock()
+				}
+			}()
+		}
+	}
 	finish(err)
 	f.observe(ctx, observability.OpIngressRelayConnect, err, started)
 
@@ -336,7 +360,12 @@ func (f *Forwarder) connect(ctx context.Context, key relaySessionKey, target rel
 		}
 		return
 	}
-	capacityErr := session.ServeServiceCapacity(f.context)
+	// a live management stream alone cannot serve the next peer repair.
+	lifetime := f.context
+	if entry.packets != nil {
+		lifetime = entry.packets.Context()
+	}
+	capacityErr := session.ServeServiceCapacity(lifetime)
 	cleanupErr := session.Close()
 	// the pool reports and replaces a lost relay session. its observed terminal
 	// read is not a failure of closing the recovered pool later. check after

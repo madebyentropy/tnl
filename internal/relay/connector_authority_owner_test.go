@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"net"
 	"net/http/httptest"
 	"net/netip"
 	"sync"
@@ -65,6 +66,66 @@ func TestConnectorCandidateNarrowerRenewalRetiresTheImmutableOpening(t *testing.
 		}
 		if _, err := f.activate(t, d, tunnelv1.ConnectorHandoffID{9}); err == nil || d.bridge.Load() != nil || len(f.publisher.bridges) != 0 {
 			t.Fatal("retired candidate activated after the shorter grant expired", err)
+		}
+	})
+}
+
+type stoppedConnectorReader struct {
+	*connectorObservedSession
+	stop chan struct{}
+}
+
+func (s *stoppedConnectorReader) AcceptStream(ctx context.Context) (muxsession.Stream, error) {
+	select {
+	case <-s.stop:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
+
+func TestConnectorPacketReaderLossInterruptsUnselectedControl(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newConnectorBindingFixture(t)
+		d, outer := f.candidate(t, 1, "192.0.2.1:12345")
+		reader := &stoppedConnectorReader{outer, make(chan struct{})}
+		server, client := net.Pipe()
+		defer client.Close()
+		control := newForwardingTestSession(&forwardingTestStream{Conn: server})
+		defer control.Close()
+		done := make(chan error, 1)
+		go func() {
+			session, _, err := tunnel.AcceptWithResult(t.Context(), control, func(context.Context, tunnelv1.Message) (*tunnelv1.ConnectorPairLegAccepted, error) {
+				return &d.claim.receipt, nil
+			})
+			if err == nil {
+				err = f.acceptor.serve(t.Context(), reader, session, d.proof, d.claim)
+			}
+			done <- err
+		}()
+		if err := tunnelv1.WriteControl(client, tunnelv1.Message{Type: tunnelv1.Hello, ProtocolVersion: tunnelv1.Version, Role: tunnelv1.Connector, ConnectorPairLegProof: &d.proof}); err != nil {
+			t.Fatal(err)
+		}
+		if response, err := tunnelv1.ReadControl(client); err != nil || response.Type != tunnelv1.HelloAccepted {
+			t.Fatal("connector handshake failed", response.Type, err)
+		}
+		// no bridge exists yet to notice a failed receive. both management
+		// connections remain open and the claim still has its full lifetime.
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatal("control exited before packet loss", err)
+		default:
+		}
+		close(reader.stop)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) || outer.Err() != nil || !time.Now().Before(d.claim.receipt.ExpiresAt) {
+				t.Fatal("control did not stop with its packet reader", err)
+			}
+		default:
+			t.Fatal("control survived packet loss before activation")
 		}
 	})
 }

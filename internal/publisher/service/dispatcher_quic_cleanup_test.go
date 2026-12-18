@@ -26,6 +26,7 @@ type dispatcherQUICCleanupTransport struct {
 	privateSlotQUICTransport
 	entered           chan struct{}
 	accepted          chan error
+	closing           chan struct{}
 	once              sync.Once
 	acceptFailure     error
 	closeFailure      error
@@ -49,17 +50,19 @@ func (s *dispatcherQUICCleanupTransport) AcceptStream(ctx context.Context) (muxs
 }
 
 func (s *dispatcherQUICCleanupTransport) Close() error {
-	s.closes.Add(1)
+	if s.closes.Add(1) == 1 {
+		close(s.closing)
+	}
 	return errors.Join(s.privateSlotQUICTransport.Close(), s.closeFailure)
 }
 
 type dispatcherQUICCleanupDialer struct {
-	muxsession.QUICDialer
+	*muxsession.QUICTransport
 	connection chan *quic.Conn
 }
 
 func (d dispatcherQUICCleanupDialer) DialQUIC(ctx context.Context, address net.Addr, trust *tls.Config, config *quic.Config) (*quic.Conn, error) {
-	conn, err := d.QUICDialer.DialQUIC(ctx, address, trust, config)
+	conn, err := d.QUICTransport.DialQUIC(ctx, address, trust, config)
 	if err == nil {
 		d.connection <- conn
 	}
@@ -153,7 +156,7 @@ func newDispatcherQUICCleanupFixture(t *testing.T, bound *Bound, idle time.Durat
 		})
 		remote <- accepted{connection, session, err}
 	}()
-	dialer := dispatcherQUICCleanupDialer{QUICDialer: transporttest.QUICTransport(t), connection: make(chan *quic.Conn, 1)}
+	dialer := dispatcherQUICCleanupDialer{QUICTransport: transporttest.QUICTransport(t), connection: make(chan *quic.Conn, 1)}
 	connector := muxsession.QUICConnector{TLSConfig: roots, Config: muxsession.QUICConfig{Config: config}, Dialer: dialer}
 	var observed *dispatcherQUICCleanupTransport
 	options := ConnectOptions{
@@ -171,7 +174,8 @@ func newDispatcherQUICCleanupFixture(t *testing.T, bound *Bound, idle time.Durat
 				return nil, errors.Join(ErrPrivateStream, outer.Close())
 			}
 			observed = &dispatcherQUICCleanupTransport{privateSlotQUICTransport: capabilities,
-				entered: make(chan struct{}), accepted: make(chan error, 1), acceptFailure: acceptFailure, closeFailure: closeFailure,
+				entered: make(chan struct{}), accepted: make(chan error, 1), closing: make(chan struct{}),
+				acceptFailure: acceptFailure, closeFailure: closeFailure,
 				beforeAcceptError: beforeAcceptError}
 			return observed, nil
 		}),
@@ -229,6 +233,35 @@ func assertDispatcherQUICCleanupCause(t *testing.T, err error, code quic.Applica
 	if !errors.As(err, &application) || application.ErrorCode != code || application.Remote != remote ||
 		errors.Is(err, muxsession.ErrClosed) != (code == 0) {
 		t.Error("lost actual typed QUIC application close or its local/remote identity", err)
+	}
+}
+
+func TestServiceDispatcherOwnerDeadlineDuringAcceptJoin(t *testing.T) {
+	_, bound, _, _ := privateFixture(t, "127.0.0.1:1")
+	owner, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	fixture := newDispatcherQUICCleanupFixture(t, bound, 30*time.Second, nil, context.DeadlineExceeded, func() {
+		// packet shutdown wakes Serve first. publish the owner deadline
+		// only after Serve has stopped its workers and begun closing.
+		<-release
+		cancel(context.DeadlineExceeded)
+	})
+	ended := make(chan error, 1)
+	go func() { ended <- fixture.claimed.Serve(owner) }()
+	if err := fixture.local.CloseWithError(0, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	claimedAwait(t, fixture.outer.closing)
+	resume()
+	assertDispatcherQUICCleanupCause(t, claimedAwait(t, fixture.outer.accepted), 0, false, false)
+	if err := claimedAwait(t, ended); err != nil {
+		t.Error("Serve reported the owner's deadline as an independent failure", err)
+	}
+	if err := fixture.claimed.Close(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Error("Close lost the original deadline", err)
 	}
 }
 

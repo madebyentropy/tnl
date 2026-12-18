@@ -285,6 +285,34 @@ func TestConnectorTerminalRejectedCreatesNoPhaseOrDrainHold(t *testing.T) {
 	})
 }
 
+func TestConnectorForwardingStopHonorsPendingTerminalAbort(t *testing.T) {
+	for _, first := range []string{"terminal", "forwarder"} {
+		t.Run(first, func(t *testing.T) {
+			ctx, abort := context.WithCancelCause(t.Context())
+			defer abort(nil)
+			p := &PeerSession{bound: &Bound{boundState: new(boundState)}}
+			a := &connectorAdmission{peer: p, ctx: ctx, abort: abort, cancel: func() { abort(context.Canceled) },
+				state: admittedConnectorAdmission{}}
+			if first == "forwarder" {
+				a.Stop()
+			}
+			// dispatch has retired the admission, but its worker hasn't run.
+			a.requestAbortLocked()
+			_, err := a.CheckUse(ctx)
+			a.Stop()
+			if first == "forwarder" {
+				if context.Cause(ctx) != context.Canceled || err != ErrPrivateStream {
+					t.Fatal("late abort claimed an earlier stop", context.Cause(ctx), err)
+				}
+				return
+			}
+			if err != errConnectorAdmissionAbort || !a.TargetAborting() {
+				t.Fatal("forwarding lost the guard's abort cause", err, context.Cause(ctx))
+			}
+		})
+	}
+}
+
 func TestConnectorAbortClassificationKeepsJoinedIndependentFailures(t *testing.T) {
 	ctx, abort := context.WithCancelCause(t.Context())
 	abort(errConnectorAdmissionAbort)

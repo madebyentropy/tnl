@@ -249,13 +249,16 @@ Use `RUN='^TestLoadConnectorUDPDirectTCP$'` for the same target over plain TCP.
 Use `RUN='^TestLoadConnectorUDPStreaming$' STREAM_BYTES=8388608` for upload, download,
 and full-duplex streams. Select `direct-tcp` for plain TCP, `quic-streams` for
 one shared QUIC connection, or `direct-quic` to include both local TCP legs.
-Compare those with `auto`, `prefer-direct`, and `relay-only`. For example,
+Compare those with `auto`, `prefer-direct`, `relay-only`, and `relay-mtu`. For example,
 `RUN='^TestLoadConnectorUDPStreaming$/^direct-quic$/^direction=b$/^workers=16$'`
 selects the 16-stream duplex QUIC control with both TCP legs.
 Every stream checks exact byte counts, hashes, half-closes, and final bytes.
 Reports include process CPU and allocations for the entire in-process topology.
-The direct UDP windows block relay packets. The relay-only window disables direct
-delivery at both ends and verifies relay data. Use identical workloads and toolchains,
+The direct UDP windows block relay packets. Both relay windows disable direct
+delivery at both ends and verify relay data. `relay-only` keeps the small QUIC
+packet limit. `relay-mtu` also allows QUIC path MTU discovery and reports how
+many large data packets crossed the relay without fragmentation.
+Use identical workloads and toolchains,
 alternate comparisons without competing checks, and retain every raw result.
 `CPU_PROFILE`, `HEAP_PROFILE`, and `BLOCK_PROFILE` accept absolute output paths;
 profiled timings are diagnostic, not final performance qualification.
@@ -324,15 +327,15 @@ mise exec -- task bench
 mise exec -- task bench:test
 ```
 
-`bench:quick` runs one HTTP and one automatic connector workload. The required
+`bench:quick` runs HTTP, automatic connector and UDP-only ingress workloads. The required
 PR load check runs it on hosted Linux. Delivery must pass; timings are informational.
 `bench:profile` runs one named workload. These checks verify delivery once and
 write `quick.json` or `profile.json` for diagnosis. Only a complete reference
-run produces `run.json`. `bench:full` runs all 16 workloads three times.
+run produces `run.json`. `bench:full` runs all 25 workloads three times.
 
-`bench` runs `web32`, `web256`, `postgres`, and `udp-auto` three times. Allow
-about 40 minutes for `bench` and 3½ hours for `bench:full`, with no competing
-builds. Both use Docker to run separated, resource-limited Linux processes against
+`bench` runs `web32`, `web256`, `postgres`, `udp-auto`, `udp-relay-only` and
+`ingress-udp-udp` three times. Keep the runner free of competing builds.
+Both use Docker to run separated, resource-limited Linux processes against
 disposable PostgreSQL and a local CA, without the race detector. Results appear under `bench-results/`;
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
@@ -341,8 +344,8 @@ Restrict its runner group to this repository and to `benchmarks.yml` and
 `fuzz.yml` on `refs/heads/main`. PR jobs run on GitHub-hosted workers.
 Use a dedicated VM with fixed CPU and memory, its own Docker Engine and Compose,
 and no access to the host's Docker socket, files, or private networks.
-The four nightly workloads start at 09:17 UTC each day. Choose `full` in
-the manual Benchmarks workflow for all 16. Both share a
+The six nightly workloads start at 09:17 UTC each day. Choose `full` in
+the manual Benchmarks workflow for all 25. Both share a
 non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
 overlap even when GitHub delays a start or a maintainer starts a manual campaign.
 
@@ -355,7 +358,7 @@ with no bypass.
 
 Correctness checks always apply. Timing and throughput comparisons start
 report-only. Qualify at least three unchanged-commit nightly runs against
-the 10% budget before setting `BENCHMARK_V4_GATE_ENABLED=true`.
+the 10% budget before setting `BENCHMARK_V5_GATE_ENABLED=true`.
 See [the workloads and qualification rules](scripts/benchmarks/README.md).
 Nightly runs compare with the latest passing main measurement from the same
 environment. Once enforcement is enabled, regressions above 10% fail the nightly

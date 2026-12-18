@@ -23,7 +23,7 @@ export async function probeHostTLS(fetcher: typeof fetch, address: string) {
   let response: Response;
   try {
     response = await fetcher(`https://localhost:${address.split(":")[1]}/tnl/v1/connect`, {
-      headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "tnl-yamux-v1" },
+      headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "tnl-yamux-v2" },
       signal,
     });
   } catch (error) {

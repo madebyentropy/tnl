@@ -4,13 +4,89 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
+
+type limitedStreamWrite struct {
+	net.Conn
+	limit int
+	calls int
+	got   []byte
+	err   error
+}
+
+func (w *limitedStreamWrite) Write(b []byte) (int, error) {
+	w.calls++
+	w.got = append(w.got, b[:min(len(b), w.limit)]...)
+	return len(w.got), w.err
+}
+
+func TestSharedStreamBurstChecksEachFrameAndCountsOnlyCompleteWrites(t *testing.T) {
+	b, _ := sharedBinding(t, 1, RelayA)
+	b.AdmitPacket = func(p tunnelv1.PeerPacket) bool { return p.Sequence != 2 }
+	var frames [3]queuedFrame
+	for i := range frames {
+		frames[i].data = signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(i + 1),
+			Total: uint16(i + 1), Payload: bytes.Repeat([]byte{byte(i)}, i+1)})
+	}
+	auth := tunnelv1.NewPeerDeliveryAuth(tunnelv1.PeerDeliveryStream, b.Key)
+	var wire bytes.Buffer
+	for _, i := range []int{0, 2} {
+		sealed, err := auth.Seal(b.Delivery, frames[i].data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := auth.WriteFrame(&wire, sealed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		short      int
+		writeErr   error
+		wantErr    error
+		sent, lost int
+	}{
+		{"complete", 0, nil, nil, 4, 0},
+		{"partial", 1, nil, io.ErrShortWrite, 1, 3},
+		{"failed", 1, io.ErrClosedPipe, io.ErrClosedPipe, 1, 3},
+		{"accepted with error", 0, io.ErrClosedPipe, io.ErrClosedPipe, 4, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local, remote := net.Pipe()
+			defer local.Close()
+			defer remote.Close()
+			writer := &limitedStreamWrite{Conn: local, limit: wire.Len() - tc.short, err: tc.writeErr}
+			var counts [5]int
+			b.ObservePacket = func(e PacketEvent) {
+				if e.Carrier != RelayWSS || e.Kind != tunnelv1.PeerData {
+					t.Fatal("wrong carrier observation", e)
+				}
+				counts[e.Stage] += e.Bytes
+			}
+			pair := &StreamPair{binding: b, auth: auth, done: make(chan struct{})}
+			pair.owner = &SharedStreams{ctx: t.Context(), pairs: map[[16]byte]*StreamPair{b.Delivery.Pair: pair}}
+			pair.active = &SharedStreamCarrier{StreamCarrier: &StreamCarrier{Conn: writer}, pair: pair}
+			carrier := pair.Carrier(false)
+			carrier.live = pair.active
+			close(carrier.ready)
+			n, err := carrier.sendPackets(t.Context(), frames[:])
+			if !errors.Is(err, tc.wantErr) || n != 2-tc.short || writer.calls != 1 || !bytes.Equal(writer.got, wire.Bytes()[:writer.limit]) {
+				t.Fatal("wrong authenticated prefix or replayed write", n, writer.calls, err)
+			}
+			if counts[Attempted] != 4 || counts[Submitted] != tc.sent || counts[SendDropped] != tc.lost {
+				t.Fatal("partial write charged the wrong frames", counts)
+			}
+		})
+	}
+}
 
 func TestSharedSessionRegistersAndJoinsWithoutClosingTransport(t *testing.T) {
 	for _, tcp := range []bool{false, true} {

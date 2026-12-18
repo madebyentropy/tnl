@@ -14,6 +14,7 @@ import (
 // non-QUIC packet view. its caller closes it after joining connections and drain;
 // canceling a borrowed dial or closing a borrowed session never closes it.
 type QUICTransport struct {
+	relay     relayPacketView
 	transport *quic.Transport
 	packet    net.PacketConn
 	once      sync.Once
@@ -37,10 +38,15 @@ func (t *QUICTransport) LocalAddr() net.Addr { return t.packet.LocalAddr() }
 // NonQUICPackets borrows the socket without transferring ownership. the caller
 // must create exactly one view and close it before closing the transport.
 func (t *QUICTransport) NonQUICPackets(ctx context.Context) net.PacketConn {
-	return NonQUICPacketConn(ctx, t.transport, t.LocalAddr())
+	return t.relay.borrow(ctx, t.transport)
 }
 
+func (t *QUICTransport) RelaySocket() *RelaySocket { return t.relay.start(t.transport) }
+
 func (t *QUICTransport) Close() error {
-	t.once.Do(func() { t.err = errors.Join(t.transport.Close(), t.packet.Close()) })
+	t.once.Do(func() {
+		t.err = errors.Join(t.transport.Close(), t.packet.Close())
+		t.relay.join()
+	})
 	return t.err
 }

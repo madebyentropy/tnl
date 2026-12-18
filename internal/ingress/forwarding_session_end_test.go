@@ -60,6 +60,54 @@ func (c *terminalRelayConnector) Connect(ctx context.Context, target relayTarget
 	return result, nil
 }
 
+func TestForwarderReplacesSessionWhenOnlyPacketDeliveryStops(t *testing.T) {
+	material := newForwardingTestMaterial(t)
+	server := startForwardingTestServer(t, material, func(ctx context.Context, transport muxsession.Session) error {
+		session, err := restorationAcceptIngress(ctx, transport)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		select {
+		case <-session.Done():
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	f, err := NewForwarder(ForwarderConfig{
+		Context: t.Context(), TLSConfig: &tls.Config{RootCAs: material.roots},
+		ClusterSecret: forwardingClusterSecret, QUIC: muxsession.DisabledConnector{},
+		PeerVisitorCapacity: 1, PeerState: func(context.Context, string, string) (ServicePeerState, error) {
+			return ServicePeerState{}, ErrServiceAdmission
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	target := relayTarget{address: server.address(), serverName: material.serverName, relayServiceID: "relay", relayID: "process", relayRunID: "run", relayLeaseRevision: 1}
+	first, _, _, err := f.session(ingressContext(t), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	entry := f.sessions[target.key()]
+	f.mu.Unlock()
+	// the packet writer can fail while the management stream still accepts
+	// capacity requests. no visitor should have to discover the failed pool.
+	if err := entry.packets.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ingressAwait(t, entry.done)
+	next, _, reused, err := f.session(ingressContext(t), target)
+	if err != nil || reused || first == next {
+		t.Fatal("reused a session with no packet delivery", err, reused)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestForwarderRetiresRemoteSessionFailureWithoutLosingCleanup(t *testing.T) {
 	for _, canceled := range []bool{false, true} {
 		for _, kind := range []string{"session", "session_joins_on_close", "independent_read", "stream_cleanup", "transport_cleanup"} {

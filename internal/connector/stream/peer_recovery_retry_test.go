@@ -466,7 +466,7 @@ func TestConnectorPendingStaleRetirementPreservesCleanup(t *testing.T) {
 						script.closeErr = physical[slot]
 					}
 					op.legs[slot], sessions[slot] = pendingRetryLeg(t, ctx, p, op, slot, script)
-					if err := p.endpoint.InstallBindingCarrier(connectorBindingRevision(op.pair), slot, connectorLegCarrier{op.legs[slot]}); err != nil {
+					if err := p.endpoint.InstallBindingCarrier(connectorBindingRevision(op.pair), slot, op.legs[slot].packetCarrier()); err != nil {
 						t.Fatal(err)
 					}
 					op.installed[slot] = true

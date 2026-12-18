@@ -286,7 +286,7 @@ func TestPublisherUDPBoundsFollowPlannedPublicationOwnership(t *testing.T) {
 		"publisher-indexes.unused":     {"3", "4"},
 	}
 	counts, err := publisherUDPSocketCounts(plan)
-	if err != nil || !reflect.DeepEqual(counts, map[string]int{"selected": 8, "selected-2": 2}) {
+	if err != nil || !reflect.DeepEqual(counts, map[string]int{"selected": 4, "selected-2": 1}) {
 		t.Fatalf("socket bounds=%v error=%v", counts, err)
 	}
 	for _, plan := range []map[string][]string{

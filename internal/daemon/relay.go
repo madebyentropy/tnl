@@ -395,7 +395,7 @@ func (d *daemon) startRelayRuntime(
 	}
 	listenAddress := runtimeConfig.internalListener.Addr().String()
 	runtimeConfig.metrics.RegisterRelayPeers(forwardingAcceptor.PeerSnapshot)
-	quicConfig := muxsession.QUICConfig{Config: &quic.Config{MaxIncomingStreams: int64(streamCapacity)}}
+	quicConfig := muxsession.QUICConfig{Config: &quic.Config{MaxIncomingStreams: int64(streamCapacity), EnableDatagrams: true}}
 	var internalUDP *muxsession.QUICListener
 	if packet := runtimeConfig.internalPacket; packet != nil {
 		if packet.LocalAddr().String() != listenAddress {

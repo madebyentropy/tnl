@@ -8,7 +8,7 @@ vars:
 
 tasks:
   bench:
-    desc: Measure HTTP, PostgreSQL, and automatic UDP delivery three times
+    desc: Measure HTTP, PostgreSQL, automatic connector and relayed UDP delivery three times
     cmds:
       - mkdir -p bench-results
       - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} nightly
@@ -20,7 +20,7 @@ tasks:
       - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} full
 
   bench:quick:
-    desc: Check HTTP and automatic connector delivery once, including UDP interruption
+    desc: Check HTTP, automatic connector and relayed ingress delivery once, including direct UDP interruption
     cmds:
       - mkdir -p bench-results
       - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} quick

@@ -7,6 +7,9 @@ export type BenchmarkChart = {
   unit:
     | "ms"
     | "MiB/s"
+    | "CPU s/GiB"
+    | "bytes/GiB"
+    | "allocations/GiB"
     | "bytes"
     | "%"
     | "requests"
@@ -92,7 +95,7 @@ function connectorCharts(id: string, path: string, label: string): BenchmarkChar
       label: `64 KiB echo, 16 connections · ${key === "cpu" ? "CPU" : "peak sampled memory"}`,
       unit: key === "cpu" ? "%" : "bytes",
       better: "lower",
-      series: ["connector", "publisher"].map((role) => ({
+      series: [id.startsWith("ingress-") ? "ingress" : "connector", "publisher"].map((role) => ({
         id: `${id}.${key}.${role}`,
         label: role,
       })),
@@ -101,7 +104,8 @@ function connectorCharts(id: string, path: string, label: string): BenchmarkChar
   return charts;
 }
 
-export const benchmarkGroups: readonly {
+// keep the original charts as the exact suite 3 and 4 metric inventory.
+const suiteFourGroups: readonly {
   id: string;
   title: string;
   description: string;
@@ -396,24 +400,121 @@ export const benchmarkGroups: readonly {
   },
 ];
 
-export const benchmarkMetrics = benchmarkGroups.flatMap((group) =>
-  group.charts.flatMap((chart) =>
-    chart.series.map((series) => ({
-      ...series,
-      unit: chart.unit,
-      better: chart.better,
-      aggregate: chart.aggregate ?? "median",
-    })),
+// a path name describes both legs, in order from the first endpoint to the
+// publisher. the metric suffixes for the four existing profiles are stable.
+export const peerCases = [
+  { id: "udp-auto", path: "udp", first: "direct", last: "direct" },
+  { id: "udp-prefer-direct", path: "udp", first: "direct", last: "direct" },
+  { id: "udp-relay-only", path: "relay", first: "udp", last: "udp" },
+  { id: "udp-adaptive", path: "auto", first: "auto", last: "auto" },
+  { id: "udp-udp-wss", path: "relay", first: "udp", last: "wss" },
+  { id: "udp-wss-udp", path: "relay", first: "wss", last: "udp" },
+  { id: "udp-wss-wss", path: "relay", first: "wss", last: "wss" },
+  { id: "ingress-direct", path: "udp", first: "direct", last: "direct" },
+  { id: "ingress-udp-udp", path: "relay", first: "udp", last: "udp" },
+  { id: "ingress-udp-wss", path: "relay", first: "udp", last: "wss" },
+  { id: "ingress-wss-udp", path: "relay", first: "wss", last: "udp" },
+  { id: "ingress-wss-wss", path: "relay", first: "wss", last: "wss" },
+  { id: "ingress-adaptive", path: "auto", first: "auto", last: "auto" },
+] as const;
+
+function peerCosts(id: string): BenchmarkChart[] {
+  return (
+    [
+      ["cpu_gib", "CPU time", "CPU s/GiB"],
+      ["allocated_gib", "Go heap allocation", "bytes/GiB"],
+      ["allocations_gib", "Go heap objects", "allocations/GiB"],
+      ["throttled", "CPU throttling", "ms"],
+      ["send_dropped", "Locally dropped before submission", "bytes"],
+      ["receive_dropped", "Locally dropped at reception", "bytes"],
+    ] as const
+  ).map(([key, label, unit]) => ({
+    id: `${id}.${key}`,
+    label: `16 connections, duplex · ${label}`,
+    unit,
+    better: "lower",
+    series: single(
+      `${id}.${key}`,
+      key.endsWith("_dropped") ? "Both endpoints" : "Both endpoints and relays",
+    ),
+  }));
+}
+
+export const benchmarkGroups: typeof suiteFourGroups = [
+  ...suiteFourGroups.map((group) =>
+    peerCases.some((p) => p.id === group.id)
+      ? { ...group, charts: [...group.charts, ...peerCosts(group.id)] }
+      : group,
   ),
-);
+  ...peerCases
+    .filter((p) => !suiteFourGroups.some((group) => group.id === p.id))
+    .map(({ id, path, first, last }) => {
+      const role = id.startsWith("ingress-") ? "ingress" : "connector";
+      const label =
+        path === "udp"
+          ? "Direct UDP"
+          : path === "auto"
+            ? "Automatic selection"
+            : `${first.toUpperCase()} / ${last.toUpperCase()}`;
+      const charts = connectorCharts(id, path, label);
+      if (path === "udp") {
+        for (const key of ["fallback", "recovery"])
+          charts.push({
+            id: `${id}.${key}`,
+            label: `16 retained connections · ${key}`,
+            unit: "ms",
+            better: "lower",
+            aggregate: "max",
+            series: single(`${id}.${key}`),
+          });
+      }
+      if (path === "auto")
+        charts.push({
+          id: `${id}.relay_share`,
+          label: "Share of observed data bytes on relays",
+          unit: "%",
+          better: "lower",
+          series: [
+            { id: `${id}.relay_share.sent`, label: "Ingress to publisher" },
+            { id: `${id}.relay_share.received`, label: "Publisher to ingress" },
+          ],
+        });
+      return {
+        id,
+        title: `${role} · ${label}`,
+        description:
+          path === "relay"
+            ? `Direct delivery disabled. Verify ${first.toUpperCase()} between ${role} and relay and ${last.toUpperCase()} between relay and publisher, in both directions.`
+            : path === "auto"
+              ? "Direct UDP and protected relay UDP available without added delay. Each direction chooses independently."
+              : "Prefer direct UDP with 20 ms added publisher–relay RTT. Retain 16 visitor and target connections across direct loss and recovery.",
+        charts: [...charts, ...peerCosts(id)],
+      };
+    }),
+];
+
+function chartMetrics(groups: typeof benchmarkGroups) {
+  return groups.flatMap((group) =>
+    group.charts.flatMap((chart) =>
+      chart.series.map((series) => ({
+        ...series,
+        unit: chart.unit,
+        better: chart.better,
+        aggregate: chart.aggregate ?? "median",
+      })),
+    ),
+  );
+}
+export const benchmarkMetrics = chartMetrics(benchmarkGroups);
+export const historicalMetrics = chartMetrics(suiteFourGroups);
 
 // the runner and the history reader must agree on exactly which workloads ran.
 export const benchmarkProfiles = {
-  quick: ["web32", "udp-auto"],
-  nightly: ["web32", "web256", "postgres", "udp-auto"],
+  quick: ["web32", "udp-auto", "ingress-udp-udp"],
+  nightly: ["web32", "web256", "postgres", "udp-auto", "udp-relay-only", "ingress-udp-udp"],
 } as const;
 
-export const primaryBenchmarkIds: ReadonlySet<string> = new Set([
+export const suiteFourPrimaryIds: ReadonlySet<string> = new Set([
   "web32.request.p95.quic",
   "web32.request.p95.wss",
   "web256.request.p95.quic",
@@ -429,9 +530,19 @@ export const primaryBenchmarkIds: ReadonlySet<string> = new Set([
   "udp-auto.fallback",
   "udp-auto.recovery",
 ]);
+export const primaryBenchmarkIds: ReadonlySet<string> = new Set([
+  ...suiteFourPrimaryIds,
+  ...["udp-relay-only", "ingress-udp-udp"].flatMap((id) =>
+    [1, 16].flatMap((workers) => [
+      `${id}.echo.256.${workers}.request.p95.relay`,
+      `${id}.echo.65536.${workers}.request.p95.relay`,
+      ...["u", "d", "b"].map((direction) => `${id}.stream.${direction}.${workers}.relay`),
+    ]),
+  ),
+]);
 
-export function profileMetrics(profiles: readonly string[]) {
-  return benchmarkMetrics.filter(({ id }) =>
+export function profileMetrics(profiles: readonly string[], metrics = benchmarkMetrics) {
+  return metrics.filter(({ id }) =>
     // web256 collects per-role costs. load.rate requires the entire ladder.
     id.startsWith("load.")
       ? id !== "load.rate" && profiles.includes("web256")
@@ -511,7 +622,7 @@ export function diagnosticSchema(profile?: string) {
   if (!metrics.length) throw new Error("unknown diagnostic profile");
   return measurement
     .extend({
-      suite_version: z.literal(4),
+      suite_version: z.literal(5),
       tier: z.literal(profile === undefined ? "quick" : "profile"),
       profiles: z
         .array(z.string())
@@ -528,7 +639,7 @@ const nightly = complete(profileMetrics(benchmarkProfiles.nightly));
 const full = complete(benchmarkMetrics);
 export const benchmarkRunSchema = measurement
   .extend({
-    suite_version: z.literal(4),
+    suite_version: z.literal(5),
     tier: z.enum(["nightly", "full"]),
     samples: z.literal(3),
   })
@@ -537,22 +648,43 @@ export const benchmarkRunSchema = measurement
 // suite 3 added the connector profiles and the mixed direct failure count.
 // both older suites remain readable, with their original exact metric sets.
 export function inSuiteTwo(id: string): boolean {
-  return !id.startsWith("udp-") && id !== "mixed.failures.direct";
+  return (
+    historicalMetrics.some((metric) => metric.id === id) &&
+    !id.startsWith("udp-") &&
+    id !== "mixed.failures.direct"
+  );
 }
-const suiteTwo = complete(benchmarkMetrics.filter(({ id }) => inSuiteTwo(id)));
+const suiteTwo = complete(historicalMetrics.filter(({ id }) => inSuiteTwo(id)));
+const historicalFull = complete(historicalMetrics);
+const historicalNightly = complete(
+  profileMetrics(["web32", "web256", "postgres", "udp-auto"], historicalMetrics),
+);
+const suiteFour = measurement
+  .extend({
+    suite_version: z.literal(4),
+    tier: z.enum(["nightly", "full"]),
+    samples: z.literal(3),
+    passed: z.boolean(),
+  })
+  .superRefine((run, context) =>
+    (run.tier === "nightly" ? historicalNightly : historicalFull)(run, context),
+  );
 const legacyRun = measurement
   .extend({
     suite_version: z.union([z.literal(2), z.literal(3)]),
     samples: z.number().int().min(3).max(15),
     passed: z.boolean(),
   })
-  .superRefine((run, context) => (run.suite_version === 2 ? suiteTwo : full)(run, context));
+  .superRefine((run, context) =>
+    (run.suite_version === 2 ? suiteTwo : historicalFull)(run, context),
+  );
 export const benchmarkHistorySchema = z.strictObject({
   schema_version: z.literal(2),
   runs: z
     .array(
       z.discriminatedUnion("suite_version", [
         legacyRun,
+        suiteFour,
         benchmarkRunSchema.safeExtend({ passed: z.boolean() }),
       ]),
     )
@@ -567,7 +699,7 @@ export const fullBenchmarkHistoryURL = historyRoot + benchmarkHistoryFiles.full;
 export function benchmarkSeries(run: BenchmarkRun | BenchmarkHistory["runs"][number]): string {
   return JSON.stringify([
     run.suite_version,
-    ...(run.suite_version === 4 ? [run.tier] : []),
+    ...("tier" in run ? [run.tier] : []),
     run.samples,
     Object.entries(run.runner).toSorted(([a], [b]) => a.localeCompare(b)),
   ]);

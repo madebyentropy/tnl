@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -371,6 +372,77 @@ func TestPeerForwardReplacementCannotCompleteOldFragments(t *testing.T) {
 	}
 }
 
+func TestPeerForwardReadyPacketsKeepDirectionAndAuthority(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		slot := NewCarrierSlot()
+		defer slot.Close()
+		left, right := sharedBinding(t, 1, RelayA)
+		var wires [2]admissionDatagrams
+		var bridge ForwardingRegistration
+		bridge.connector = slot
+		for side, binding := range []PairBinding{right, left} {
+			wires[side] = admissionDatagrams{recordingDatagrams{make(chan []byte, 8)}, make(chan []byte, 8)}
+			s, err := NewSharedDatagrams(ctx, wires[side])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			binding.AdmitPacket = func(p tunnelv1.PeerPacket) bool {
+				return p.Sender != binding.Role || p.Sequence != 2
+			}
+			if side == 0 {
+				d, err := s.Register(binding)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := slot.Install(d); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				bridge.publisher, err = s.register(binding, slot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer bridge.Close()
+			}
+		}
+		auth := tunnelv1.NewRelayDatagramAuth(left.Key)
+		for side, b := range []PairBinding{left, right} {
+			for _, seq := range []uint64{1, 2, 3, 3, 4} {
+				raw := signedPacket(t, b, tunnelv1.PeerPacket{Sender: b.Role, Kind: tunnelv1.PeerData, Sequence: seq, Total: 1, Payload: []byte{byte(seq)}})
+				frame, err := auth.Seal(b.Delivery, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wires[side].in <- frame
+			}
+		}
+		synctest.Wait()
+		done := make(chan error, 2)
+		go func() { done <- bridge.ForwardToPublisher(ctx) }()
+		go func() { done <- bridge.ForwardToConnector(ctx) }()
+		synctest.Wait()
+		cancel()
+		for range 2 {
+			<-done
+		}
+		for side, wire := range wires {
+			if len(wire.sent) != 3 {
+				t.Fatal("lost, unauthorized or repeated packet", side, len(wire.sent))
+			}
+			for _, seq := range []uint64{1, 3, 4} {
+				_, raw, err := auth.Open(<-wire.sent)
+				p, parseErr := tunnelv1.ParseRelayPeerPacket(raw)
+				if err != nil || parseErr != nil || p.Sequence != seq || p.Sender != uint8(1-side) {
+					t.Fatal("wrong forwarded record", side, seq, err, parseErr)
+				}
+			}
+		}
+	})
+}
+
 func TestPeerForwardRegistrationBindsBothDirections(t *testing.T) {
 	for _, tcp := range []bool{false, true} {
 		t.Run(map[bool]string{false: "quic", true: "wss"}[tcp], func(t *testing.T) {
@@ -405,6 +477,23 @@ func TestPeerForwardRegistrationBindsBothDirections(t *testing.T) {
 			}()
 			frame := func(sender uint8, sequence uint64) []byte {
 				return signedPacket(t, binding, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sender: sender, Sequence: sequence, Total: 1, Payload: []byte{byte(sequence)}})
+			}
+			// a 1200-byte management QUIC limit must not constrain UDP.
+			// a WSS leg declines the challenge without losing the next frame.
+			probe, err := tunnelv1.NewPeerPacketAuth([32]byte{17}).WithWholeRelay().Sign(tunnelv1.PeerPacket{
+				BindingGeneration: binding.Delivery.Generation, Kind: tunnelv1.PeerProbe, Sequence: 40,
+				Total: tunnelv1.MaxPeerPacketBytes, Payload: make([]byte, tunnelv1.MaxPeerPacketBytes),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := client.Send(ctx, probe); err != nil {
+				t.Fatal(err)
+			}
+			if !tcp {
+				if got, err := publisher.Receive(ctx); err != nil || !bytes.Equal(got, probe) {
+					t.Fatal("protected UDP lost full-size challenge", err)
+				}
 			}
 			if err := client.Send(ctx, frame(0, 41)); err != nil {
 				t.Fatal(err)

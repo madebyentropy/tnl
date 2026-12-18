@@ -3,11 +3,13 @@ package relay
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -19,11 +21,14 @@ import (
 // it owns no application admission or visitor permission.
 type connectorPacketSession struct {
 	*peer.SharedSession
-	install sync.Mutex
-	mu      sync.Mutex
-	closed  bool
-	bridges map[[16]byte]*connectorBridge
-	once    sync.Once
+	install    sync.Mutex
+	mu         sync.Mutex
+	closed     bool
+	bridges    map[[16]byte]*connectorBridge
+	bridgeErr  error
+	cleanupErr error
+	once       sync.Once
+	closeErr   error
 }
 
 type connectorStreamReader uint8
@@ -50,7 +55,7 @@ func newConnectorPacketSession(parent context.Context, outer muxsession.Session,
 	return &connectorPacketSession{SharedSession: packets, bridges: make(map[[16]byte]*connectorBridge)}, nil
 }
 
-func (p *connectorPacketSession) Close() {
+func (p *connectorPacketSession) Close() error {
 	p.once.Do(func() {
 		p.mu.Lock()
 		p.closed = true
@@ -59,11 +64,13 @@ func (p *connectorPacketSession) Close() {
 			bridges = append(bridges, bridge)
 		}
 		p.mu.Unlock()
-		_ = p.SharedSession.Close()
+		p.closeErr = p.SharedSession.Close()
 		for _, bridge := range bridges {
 			<-bridge.done
 		}
+		p.closeErr = errors.Join(p.closeErr, p.bridgeErr, p.cleanupErr)
 	})
+	return p.closeErr
 }
 
 func (p *connectorPacketSession) stoppedLocked() bool {
@@ -143,7 +150,8 @@ func (d *connectorDelivery) close() {
 }
 
 func connectorProbe(packet tunnelv1.PeerPacket) bool {
-	return packet.Kind == tunnelv1.PeerProbe || packet.Kind == tunnelv1.PeerProbeReply
+	// prepared legs carry only binding challenges, never size discovery.
+	return packet.Total <= 16 && (packet.Kind == tunnelv1.PeerProbe || packet.Kind == tunnelv1.PeerProbeReply)
 }
 
 func (d *connectorDelivery) admit(packet tunnelv1.PeerPacket) bool {
@@ -224,19 +232,21 @@ func (d *connectorDelivery) renew(ctx context.Context, a *ConnectorAcceptor, out
 // connector carrier is absent. only an exact authenticated predecessor handoff
 // may replace that carrier, before the last confirmed deadline.
 type connectorBridge struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	publisher *peer.ForwardingRegistration
-	connector *peer.CarrierSlot
-	replace   sync.Mutex
-	mu        sync.Mutex
-	active    *connectorDelivery
-	handoff   handoffState
-	until     time.Time
-	state     tunnelv1.ConnectorPeerLegBindingState
-	claim     connectorClaim
-	proof     tunnelv1.ConnectorPairLegProof
+	ctx        context.Context
+	cancel     context.CancelFunc
+	done       chan struct{}
+	forwardErr error
+	cleanupErr error
+	publisher  *peer.ForwardingRegistration
+	connector  *peer.CarrierSlot
+	replace    sync.Mutex
+	mu         sync.Mutex
+	active     *connectorDelivery
+	handoff    handoffState
+	until      time.Time
+	state      tunnelv1.ConnectorPeerLegBindingState
+	claim      connectorClaim
+	proof      tunnelv1.ConnectorPairLegProof
 }
 
 func (p *connectorPacketSession) selectBridge(ctx context.Context, a *ConnectorAcceptor, d *connectorDelivery, id [16]byte, selection tunnelv1.ConnectorLegBinding) (*connectorBridge, error) {
@@ -364,7 +374,16 @@ func (p *connectorPacketSession) removeBridge(id [16]byte, b *connectorBridge) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.bridges[id] == b {
+		// keep both kinds of failure even for bridges retired before the
+		// publisher connection closes. bound retained history per session.
+		if p.bridgeErr == nil {
+			p.bridgeErr = b.forwardErr
+		}
+		if p.cleanupErr == nil {
+			p.cleanupErr = b.cleanupErr
+		}
 		delete(p.bridges, id)
+		close(b.done)
 	}
 }
 
@@ -418,7 +437,7 @@ func (b *connectorBridge) replaceCarrier(ctx context.Context, d *connectorDelive
 func (b *connectorBridge) installCarrier(ctx context.Context, d, old *connectorDelivery) (*connectorBridge, error) {
 	d.stopPreparation()
 	d.bridge.Store(b)
-	err := b.connector.Install(d.carrier)
+	err := b.connector.Install(d.carrier.forwardingCarrier())
 	if old != nil {
 		old.cancel()
 	}
@@ -471,11 +490,20 @@ func (b *connectorBridge) detach(d *connectorDelivery) {
 }
 
 func (b *connectorBridge) serve(owner *connectorPacketSession, a *ConnectorAcceptor, connection *serviceConnection, id [16]byte) {
-	defer close(b.done)
 	var workers sync.WaitGroup
-	finished := make(chan error, 2)
-	workers.Go(func() { finished <- b.publisher.ForwardToPublisher(b.ctx) })
-	workers.Go(func() { finished <- b.publisher.ForwardToConnector(b.ctx) })
+	finished := make(chan struct{}, 2)
+	var results [2]error
+	for i, forward := range []func(context.Context) error{b.publisher.ForwardToPublisher, b.publisher.ForwardToConnector} {
+		workers.Go(func() {
+			err := forward(b.ctx)
+			// EOF at a complete frame boundary retires the publisher leg.
+			// truncated frames and independent failures survive cancellation.
+			if err != io.EOF && !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Canceled) {
+				results[i] = err
+			}
+			finished <- struct{}{}
+		})
+	}
 	defer func() {
 		b.cancel()
 		b.mu.Lock()
@@ -483,9 +511,9 @@ func (b *connectorBridge) serve(owner *connectorPacketSession, a *ConnectorAccep
 			b.active.cancel()
 		}
 		b.mu.Unlock()
-		_ = b.connector.Close()
-		_ = b.publisher.Close()
+		b.cleanupErr = errors.Join(b.connector.Close(), b.publisher.Close())
 		workers.Wait()
+		b.forwardErr = errors.Join(results[0], results[1])
 		owner.removeBridge(id, b)
 	}()
 	ticker := time.NewTicker(100 * time.Millisecond)

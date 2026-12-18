@@ -28,6 +28,7 @@ import (
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
 	"go.opentelemetry.io/otel/trace"
 	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -265,7 +266,9 @@ func traceMuxServer(t *testing.T, ctx context.Context, transport tunnel.Transpor
 	if transport == tunnel.TransportQUIC {
 		// real publisher and connector admission requires transport-layer source
 		// pinning; an address snapshot cannot attest that a quic peer is bound.
-		listener, err := muxsession.ListenQUIC("127.0.0.1:0", config, muxsession.QUICConfig{PinnedRemoteIPLimit: 4})
+		listener, err := muxsession.ListenQUIC("127.0.0.1:0", config, muxsession.QUICConfig{
+			PinnedRemoteIPLimit: 4, Config: &quic.Config{EnableDatagrams: true},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

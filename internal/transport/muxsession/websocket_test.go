@@ -257,7 +257,7 @@ func TestWebSocketUsesConnectProxyWithoutExposingCredentials(t *testing.T) {
 }
 
 func TestWebSocketRejectsInvalidUpgradeAndBoundsHTTPSetup(t *testing.T) {
-	for _, kind := range []string{"wrong_path", "missing_subprotocol", "wrong_host", "headers_only", "malformed"} {
+	for _, kind := range []string{"wrong_path", "missing_subprotocol", "retired_subprotocol", "wrong_host", "headers_only", "malformed"} {
 		t.Run(kind, func(t *testing.T) {
 			listener, serverTLS, roots := webSocketTestListener(t)
 			setup, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -297,6 +297,8 @@ func TestWebSocketRejectsInvalidUpgradeAndBoundsHTTPSetup(t *testing.T) {
 					host = "other.test"
 				case "missing_subprotocol":
 					subprotocol = ""
+				case "retired_subprotocol":
+					subprotocol = "tnl-yamux-v1"
 				}
 				request, _ := http.NewRequest(http.MethodGet, "https://"+host+path, nil)
 				request.Header.Set("Connection", "Upgrade")
@@ -312,12 +314,18 @@ func TestWebSocketRejectsInvalidUpgradeAndBoundsHTTPSetup(t *testing.T) {
 					t.Fatal(err)
 				}
 				_ = response.Body.Close()
-				if response.StatusCode != http.StatusBadRequest {
+				want := http.StatusBadRequest
+				if kind == "retired_subprotocol" {
+					want = http.StatusUpgradeRequired
+				}
+				if response.StatusCode != want {
 					t.Fatal(response.StatusCode)
 				}
 			}
 			if err := <-result; err == nil {
 				t.Fatal("invalid setup accepted")
+			} else if kind == "retired_subprotocol" && !errors.Is(err, ErrIncompatibleTunnel) {
+				t.Fatal("unclassified version mismatch", err)
 			}
 		})
 	}

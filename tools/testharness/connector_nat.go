@@ -98,6 +98,7 @@ type connectorNATLab struct {
 	testCase                                             connectorNATCase
 	runCommand                                           func(context.Context, string, ...string) (string, error)
 	lanBlocked                                           bool
+	peerShaped                                           bool
 	privateChowned                                       bool
 	containers                                           map[string]string
 	timings                                              []connectorNATTiming

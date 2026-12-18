@@ -2,11 +2,13 @@ package peer
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"sync"
 	"time"
 
+	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -32,6 +34,7 @@ type SharedStreams struct {
 	introSlots     chan struct{}
 	opens          sync.WaitGroup
 	once           sync.Once
+	cleanup        error
 }
 
 type StreamPair struct {
@@ -46,6 +49,8 @@ type StreamPair struct {
 	opens       sync.WaitGroup
 	replay      replayWindow
 	destination *CarrierSlot
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 // NewSharedStreams takes ownership of stream acceptance, not of the session.
@@ -82,10 +87,23 @@ func NewDispatchedSharedStreams(parent context.Context, session muxsession.Sessi
 		s.lastGeneration = nil
 		s.mu.Unlock()
 		for _, carrier := range carriers {
-			_ = carrier.Close()
+			s.recordClose(carrier.Close())
 		}
 	})
 	return s, nil
+}
+
+// retain the first independent physical failure without growing an error
+// list with each rejected introduction on a long-lived borrowed session.
+func (s *SharedStreams) recordClose(err error) {
+	if carrierClosePropagation(err) {
+		return
+	}
+	s.mu.Lock()
+	if s.cleanup == nil {
+		s.cleanup = err
+	}
+	s.mu.Unlock()
 }
 
 // AcceptIntroduction consumes one already classified peer stream. it closes
@@ -124,11 +142,14 @@ func (s *SharedStreams) register(b PairBinding, destination *CarrierSlot) (*Stre
 	ctx, cancel := context.WithCancel(s.ctx)
 	p := &StreamPair{owner: s, binding: b, pending: make(chan *SharedStreamCarrier, 1), done: make(chan struct{}), ctx: ctx, cancel: cancel, destination: destination}
 	p.auth = tunnelv1.NewPeerDeliveryAuth(tunnelv1.PeerDeliveryStream, b.Key)
+	if b.service {
+		p.auth = p.auth.WithServiceBinding()
+	}
 	s.pairs[id] = p
 	s.lastGeneration[id] = b.Delivery.Generation
 	s.mu.Unlock()
 	if oldCarrier != nil {
-		_ = oldCarrier.Close()
+		s.recordClose(oldCarrier.Close())
 	}
 	return p, nil
 }
@@ -172,7 +193,7 @@ func (s *SharedStreams) acceptIntroduction(ctx context.Context, stream muxsessio
 	stopParent := context.AfterFunc(ctx, cancel)
 	defer func() { stopParent(); cancel() }()
 	var closeOnce sync.Once
-	closeStream := func() { closeOnce.Do(func() { _ = stream.Close() }) }
+	closeStream := func() { closeOnce.Do(func() { s.recordClose(stream.Close()) }) }
 	callbackDone := make(chan struct{})
 	stop := context.AfterFunc(introCtx, func() { closeStream(); close(callbackDone) })
 	keep := false
@@ -221,6 +242,10 @@ func (s *SharedStreams) acceptIntroduction(ctx context.Context, stream muxsessio
 	if !p.replay.accept(frame) {
 		s.mu.Unlock()
 		return
+	}
+	if p.binding.ObservePacket != nil {
+		packet, _ := p.binding.packet(frame, 1-p.binding.Role)
+		p.binding.ObservePacket.packet(RelayWSS, Received, packet)
 	}
 	c := &SharedStreamCarrier{StreamCarrier: &StreamCarrier{Conn: stream}, pair: p, first: frame, firstRevision: revision}
 	p.pending <- c // the admission slot was checked under the same lock.
@@ -274,13 +299,15 @@ func (p *StreamPair) Open(ctx context.Context) (*SharedStreamCarrier, error) {
 			p.active = nil
 		}
 		s.mu.Unlock()
+		if err == nil {
+			err = net.ErrClosed
+		}
 		if stream != nil {
-			_ = stream.Close()
+			if cleanup := stream.Close(); !carrierClosePropagation(cleanup) {
+				err = errors.Join(err, cleanup)
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		return nil, net.ErrClosed
+		return nil, err
 	}
 	reserved.StreamCarrier = &StreamCarrier{Conn: stream}
 	s.mu.Unlock()
@@ -304,20 +331,24 @@ func (p *StreamPair) Accept(ctx context.Context) (*SharedStreamCarrier, error) {
 }
 
 func (p *StreamPair) Close() error {
-	s := p.owner
-	s.mu.Lock()
-	carrier := s.removeLocked(p)
-	s.mu.Unlock()
-	if carrier != nil {
-		_ = carrier.Close()
-	}
-	p.opens.Wait()
-	return nil
+	p.closeOnce.Do(func() {
+		s := p.owner
+		s.mu.Lock()
+		carrier := s.removeLocked(p)
+		s.mu.Unlock()
+		if carrier != nil {
+			p.closeErr = CloseCarrier(carrier)
+		}
+		p.opens.Wait()
+	})
+	return p.closeErr
 }
 
 func (s *SharedStreams) Close() error {
 	s.once.Do(func() { s.cancel(); s.wait.Wait(); s.introductions.Wait(); s.opens.Wait() })
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cleanup
 }
 
 // SharedStreamCarrier validates direction, path, revision, and envelope MAC
@@ -330,30 +361,19 @@ type SharedStreamCarrier struct {
 	firstRevision carrierRevision
 	readMu        sync.Mutex
 	once          sync.Once
+	closeErr      error
+}
+
+func (c *SharedStreamCarrier) current() bool {
+	s := c.pair.owner
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ctx.Err() == nil && s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c && c.StreamCarrier != nil
 }
 
 func (c *SharedStreamCarrier) Send(ctx context.Context, b []byte) error {
-	packet, valid := c.pair.binding.packet(b, c.pair.binding.Role)
-	if !valid {
-		return tunnelv1.ErrPeerPacket
-	}
-	if admit := c.pair.binding.AdmitPacket; admit != nil && !admit(packet) {
-		return ErrFrameDropped
-	}
-	s := c.pair.owner
-	s.mu.Lock()
-	valid = s.ctx.Err() == nil && s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c && c.StreamCarrier != nil
-	s.mu.Unlock()
-	if !valid {
-		return net.ErrClosed
-	}
-	wire, err := c.pair.auth.Seal(c.pair.binding.Delivery, b)
-	if err != nil {
-		return err
-	}
-	return c.StreamCarrier.sendFramed(ctx, func() error {
-		return c.pair.auth.WriteFrame(c.StreamCarrier.Conn, wire)
-	})
+	_, err := c.sendPackets(ctx, []queuedFrame{{data: b}})
+	return err
 }
 
 func (c *SharedStreamCarrier) Receive(ctx context.Context) ([]byte, error) {
@@ -372,10 +392,7 @@ func (c *SharedStreamCarrier) receive(ctx context.Context) (queuedFrame, error) 
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 	s := c.pair.owner
-	s.mu.Lock()
-	valid := s.ctx.Err() == nil && s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c && c.StreamCarrier != nil
-	s.mu.Unlock()
-	if !valid {
+	if !c.current() {
 		return queuedFrame{}, net.ErrClosed
 	}
 	if c.first != nil {
@@ -389,15 +406,18 @@ func (c *SharedStreamCarrier) receive(ctx context.Context) (queuedFrame, error) 
 		revision := c.pair.forwardRevision()
 		d, b, err := c.pair.auth.ReadFrame(c.StreamCarrier.Conn)
 		if err != nil {
+			// yamux CloseRead wakes a blocked read with this exact sentinel.
+			// a live pair's reset, a typed remote reset and joined errors
+			// still belong to the forwarding operation.
+			if err == yamux.ErrStreamReset && (ctx.Err() != nil || c.pair.ctx.Err() != nil) {
+				return queuedFrame{}, net.ErrClosed
+			}
 			return queuedFrame{}, err
 		}
 		if d != c.pair.binding.Delivery {
 			return queuedFrame{}, tunnelv1.ErrPeerPacket
 		}
-		s.mu.Lock()
-		valid = s.ctx.Err() == nil && s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c
-		s.mu.Unlock()
-		if !valid {
+		if !c.current() {
 			return queuedFrame{}, net.ErrClosed
 		}
 		packet, authentic := c.pair.binding.packet(b, 1-c.pair.binding.Role)
@@ -405,16 +425,17 @@ func (c *SharedStreamCarrier) receive(ctx context.Context) (queuedFrame, error) 
 			return queuedFrame{}, tunnelv1.ErrPeerPacket
 		}
 		s.mu.Lock()
-		accepted := s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c && c.pair.replay.accept(b)
+		accepted := s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c && c.pair.replay.acceptPacket(packet, carrierRevision{})
 		s.mu.Unlock()
 		if !accepted {
 			return queuedFrame{}, tunnelv1.ErrPeerPacket
 		}
 		// a complete, authenticated frame can arrive during a packet-authority
 		// pause. drop it without poisoning the retained stream's framing.
-		if admit := c.pair.binding.AdmitPacket; admit != nil && !admit(packet) {
+		if !c.pair.binding.admit(packet) {
 			continue
 		}
+		c.pair.binding.ObservePacket.packet(RelayWSS, Received, packet)
 		return queuedFrame{data: b, revision: revision}, nil
 	}
 }
@@ -436,8 +457,9 @@ func (c *SharedStreamCarrier) Close() error {
 		carrier := c.StreamCarrier
 		s.mu.Unlock()
 		if carrier != nil {
-			_ = carrier.Close()
+			c.closeErr = CloseCarrier(carrier)
+			s.recordClose(c.closeErr)
 		}
 	})
-	return nil
+	return c.closeErr
 }

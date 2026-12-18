@@ -37,7 +37,7 @@ type connectLoadService struct {
 }
 
 func separatedConnectorWorkload() bool {
-	return *runtimeLoadWorkload == "connect" || *runtimeLoadWorkload == "postgres" || *runtimeLoadWorkload == "connector-udp"
+	return *runtimeLoadWorkload == "connect" || *runtimeLoadWorkload == "postgres" || referencePeerWorkload()
 }
 
 type connectLoadPhase struct {
@@ -112,7 +112,8 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 	publishCtx, stop := context.WithCancel(ctx)
 	var publishers sync.WaitGroup
 	defer func() { stop(); publishers.Wait() }()
-	var udpPath connectorDirectObservation
+	udpPath := &referencePath
+	var interruption *referenceUDPSocket
 	for _, index := range separatedPublisherIndexes(t, shard) {
 		key, err := opaqueid.New(opaqueid.IdempotencyPrefix)
 		if err != nil {
@@ -124,7 +125,11 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 			metadata = postgresLoadMetadata(t)
 			target = postgresLoadTarget
 		}
-		service, err := authenticated.Control.CreateService(ctx, person.PersonalTeamId, fmt.Sprintf("connect-%d", index), key, metadata, nil)
+		var public *controlv1.ProjectServiceConfiguration
+		if referenceIngress() {
+			public = &controlv1.ProjectServiceConfiguration{Protocol: &metadata.Protocol, Target: target, Public: new(true)}
+		}
+		service, err := authenticated.Control.CreateService(ctx, person.PersonalTeamId, fmt.Sprintf("connect-%d", index), key, metadata, public)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,12 +142,12 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 			t.Fatal(err)
 		}
 		var quicConnector muxsession.Connector
-		if *runtimeLoadWorkload != "connector-udp" {
+		if !referencePeerWorkload() {
 			quicConnector = muxsession.QUICConnector{TLSConfig: separatedRelayTLS(t), Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}, Dialer: transporttest.QUICTransport(t)}
 		}
 		var tcp muxsession.Connector = muxsession.WebSocketConnector{TLSConfig: separatedRelayTLS(t)}
 		transport := "quic"
-		if index%2 == 0 {
+		if index%2 == 0 && !referencePublisherWSS() {
 			tcp = privateDisabledConnector()
 		} else {
 			quicConnector = privateDisabledConnector()
@@ -156,11 +161,16 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 			Ready:     func() error { close(ready); return nil },
 			RelayQUIC: quicConnector, RelayWebSocket: tcp,
 		}
-		if *runtimeLoadWorkload == "connector-udp" {
+		config.Connectivity.ObservePacket = referencePacketObserver()
+		if referencePeerWorkload() {
 			// let the native owner share its physical UDP socket with ICE.
 			config.TransportTLS = separatedRelayTLS(t)
 			config.PathSelection = referenceUDPPolicy()
-			config.Connectivity = referencePathOptions(t, &udpPath)
+			config.Connectivity = referencePathOptions(t, udpPath)
+			if referenceIngress() && !referenceLocalPaths() {
+				config.PeerSocket, interruption = referenceIngressLossSocket(t, ctx)
+				defer config.PeerSocket.Close()
+			}
 		}
 		publishers.Go(func() {
 			err := publisherservice.Publish(publishCtx, config)
@@ -188,13 +198,20 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 		}
 	}
 	separatedWrite(t, separatedPublisherShardKey(shard, "connect-ready"), services)
-	if referenceLocalPaths() {
-		waitReferencePath(t, &udpPath)
+	if referenceIngress() {
+		if interruption != nil {
+			measureIngressRecovery(t, ctx, interruption)
+		}
+		if !separatedRead(t, ctx, "udp.stop", nil) {
+			return
+		}
+	} else if referenceLocalPaths() {
+		waitReferencePath(t, udpPath)
 		separatedWrite(t, "udp.publisher-ready", true)
 		if !separatedRead(t, ctx, "udp.stop", nil) {
 			return
 		}
-		recordReferencePath(t, "publisher", &udpPath)
+		recordReferencePath(t, "publisher", udpPath)
 		separatedWrite(t, "udp.publisher-observed", true)
 	} else if *runtimeLoadWorkload == "connector-udp" {
 		if !separatedRead(t, ctx, "connect.services", nil) {
@@ -268,16 +285,20 @@ func runSeparatedConnect(t *testing.T, database *sql.DB, count, rate int, durati
 	}
 	separatedResult(t, "connect-startup", startup)
 	var owners, claims, claimRelays, readyPublisherConnections, relays int
+	expectedOwners, expectedRelays := count, 2
+	if referenceIngress() {
+		expectedOwners, expectedRelays = 0, 0
+	}
 	if err := database.QueryRowContext(t.Context(), `SELECT count(DISTINCT pair.id),count(*),count(DISTINCT lease.relay_service_id)
 		FROM control.connector_peer_pairs pair JOIN control.connector_peer_pair_leg_claims claim ON claim.pair_id=pair.id
 		JOIN control.relay_leases lease ON lease.relay_id=claim.relay_id AND lease.relay_run_id=claim.relay_run_id AND lease.relay_lease_revision=claim.relay_lease_revision AND lease.lease_expires_at>now()
-		WHERE pair.publisher_prepared_until>now() AND pair.expires_at>now() AND claim.confirmed_until>now()`).Scan(&owners, &claims, &claimRelays); err != nil || owners != count || claims != count*2 || claimRelays != 2 {
+		WHERE pair.publisher_prepared_until>now() AND pair.expires_at>now() AND claim.confirmed_until>now()`).Scan(&owners, &claims, &claimRelays); err != nil || owners != expectedOwners || claims != expectedOwners*2 || claimRelays != expectedRelays {
 		t.Fatalf("connector owners=%d claims=%d relay services=%d: %v", owners, claims, claimRelays, err)
 	}
 	if err := database.QueryRowContext(t.Context(), `SELECT count(*), count(DISTINCT relay_service_id) FROM control.service_connection_slots WHERE state='ready' AND session_open`).Scan(&readyPublisherConnections, &relays); err != nil || readyPublisherConnections != count*2 || relays != 2 {
 		t.Fatalf("publisher connections=%d relays=%d: %v", readyPublisherConnections, relays, err)
 	}
-	if *runtimeLoadWorkload == "connector-udp" {
+	if referencePeerWorkload() {
 		runReferenceUDP(t, database, services[0])
 	} else {
 		runConnectPhases(t, database, services, rate, duration)

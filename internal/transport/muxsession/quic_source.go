@@ -12,6 +12,7 @@ import (
 	"time"
 
 	quic "github.com/quic-go/quic-go"
+	"golang.org/x/net/ipv4"
 )
 
 const (
@@ -33,6 +34,7 @@ const (
 // metadata-capable virtual sockets provide their own batch reader so QUIC never
 // reads the physical socket directly and bypasses this source demultiplexer.
 type sourceQUICListener struct {
+	relay                *RelaySocket
 	packet               net.PacketConn
 	oob                  quic.OOBCapablePacketConn
 	trust                *tls.Config
@@ -58,9 +60,32 @@ type sourceQUICPacket struct {
 	oob     []byte
 	flags   int
 	address *net.UDPAddr
+	storage *sourceQUICBuffer
 }
 
 func (p sourceQUICPacket) size() int { return len(p.data) + len(p.oob) }
+
+// pool only full-size packets. small packets and larger receives keep their
+// exact-size allocations so short inputs cannot pin a large receive buffer.
+type sourceQUICBuffer [1500 + sourceQUICOOBBytes]byte
+
+var sourceQUICBuffers = sync.Pool{New: func() any { return new(sourceQUICBuffer) }}
+
+func (p *sourceQUICPacket) store(data, oob []byte) {
+	if len(data) >= 1024 && len(data)+len(oob) <= len(sourceQUICBuffer{}) {
+		p.storage = sourceQUICBuffers.Get().(*sourceQUICBuffer)
+		p.data = p.storage[:0:len(data)]
+		p.oob = p.storage[len(data):len(data)]
+	}
+	p.data = append(p.data, data...)
+	p.oob = append(p.oob, oob...)
+}
+
+func (p sourceQUICPacket) release() {
+	if p.storage != nil {
+		sourceQUICBuffers.Put(p.storage)
+	}
+}
 
 type sourceQUICSocket struct {
 	owner           *sourceQUICListener
@@ -83,6 +108,7 @@ func listenSourceQUIC(packet net.PacketConn, trust *tls.Config, config QUICConfi
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &sourceQUICListener{packet: packet, trust: trust, config: quicConfig(config.Config), limit: config.PinnedRemoteIPLimit,
 		ctx: ctx, cancel: cancel, sources: make(map[netip.Addr]*sourceQUICSocket), stop: make(chan struct{}), accepted: make(chan *quic.Conn, sourceQUICPendingLimit)}
+	s.relay = NewRelaySocket(packet, packet.WriteTo)
 	s.oob, _ = packet.(quic.OOBCapablePacketConn)
 	// validate TLS and QUIC configuration at startup, not silently on the first
 	// source's packet. this probe owns no physical socket or accepted connection.
@@ -107,6 +133,11 @@ func listenSourceQUIC(packet net.PacketConn, trust *tls.Config, config QUICConfi
 
 func (s *sourceQUICListener) receive() {
 	defer s.cancel()
+	// only batch the original descriptor. a packet wrapper may implement
+	// admission or source translation in its single-packet read.
+	if udp, ok := s.packet.(*net.UDPConn); ok && s.receiveBatch(udp) {
+		return
+	}
 	buffer := make([]byte, sourceQUICPacketBytes)
 	oob := make([]byte, sourceQUICOOBBytes)
 	for {
@@ -119,57 +150,93 @@ func (s *sourceQUICListener) receive() {
 			n, address, err = s.packet.ReadFrom(buffer)
 		}
 		if err != nil {
-			if s.ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
-				s.mu.Lock()
-				s.err = err
-				s.mu.Unlock()
-			}
+			s.receiveError(err)
 			return
 		}
-		udp, ok := address.(*net.UDPAddr)
-		if !ok || udp == nil || udp.Zone != "" {
-			continue
-		}
-		ip := udp.AddrPort().Addr().Unmap()
-		if !ip.IsValid() || ip.IsUnspecified() {
-			continue
-		}
+		s.dispatch(buffer[:n], oob[:oobn], flags, address)
+	}
+}
+
+func (s *sourceQUICListener) receiveError(err error) {
+	if s.ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
 		s.mu.Lock()
-		// classify before source lookup/allocation: discovery must not allocate a
-		// QUIC transport, consume the handshake budget, or reach a source's table.
-		if n > 0 && buffer[0]&0x40 == 0 {
-			if n <= sourceNonQUICPacketBytes && s.nonQUIC != nil && s.nonQUIC.ctx.Err() == nil && len(s.nonQUICQueue) < cap(s.nonQUICQueue) {
-				s.nonQUICQueue <- sourceQUICPacket{data: append([]byte(nil), buffer[:n]...), oob: append([]byte(nil), oob[:oobn]...), address: net.UDPAddrFromAddrPort(udp.AddrPort())}
-			}
-			s.mu.Unlock()
-			continue
-		}
-		source := s.sources[ip]
-		if source == nil && !s.stopped && s.ctx.Err() == nil && len(s.sources) < s.limit && s.pending < sourceQUICPendingLimit && n >= 1200 && buffer[0]&0xc0 == 0xc0 {
-			// only a possible long-header handshake allocates a transport. the
-			// QUIC implementation, not this demultiplexer, validates its contents.
-			ctx, cancel := context.WithCancel(s.ctx)
-			source = &sourceQUICSocket{owner: s, ip: ip, ctx: ctx, cancel: cancel, packets: make(chan sourceQUICPacket, sourceQUICQueue),
-				created: time.Now(), pending: true, readChanged: make(chan struct{})}
-			source.transport = &quic.Transport{Conn: source.packetConn()}
-			source.listener, err = source.transport.Listen(s.trust, s.config)
-			if err != nil {
-				cancel()
-				_ = source.transport.Close()
-				source = nil
-			} else {
-				s.sources[ip] = source
-				s.pending++
-				s.wait.Go(source.accept)
-			}
-		}
-		if source != nil && source.ctx.Err() == nil && len(source.packets) < sourceQUICQueue && s.queuedBytes+n+oobn <= sourceQUICQueueBytes {
-			copyAddress := net.UDPAddrFromAddrPort(udp.AddrPort())
-			source.packets <- sourceQUICPacket{data: append([]byte(nil), buffer[:n]...), oob: append([]byte(nil), oob[:oobn]...), flags: flags, address: copyAddress}
-			s.queuedBytes += n + oobn
-		}
+		s.err = err
 		s.mu.Unlock()
 	}
+}
+
+func (s *sourceQUICListener) receiveBatch(socket *net.UDPConn) bool {
+	read := UDPBatchReader(socket)
+	if read == nil {
+		return false
+	}
+	var messages [DatagramBurst]ipv4.Message
+	for i := range messages {
+		messages[i].Buffers = [][]byte{make([]byte, sourceQUICPacketBytes)}
+		messages[i].OOB = make([]byte, sourceQUICOOBBytes)
+	}
+	for {
+		n, err := read(messages[:], 0)
+		for _, m := range messages[:max(n, 0)] {
+			s.dispatch(m.Buffers[0][:m.N], m.OOB[:m.NN], m.Flags, m.Addr)
+		}
+		if err != nil {
+			if errors.Is(err, errors.ErrUnsupported) {
+				return false
+			}
+			s.receiveError(err)
+			return true
+		}
+	}
+}
+
+func (s *sourceQUICListener) dispatch(buffer, oob []byte, flags int, address net.Addr) {
+	udp, ok := address.(*net.UDPAddr)
+	if !ok || udp == nil || udp.Zone != "" {
+		return
+	}
+	ip := udp.AddrPort().Addr().Unmap()
+	if !ip.IsValid() || ip.IsUnspecified() || s.relay.Dispatch(buffer, udp.AddrPort()) {
+		return
+	}
+	n, oobn := len(buffer), len(oob)
+	s.mu.Lock()
+	// classify before source lookup/allocation: discovery must not allocate a
+	// QUIC transport, consume the handshake budget, or reach a source's table.
+	if n > 0 && buffer[0]&0x40 == 0 {
+		if n <= sourceNonQUICPacketBytes && s.nonQUIC != nil && s.nonQUIC.ctx.Err() == nil && len(s.nonQUICQueue) < cap(s.nonQUICQueue) {
+			s.nonQUICQueue <- sourceQUICPacket{data: append([]byte(nil), buffer[:n]...), oob: append([]byte(nil), oob[:oobn]...), address: net.UDPAddrFromAddrPort(udp.AddrPort())}
+		}
+		s.mu.Unlock()
+		return
+	}
+	source := s.sources[ip]
+	if source == nil && !s.stopped && s.ctx.Err() == nil && len(s.sources) < s.limit && s.pending < sourceQUICPendingLimit && n >= 1200 && buffer[0]&0xc0 == 0xc0 {
+		// only a possible long-header handshake allocates a transport. the
+		// QUIC implementation, not this demultiplexer, validates its contents.
+		ctx, cancel := context.WithCancel(s.ctx)
+		source = &sourceQUICSocket{owner: s, ip: ip, ctx: ctx, cancel: cancel, packets: make(chan sourceQUICPacket, sourceQUICQueue),
+			created: time.Now(), pending: true, readChanged: make(chan struct{})}
+		source.transport = &quic.Transport{Conn: source.packetConn()}
+		var err error
+		source.listener, err = source.transport.Listen(s.trust, s.config)
+		if err != nil {
+			cancel()
+			_ = source.transport.Close()
+			source = nil
+		} else {
+			s.sources[ip] = source
+			s.pending++
+			s.wait.Go(source.accept)
+		}
+	}
+	if source != nil && source.ctx.Err() == nil && len(source.packets) < sourceQUICQueue && s.queuedBytes+n+oobn <= sourceQUICQueueBytes {
+		packet := sourceQUICPacket{address: net.UDPAddrFromAddrPort(udp.AddrPort()), flags: flags}
+		packet.store(buffer[:n], oob[:oobn])
+		source.packets <- packet
+		s.queuedBytes += n + oobn
+	}
+	s.mu.Unlock()
 }
 
 func (p *sourceQUICSocket) accept() {
@@ -342,7 +409,9 @@ func (p *sourceQUICSocket) close() {
 		_ = p.transport.Close()
 		p.owner.mu.Lock()
 		for len(p.packets) > 0 {
-			p.owner.queuedBytes -= (<-p.packets).size()
+			packet := <-p.packets
+			p.owner.queuedBytes -= packet.size()
+			packet.release()
 		}
 		p.owner.mu.Unlock()
 	})
@@ -353,7 +422,9 @@ func (p *sourceQUICSocket) ReadFrom(buffer []byte) (int, net.Addr, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return copy(buffer, packet.data), packet.address, nil
+	n := copy(buffer, packet.data)
+	packet.release()
+	return n, packet.address, nil
 }
 
 func (p *sourceQUICSocket) readPacket() (sourceQUICPacket, error) {
@@ -391,6 +462,7 @@ func (p *sourceQUICSocket) readPacket() (sourceQUICPacket, error) {
 			p.owner.queuedBytes -= packet.size()
 			p.owner.mu.Unlock()
 			if p.ctx.Err() != nil {
+				packet.release()
 				return sourceQUICPacket{}, net.ErrClosed
 			}
 			return packet, nil

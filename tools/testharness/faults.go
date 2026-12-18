@@ -270,9 +270,9 @@ func publisherUDPSocketCounts(plan map[string][]string) (map[string]int, error) 
 				return nil, fmt.Errorf("invalid or duplicate UDP publication index %q", raw)
 			}
 			indexes[index] = true
-			// publish owns one run-wide quic socket and one direct-path peer
-			// socket until it returns; per-attempt sockets get no allowance.
-			counts[publisher] += 2
+			// each run shares one socket across relay QUIC, protected UDP
+			// and direct delivery. fallback must retain that same socket.
+			counts[publisher]++
 		}
 	}
 	return counts, nil

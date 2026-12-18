@@ -22,7 +22,7 @@ export function run(
   return benchmarkRunSchema.parse({
     commit: commit.repeat(40),
     measured_at: "2026-12-10T12:00:00.000Z",
-    suite_version: 4,
+    suite_version: 5,
     tier,
     samples: 3,
     runner: {

@@ -11,6 +11,7 @@ import (
 type ForwardingRegistration struct {
 	publisher   forwardingCarrier
 	connector   *CarrierSlot
+	fixed       bool // ingress repairs replace the entire registration
 	toPublisher replayWindow
 	toConnector replayWindow
 }
@@ -27,26 +28,35 @@ type forwardingCarrier interface {
 // interrupting a retained publisher stream could leave a partial frame; any send
 // error ends this direction so that the role owner retires the registration.
 func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
+	var previous DatagramEnvelope
+	defer func() { previous.Release() }()
 	for {
-		frame, revision, err := r.connector.receiveRevision(ctx)
+		previous.Release()
+		input, revision, err := r.connector.receiveCarrier(ctx, nil, r.fixed)
+		frame := input.raw
+		previous = input.envelope
 		if err != nil {
 			return err
 		}
 		if !r.toPublisher.acceptRevision(frame, revision) {
 			continue
 		}
-		call, cancel := context.WithTimeout(ctx, time.Second)
-		complete, err := r.connector.trackForward(call, revision)
-		if complete == nil {
-			cancel()
+		until := time.Now().Add(time.Second)
+		source, err := r.connector.enter(ctx, revision)
+		if source == nil {
 			if err != nil {
 				return err
 			}
 			continue
 		}
-		err = r.publisher.Send(call, frame)
-		cancel()
-		complete()
+		if d, ok := r.publisher.(*SharedDatagramCarrier); ok {
+			err = d.SendBefore(ctx, frame, input.envelope, until, nil)
+		} else {
+			call, cancel := context.WithDeadline(ctx, until)
+			err = r.publisher.Send(call, frame)
+			cancel()
+		}
+		source.work.Done()
 		if err != nil && err != ErrFrameDropped {
 			return err
 		}
@@ -63,15 +73,35 @@ func (r *ForwardingRegistration) ForwardToConnector(ctx context.Context) error {
 			return err
 		}
 		if !r.toConnector.acceptRevision(frame.data, frame.revision) {
+			frame.envelope.Release()
 			continue
 		}
-		call, cancel := context.WithTimeout(ctx, time.Second)
-		err = r.connector.sendRevision(call, frame.data, frame.revision)
-		cancel()
+		until := time.Now().Add(time.Second)
+		err = r.sendForward(ctx, frame, until)
+		frame.envelope.Release()
 		if err != nil {
 			return err
 		}
 	}
+}
+
+func (r *ForwardingRegistration) sendForward(ctx context.Context, frame queuedFrame, until time.Time) error {
+	s := r.connector
+	c, err := s.enter(ctx, frame.revision)
+	if c == nil {
+		return err
+	}
+	err = c.send(ctx, frame.data, frame.envelope, until)
+	if !r.fixed {
+		s.finishSend(frame.revision, c, err)
+		return nil
+	}
+	// a service bridge cannot replace just its ingress leg.
+	c.work.Done()
+	if err == ErrFrameDropped {
+		return nil
+	}
+	return err
 }
 
 // Close retires the publisher registration, not the slot or borrowed transport.

@@ -143,7 +143,7 @@ jobs:
           go-cache: build
           pnpm: true
 
-      - name: Verify HTTP and automatic connector delivery
+      - name: Verify HTTP, automatic connector and relayed ingress delivery
         run: task bench:quick RESULTS=bench-results/quick
 
       - name: Retain benchmark evidence

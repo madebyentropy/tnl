@@ -128,7 +128,7 @@ func (a *PublisherAcceptor) AcceptSetup(ctx, setup context.Context, transport mu
 		if err != nil {
 			return err
 		}
-		defer session.Close()
+		defer func() { retErr = errors.Join(retErr, session.Close()) }()
 		return connector.serve(ctx, transport, session, *hello.ConnectorPairLegProof, connectorClaimed)
 	}
 	if claimed != nil {

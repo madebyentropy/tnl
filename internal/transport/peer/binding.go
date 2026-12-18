@@ -47,9 +47,17 @@ type BindingPathProof = tunnelv1.ConnectorPeerPairPathProof
 func (e *Endpoint) SuspendBinding() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.relayInput.Lock()
 	e.bindingActive = false
 	e.bindingPending = false
 	e.bindingEpoch++
+	e.relayInput.Unlock()
+	for _, p := range e.paths[:relayPathCount] {
+		if p != nil {
+			p.pacer.resumeLocked()
+			p.pacer, p.size = nil, nil
+		}
+	}
 	if p := e.paths[Direct]; p != nil {
 		p.resetHealthLocked()
 	}
@@ -81,9 +89,11 @@ func (e *Endpoint) StageBinding(binding BindingRevision) error {
 			return ErrConfiguration
 		}
 	}
+	e.relayInput.Lock()
 	e.binding, e.bindingActive = binding, false
 	e.bindingPending = true
 	e.bindingEpoch++
+	e.relayInput.Unlock()
 	for _, p := range e.paths {
 		if p != nil {
 			p.resetHealthLocked()
@@ -166,7 +176,9 @@ func (e *Endpoint) ActivateBinding(binding BindingRevision) error {
 	if _, ok := e.bindingProofsLocked(binding); !ok {
 		return ErrConfiguration
 	}
+	e.relayInput.Lock()
 	e.bindingActive = true
+	e.relayInput.Unlock()
 	e.bindingPending = false
 	return nil
 }

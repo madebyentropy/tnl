@@ -9,29 +9,58 @@ import (
 )
 
 // a full-size echo proves both peer support and delivery in both directions.
-// it never contributes a health sample. older peers discard this datagram and
-// keep exchanging ordinary probes and fragments. refresh only for active use.
-type directPacketSize struct {
+// it never contributes a health sample. smaller paths and mixed UDP/WSS
+// bridges keep exchanging ordinary probes and fragments.
+type packetSize struct {
 	challenge   [tunnelv1.MaxPeerPacketBytes]byte
 	sent, until time.Time
 	needed      bool
+	relay       *sharedPeer
+	rejections  uint64
 }
 
-func (e *Endpoint) probeSizeLocked(p *path, now time.Time) {
+// relay submission is asynchronous. a socket size rejection invalidates
+// both the proof and any pending challenge on this exact registration.
+func (s *packetSize) refresh() {
+	if s.relay != nil {
+		if n := s.relay.tooLarge.Load(); n != s.rejections {
+			s.rejections = n
+			s.until, s.sent = time.Time{}, time.Time{}
+		}
+	}
+}
+
+func (s *packetSize) proved(now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	s.refresh()
+	return now.Before(s.until)
+}
+
+func (e *Endpoint) probeSizeLocked(index int, p *path, now time.Time) {
 	s := p.size
-	if s == nil || !s.needed || !s.sent.IsZero() && now.Sub(s.sent) < e.config.PathTimeout || len(p.queue) == cap(p.queue) {
+	if s == nil || !s.needed || !e.bindingActive || len(p.queue) == cap(p.queue) {
+		return
+	}
+	s.refresh()
+	if !s.sent.IsZero() && now.Sub(s.sent) < e.config.PathTimeout {
 		return
 	}
 	if _, err := rand.Read(s.challenge[:16]); err != nil {
 		return
 	}
-	if e.enqueueLocked(Direct, tunnelv1.PeerPacket{Kind: tunnelv1.PeerProbe, Sequence: e.seq.Add(1), Total: uint16(len(s.challenge)), Payload: s.challenge[:]}, p.revision) {
+	if e.enqueueLocked(index, tunnelv1.PeerPacket{Kind: tunnelv1.PeerProbe, Sequence: e.seq.Add(1), Total: uint16(len(s.challenge)), Payload: s.challenge[:]}, p.revision) {
 		s.sent, s.needed = now, false
 	}
 }
 
-func (s *directPacketSize) reply(payload []byte, now time.Time, timeout time.Duration) {
-	if s == nil || s.sent.IsZero() || now.Sub(s.sent) >= timeout || !hmac.Equal(s.challenge[:], payload) {
+func (s *packetSize) reply(payload []byte, now time.Time, timeout time.Duration) {
+	if s == nil {
+		return
+	}
+	s.refresh()
+	if s.sent.IsZero() || now.Sub(s.sent) >= timeout || !hmac.Equal(s.challenge[:], payload) {
 		return
 	}
 	s.until, s.sent = s.sent.Add(timeout), time.Time{}
@@ -79,7 +108,7 @@ func (e *Endpoint) probeReplyLocked(index int, packet tunnelv1.PeerPacket, revis
 	if packet.BindingGeneration != uint64(e.binding.Generation) || p.failed || p.revision != revision || index == Direct && !e.bindingActive {
 		return
 	}
-	if index == Direct && len(packet.Payload) == tunnelv1.MaxPeerPacketBytes {
+	if len(packet.Payload) == tunnelv1.MaxPeerPacketBytes {
 		p.size.reply(packet.Payload, now, e.config.PathTimeout)
 		return
 	}

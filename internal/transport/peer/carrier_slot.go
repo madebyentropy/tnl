@@ -25,7 +25,8 @@ type CarrierSlot struct {
 	closed   bool
 	once     sync.Once
 	err      error
-	retired  error // protected by replace; reported by Close
+	draining chan struct{} // at most one predecessor, joined before installation
+	retired  error         // protected by mu; reported by Close
 }
 
 type installedCarrier struct {
@@ -35,6 +36,15 @@ type installedCarrier struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	work    sync.WaitGroup
+}
+
+// a relay can wrap a registration in additional source and admission checks.
+// its close interrupts reads. sends enter only the bounded scheduler and check
+// both the absolute deadline and retirement before transferring ownership.
+type forwardingDatagrams interface {
+	Carrier
+	SendBefore(context.Context, []byte, DatagramEnvelope, time.Time, context.Context) error
+	ReceiveOwned(context.Context) ([]byte, DatagramEnvelope, error)
 }
 
 // only the endpoint's single sender and receiver may borrow these buffers.
@@ -55,6 +65,15 @@ func (c *installedCarrier) directFor(e *Endpoint) directPacketIO {
 	return c.direct
 }
 
+func (c *installedCarrier) stream() *registeredStreamCarrier {
+	carrier := c.carrier
+	if owned, ok := carrier.(*ownedCarrier); ok {
+		carrier = owned.Carrier
+	}
+	stream, _ := carrier.(*registeredStreamCarrier)
+	return stream
+}
+
 // carrierRevision is a local admission token, not a wire delivery generation.
 // the slot identity prevents an equal counter from authorizing another path.
 type carrierRevision struct {
@@ -73,6 +92,19 @@ func (r carrierRevision) available() bool {
 	return !r.slot.closed && r.slot.current != nil && r.slot.revision == r.revision
 }
 
+func (r carrierRevision) datagrams() *SharedDatagramCarrier {
+	if r.slot == nil {
+		return nil
+	}
+	r.slot.mu.Lock()
+	defer r.slot.mu.Unlock()
+	if r.slot.closed || r.slot.current == nil || r.slot.revision != r.revision {
+		return nil
+	}
+	d, _ := r.slot.current.carrier.(*SharedDatagramCarrier)
+	return d
+}
+
 // copyTo commits input under the same lock that fences carrier replacement.
 // the zero token belongs to an endpoint path with a non-replaceable carrier.
 func (r carrierRevision) copyTo(destination, source []byte) (int, bool) {
@@ -86,20 +118,13 @@ func (r carrierRevision) copyTo(destination, source []byte) (int, bool) {
 	return copy(destination, source), true
 }
 
-func (c *installedCarrier) close() error {
-	if c == nil {
-		return nil
-	}
-	c.cancel()
-	err := CloseCarrier(c.carrier)
-	c.work.Wait()
-	return err
-}
-
 // CloseCarrier closes packet delivery and reports cleanup failures, not prior
 // remote termination. the caller still owns cancellation and joining entered work.
 func CloseCarrier(carrier Carrier) error {
-	err := carrier.Close()
+	return carrierCleanupError(carrier.Close())
+}
+
+func carrierCleanupError(err error) error {
 	if carrierClosePropagation(err) {
 		return nil
 	}
@@ -114,6 +139,8 @@ func carrierClosePropagation(err error) bool {
 		return true
 	}
 	switch cause := err.(type) {
+	case *yamux.GoAwayError:
+		return cause != nil && cause.ErrorCode == 0
 	case *yamux.StreamError:
 		return cause != nil && cause.Remote
 	case *quic.StreamError:
@@ -171,13 +198,9 @@ func (s *CarrierSlot) installCarrier(next Carrier, consent func() bool, direct d
 		}
 		return net.ErrClosed
 	}
-	old := s.current
-	s.current = nil
-	s.notifyLocked()
+	old, done := s.detachLocked()
 	s.mu.Unlock()
-	if err := old.close(); err != nil {
-		s.retired = errors.Join(s.retired, err)
-	}
+	s.drain(old, done)
 	// do not publish the successor until every entered predecessor call joined.
 	// Close can fence this installation while physical cleanup is outstanding.
 	s.mu.Lock()
@@ -204,20 +227,61 @@ func (s *CarrierSlot) notifyLocked() {
 }
 
 func (s *CarrierSlot) retire(revision carrierRevision) {
-	s.replace.Lock()
-	defer s.replace.Unlock()
 	s.mu.Lock()
 	if s.closed || revision.slot != s || s.revision != revision.revision {
 		s.mu.Unlock()
 		return
 	}
+	old, done := s.detachLocked()
+	s.mu.Unlock()
+	s.drain(old, done)
+}
+
+// Retire fences the current carrier and cancels its borrowers before returning.
+// the caller serializes installation. a non-nil channel closes after physical
+// cleanup, even if a transport failure started it first. Install and Close join it.
+func (s *CarrierSlot) Retire() (<-chan struct{}, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, net.ErrClosed
+	}
+	old, done := s.detachLocked()
+	if old != nil {
+		go s.drain(old, done)
+	}
+	return done, nil
+}
+
+func (s *CarrierSlot) detachLocked() (*installedCarrier, chan struct{}) {
 	old := s.current
 	s.current = nil
 	s.notifyLocked()
-	s.mu.Unlock()
-	if err := old.close(); err != nil {
+	if old != nil {
+		old.cancel()
+		s.draining = make(chan struct{})
+	}
+	return old, s.draining
+}
+
+// only the caller that removed the carrier owns its close. later removals
+// see an empty slot and join that same close outside the dispatch lock.
+func (s *CarrierSlot) drain(old *installedCarrier, done chan struct{}) {
+	if old == nil {
+		if done != nil {
+			<-done
+		}
+		return
+	}
+	err := CloseCarrier(old.carrier)
+	old.work.Wait()
+	s.mu.Lock()
+	if err != nil {
 		s.retired = errors.Join(s.retired, err)
 	}
+	s.draining = nil
+	close(done)
+	s.mu.Unlock()
 }
 
 // Generation returns an opaque local revision for observation and admission.
@@ -243,6 +307,10 @@ func (s *CarrierSlot) InstalledContext() (context.Context, bool) {
 func (s *CarrierSlot) enter(ctx context.Context, revision carrierRevision) (*installedCarrier, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.enterLocked(ctx, revision)
+}
+
+func (s *CarrierSlot) enterLocked(ctx context.Context, revision carrierRevision) (*installedCarrier, error) {
 	if revision.slot != s {
 		return nil, ErrConfiguration
 	}
@@ -274,23 +342,43 @@ func (s *CarrierSlot) Send(ctx context.Context, b []byte) error {
 }
 
 func (s *CarrierSlot) sendRevision(ctx context.Context, b []byte, revision carrierRevision) error {
+	return s.sendRevisionBefore(ctx, b, revision, time.Time{})
+}
+
+func (s *CarrierSlot) sendRevisionBefore(ctx context.Context, b []byte, revision carrierRevision, until time.Time) error {
 	c, err := s.enter(ctx, revision)
 	if c == nil {
 		return err
 	}
-	s.sendEntered(ctx, b, revision, c)
+	s.sendEntered(ctx, b, revision, c, until)
 	return nil
 }
 
 // a failed send retires only this revision. the slot stays usable, but the
 // endpoint must not count the failed call as a successful submission.
-func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier) bool {
-	call, cancel := context.WithCancel(ctx)
+func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier, until time.Time) bool {
+	return s.finishSend(revision, c, c.send(ctx, b, DatagramEnvelope{}, until))
+}
+
+func (c *installedCarrier) send(ctx context.Context, b []byte, envelope DatagramEnvelope, until time.Time) error {
+	if d, ok := c.carrier.(*SharedDatagramCarrier); ok && envelope.source == nil {
+		return d.sendBefore(ctx, b, until, c.ctx)
+	}
+	if d, ok := c.carrier.(forwardingDatagrams); ok {
+		return d.SendBefore(ctx, b, envelope, until, c.ctx)
+	}
+	var call context.Context
+	var cancel context.CancelFunc
+	if until.IsZero() {
+		call, cancel = context.WithCancel(ctx)
+	} else {
+		call, cancel = context.WithDeadline(ctx, until)
+	}
 	stop := context.AfterFunc(c.ctx, cancel)
 	err := c.carrier.Send(call, b)
 	stop()
 	cancel()
-	return s.finishSend(revision, c, err)
+	return err
 }
 
 func (s *CarrierSlot) finishSend(revision carrierRevision, c *installedCarrier, err error) bool {
@@ -314,16 +402,21 @@ func (s *CarrierSlot) receiveRevision(ctx context.Context) ([]byte, carrierRevis
 // a nominated reader returns an authenticated packet. all other carriers
 // return raw bytes for the endpoint to verify, including after replacement.
 type receivedFrame struct {
-	raw    []byte
-	direct tunnelv1.PeerPacket
+	raw      []byte
+	envelope DatagramEnvelope
+	direct   tunnelv1.PeerPacket
 }
 
 func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (receivedFrame, carrierRevision, error) {
+	return s.receiveCarrier(ctx, endpoint, false)
+}
+
+func (s *CarrierSlot) receiveCarrier(ctx context.Context, endpoint *Endpoint, fixed bool) (receivedFrame, carrierRevision, error) {
 	for {
 		s.mu.Lock()
 		revision, changed := carrierRevision{slot: s, revision: s.revision}, s.changed
+		c, err := s.enterLocked(ctx, revision)
 		s.mu.Unlock()
-		c, err := s.enter(ctx, revision)
 		if err != nil {
 			return receivedFrame{}, carrierRevision{}, err
 		}
@@ -338,6 +431,9 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (received
 		var frame receivedFrame
 		if direct := c.directFor(endpoint); direct != nil {
 			frame.direct, err = direct.receivePacket()
+		} else if d, ok := c.carrier.(forwardingDatagrams); ok {
+			// registration close wakes the read independently of the caller.
+			frame.raw, frame.envelope, err = d.ReceiveOwned(ctx)
 		} else {
 			call, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(c.ctx, cancel)
@@ -347,6 +443,9 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (received
 		}
 		c.work.Done()
 		if err != nil {
+			if fixed {
+				return receivedFrame{}, carrierRevision{}, err
+			}
 			s.retire(revision)
 			continue
 		}
@@ -356,6 +455,7 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (received
 		if current {
 			return frame, revision, nil
 		}
+		frame.envelope.Release()
 	}
 }
 
@@ -363,13 +463,12 @@ func (s *CarrierSlot) Close() error {
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.closed = true
-		old := s.current
-		s.current = nil
-		s.notifyLocked()
+		old, done := s.detachLocked()
 		s.mu.Unlock()
 		// fence dispatch before joining a concurrent replacement's cleanup.
 		s.replace.Lock()
-		s.err = errors.Join(s.retired, old.close())
+		s.drain(old, done)
+		s.err = s.retired
 		s.replace.Unlock()
 	})
 	return s.err

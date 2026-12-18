@@ -11,6 +11,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -196,11 +197,13 @@ func (a *ConnectorAcceptor) serve(ctx context.Context, outer muxsession.Session,
 	if err != nil {
 		return err
 	}
-	defer packets.Close()
+	defer func() { retErr = errors.Join(retErr, packets.Close()) }()
 	if claim.source == nil {
 		return &tunnel.ProtocolError{Code: tunnelv1.Unauthenticated}
 	}
-	d := newConnectorDelivery(ctx, connection.packets.Done(), proof, claim)
+	// before activation there is no forwarding worker to observe that this
+	// leg lost its packet reader. interrupt the control read in either phase.
+	d := newConnectorDelivery(packets.Context(), connection.packets.Done(), proof, claim)
 	defer d.close()
 	active := claim.receipt.BindingState == tunnelv1.ConnectorPeerLegBindingActive
 	if a.Observer != nil {
@@ -208,14 +211,22 @@ func (a *ConnectorAcceptor) serve(ctx context.Context, outer muxsession.Session,
 		defer func() { a.Observer.AddRelayConnectorSessions(active, -1) }()
 	}
 	id, _ := tunnelv1.ParsePeerDeliveryIdentifier(claim.receipt.DeliveryID)
-	carrier, err := packets.Register(peerBinding(claim, id, 1, d.admit), false)
+	binding := peerBinding(claim, id, 1, d.admit)
+	if a.Observer != nil {
+		binding.ObservePacket = func(event peer.PacketEvent) {
+			if event.Carrier == peer.RelayUDP && event.Stage == peer.Submitted {
+				a.Observer.ObserveRelayConnectorPacket(true, event.Bytes+tunnelv1.PeerPacketOverhead, nil)
+			}
+		}
+	}
+	carrier, err := packets.Register(binding, false)
 	if err != nil {
 		return err
 	}
-	defer carrier.Close()
+	defer func() { retErr = errors.Join(retErr, peer.CloseCarrier(carrier)) }()
 	d.carrier = newConnectorBindingCarrier(carrier, claim.source, d.admit, d.cancel)
 	d.carrier.observer = a.Observer
-	return session.HandleConnectorLegControl(d.ctx, func(ctx context.Context, selection tunnelv1.ConnectorLegBinding) error {
+	err = session.HandleConnectorLegControl(d.ctx, func(ctx context.Context, selection tunnelv1.ConnectorLegBinding) error {
 		started := time.Now()
 		_, err := connection.packets.selectBridge(ctx, a, d, id, selection)
 		if a.Observer != nil {
@@ -235,4 +246,11 @@ func (a *ConnectorAcceptor) serve(ctx context.Context, outer muxsession.Session,
 		}
 		return next, err
 	})
+	// a connector closes its management connection to retire the leg. only
+	// accept a matching normal end of the session and control read. cleanup
+	// failures still join the result in the deferred owners above.
+	if muxsession.NormalSessionCloseOnly(err) && muxsession.NormalSessionCloseOnly(outer.Err()) {
+		return nil
+	}
+	return err
 }

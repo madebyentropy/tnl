@@ -56,6 +56,13 @@ func TestYamuxTerminalStreamCloseJoinsPhysicalCleanup(t *testing.T) {
 			if _, err := server.AcceptStream(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			lifetime, err := client.OpenStream(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := server.AcceptStream(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			// fail only the reader while the peer still drains writes. this
 			// makes yamux publish shutdown before entering gated socket close.
 			reader.end.Store(true)
@@ -82,6 +89,15 @@ func TestYamuxTerminalStreamCloseJoinsPhysicalCleanup(t *testing.T) {
 			}
 			if reason := client.Err(); !errors.Is(reason, io.EOF) && !errors.Is(reason, io.ErrClosedPipe) {
 				t.Fatal("cleanup changed the session's operation failure", reason)
+			}
+			_, writeErr := lifetime.Write([]byte("end"))
+			finErr := lifetime.CloseWrite()
+			end := errors.Join(writeErr, finErr)
+			if !SessionCloseCauseOnly(client, end) || SessionCloseCauseOnly(client, errors.Join(end, physical)) {
+				t.Fatal("failed end frame and FIN lost their exact session cause", end)
+			}
+			if err := lifetime.Close(); errors.Is(err, physical) != failed {
+				t.Fatal("lifetime cleanup changed the physical result", err)
 			}
 		})
 	}
@@ -110,6 +126,29 @@ func TestYamuxTerminalCloseRequiresExactCauseAndKeepsJoinedFailures(t *testing.T
 				}
 			}
 		}
+	}
+}
+
+func TestYamuxStreamResetKeepsSelectedWriterFailure(t *testing.T) {
+	read := fmt.Errorf("reader: %w", net.ErrClosed)
+	write := errors.New("writer failed")
+	c := &yamuxNetwork{readErr: read, writeErr: write}
+	reset := fmt.Errorf("%w: connection closed: %w", yamux.ErrStreamReset, read)
+	got := c.resetCause(reset, write)
+	if !errors.Is(got, write) || !errors.Is(got, yamux.ErrStreamReset) || !yamuxTerminalCloseOnly(got, write) {
+		t.Fatal("stream lost the session's write failure", got)
+	}
+	for _, other := range []error{
+		fmt.Errorf("%w: connection closed: %w", yamux.ErrStreamReset, fmt.Errorf("reader: %w", net.ErrClosed)),
+		&yamux.StreamError{Remote: true, ErrorCode: 7},
+		errors.Join(reset, io.ErrUnexpectedEOF),
+	} {
+		if c.resetCause(other, write) != other {
+			t.Fatal("session failure displaced an independent error", other)
+		}
+	}
+	if c.resetCause(reset, errors.New(write.Error())) != reset {
+		t.Fatal("unrelated terminal cause replaced the reset")
 	}
 }
 

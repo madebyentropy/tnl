@@ -101,6 +101,7 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 		return ErrPrivateStream
 	}
 	var p *publicPeer
+	var carrier peer.Carrier
 	var leave func()
 	defer func() {
 		if leave != nil {
@@ -178,7 +179,7 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 			// still owns this charge until its physical cleanup has joined.
 			b.publicPeers[p.id] = p
 			p.packets, err = peer.New(life, peer.Config{
-				Key: p.key, Role: 1, Binding: peer.ServiceBinding(p.id),
+				Key: p.key, Role: 1, Binding: peer.ServiceBinding(p.id), ObservePacket: b.connectivityOptions.ObservePacket,
 				Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: b.pathSelection,
 			})
 			if err == nil {
@@ -254,15 +255,30 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 		if err = p.carrierCurrent(setup, h); err != nil {
 			return err
 		}
+		if claimed == nil {
+			return ErrPrivateStream
+		}
+		slot, revision := h.ConnectionSlot, h.Peer.Revision
+		carrier, err = claimed.packets.RegisterService(h, 1, b.connectivityOptions.ObservePacket, func(tunnelv1.PeerPacket) bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return p.ctx.Err() == nil && p.revisions[slot] == revision && p.until.After(time.Now())
+		})
+		if err != nil {
+			return err
+		}
 		return tunnelv1.WriteReturnFrame(exchange, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnAccepted})
 	})
 	if err != nil {
+		if carrier != nil {
+			return errors.Join(err, peer.CloseCarrier(carrier))
+		}
 		return err
 	}
 	if err = p.carrierCurrent(setup, h); err != nil {
-		return errors.Join(err, connection.Close())
+		return errors.Join(err, peer.CloseCarrier(carrier), connection.Close())
 	}
-	if err := p.paths[h.ConnectionSlot].Install(&peer.StreamCarrier{Conn: connection}); err != nil {
+	if err := p.paths[h.ConnectionSlot].Install(peer.BindServiceLifetime(carrier, connection)); err != nil {
 		return err
 	}
 	p.observations.install(claimed, h, p.paths[h.ConnectionSlot])

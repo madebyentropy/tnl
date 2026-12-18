@@ -182,11 +182,15 @@ func (p *connectorConnection) callRebind(phase *connectorRebindPhase) (controlv1
 	}
 	call, stop := context.WithDeadline(p.ctx, minConnectorCall(until))
 	defer stop()
+	// control takes a fresh observation even when the same signed request
+	// already committed. time spent losing earlier replies is already gone
+	// from that interval. subtract only this call's transit.
+	started := time.Now()
 	state, err := p.config.Control.RebindConnectorPeerPair(call, run.ServiceID, original.PairId, phase.request)
 	if err != nil {
 		return state, time.Time{}, p.observeControlDenial(err)
 	}
-	pendingUntil, err := validateConnectorRebindState(call, p.signer, run, original, phase.request, state, phase.started, highWater)
+	pendingUntil, err := validateConnectorRebindState(call, p.signer, run, original, phase.request, state, started, highWater)
 	if err != nil {
 		return state, time.Time{}, err
 	}
@@ -347,7 +351,10 @@ func (p *connectorConnection) recoverBinding() connectorRecoveryResult {
 		if state.Pending == nil || state.Operation == nil || state.Operation.Status != controlv1.ConnectorPeerPairOperationPending {
 			return connectorRecoveryControlResult(p.abandonPending(op))
 		}
-		op.pair, op.until = *state.Pending, until
+		op.acceptPending(*state.Pending, until)
+		if !op.until.After(time.Now()) {
+			return connectorRecoveryControlResult(p.abandonPending(op))
+		}
 	}
 	if !op.staged {
 		// no new leg worker can enter after requestRecovery cancels this binding.
@@ -396,6 +403,7 @@ func (p *connectorConnection) recoverBinding() connectorRecoveryResult {
 			return connectorRecoveryResult{err: err}
 		}
 	}
+	started := time.Now()
 	state, _, err := p.callRebind(op.activate)
 	if err != nil {
 		if connectorBindingChanged(err) {
@@ -403,7 +411,14 @@ func (p *connectorConnection) recoverBinding() connectorRecoveryResult {
 		}
 		return connectorRecoveryControlResult(err)
 	}
-	return connectorRecoveryControlResult(p.installActiveBinding(op, state))
+	return connectorRecoveryControlResult(p.installActiveBinding(op, state, started))
+}
+
+// the first accepted snapshot fixes the local deadline. even a prepare that
+// committed late cannot restart the original ten-second operation budget.
+func (op *connectorRebindOperation) acceptPending(pair controlv1.ConnectorPeerPair, until time.Time) {
+	op.pair = pair
+	op.until = earliestConnectorDeadline(until, op.prepare.started.Add(maxPendingBinding))
 }
 
 // a signed phase can lose its assignment race without losing owner authority.
@@ -428,8 +443,7 @@ func (p *connectorConnection) reconcileRebind(op *connectorRebindOperation) erro
 		return p.abandonPending(op)
 	}
 	if op.pair.PairId == "" {
-		op.pair = *state.Pending
-		op.until = earliestConnectorDeadline(until, op.prepare.started.Add(state.PendingUntil.Sub(state.Pending.ObservedAt)))
+		op.acceptPending(*state.Pending, until)
 	}
 	if !op.until.After(time.Now()) {
 		return p.abandonPending(op)
@@ -598,7 +612,7 @@ func (p *connectorConnection) connectPendingLegs(op *connectorRebindOperation) c
 		if op.installed[slot] {
 			continue
 		}
-		if err := p.endpoint.InstallBindingCarrier(connectorBindingRevision(op.pair), slot, connectorLegCarrier{leg}); err != nil {
+		if err := p.endpoint.InstallBindingCarrier(connectorBindingRevision(op.pair), slot, leg.packetCarrier()); err != nil {
 			err = errors.Join(err, connectorCleanupFailure(leg.Close()))
 			op.legs[slot], op.installed[slot], op.activated[slot] = nil, false, false
 			return connectorRecoveryResult{err: err}
@@ -609,7 +623,7 @@ func (p *connectorConnection) connectPendingLegs(op *connectorRebindOperation) c
 	return connectorRecoveryResult{}
 }
 
-func (p *connectorConnection) installActiveBinding(op *connectorRebindOperation, state controlv1.ConnectorPeerPairRebindState) error {
+func (p *connectorConnection) installActiveBinding(op *connectorRebindOperation, state controlv1.ConnectorPeerPairRebindState, started time.Time) error {
 	active := state.Active
 	if active == nil || state.Pending != nil || state.Operation == nil || state.Operation.Status != controlv1.ConnectorPeerPairOperationActive ||
 		active.OperationId != op.pair.OperationId || active.DeliveryGeneration != op.pair.DeliveryGeneration || active.BindingChallenge != op.pair.BindingChallenge || active.Key != op.pair.Key ||
@@ -620,7 +634,7 @@ func (p *connectorConnection) installActiveBinding(op *connectorRebindOperation,
 	if !op.until.After(time.Now()) {
 		return p.abandonPending(op)
 	}
-	installedUntil := earliestConnectorDeadline(op.until, op.activate.started.Add(active.PublisherPreparedUntil.Sub(active.ObservedAt)), op.legs[0].until, op.legs[1].until)
+	installedUntil := earliestConnectorDeadline(op.until, started.Add(active.PublisherPreparedUntil.Sub(active.ObservedAt)), op.legs[0].until, op.legs[1].until)
 	if !installedUntil.After(time.Now()) {
 		return p.abandonPending(op)
 	}

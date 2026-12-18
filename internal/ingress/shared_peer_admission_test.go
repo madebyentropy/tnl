@@ -172,6 +172,77 @@ func TestSharedPeerIdleRetirementFencesQueuedAdmission(t *testing.T) {
 	})
 }
 
+func TestSharedPeerAdmissionWaitsForRetiringPeer(t *testing.T) {
+	for _, phase := range []string{"already stopped", "stopped at gate", "idle at gate", "deadline during cleanup"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newPeerRepairFixture(t, 0)
+				h := f.visitorHeader(t, 0)
+				key := servicePeerKey{h.PublicService.IngressRunID, h.ServiceRunID}
+				owner := f.p.owner
+				owner.peerLimit = 1
+				life, stop := context.WithCancel(f.ctx)
+				defer stop()
+				old := &ingressPeer{owner: owner, ctx: life, gate: make(chan struct{}, 1), ready: make(chan struct{}), done: make(chan struct{}),
+					carriers: f.p.carriers, visitors: make(map[string]*ingressPeerVisitor), streams: 1}
+				close(old.ready)
+				old.gate <- struct{}{}
+				owner.sharedPeers = map[servicePeerKey]*ingressPeer{key: old}
+				if phase == "already stopped" {
+					stop()
+				}
+				var conn net.Conn
+				var err error
+				ctx, cancel := context.WithTimeout(f.ctx, time.Second)
+				defer cancel()
+				done := make(chan struct{})
+				go func() {
+					conn, err = owner.openSharedServicePeer(ctx, f.state.Relays[0], h, nil)
+					close(done)
+				}()
+				synctest.Wait()
+				if phase == "idle at gate" {
+					if !old.beginIdleClose() {
+						t.Fatal("peer did not retire")
+					}
+				} else {
+					stop()
+				}
+				<-old.gate
+				synctest.Wait()
+				select {
+				case <-done:
+					t.Fatal("visitor returned before physical retirement", err)
+				default:
+				}
+				if f.singles.Load() != 0 || len(old.visitors) != 0 {
+					t.Fatal("visitor entered the retiring peer")
+				}
+				if phase == "deadline during cleanup" {
+					<-done
+					if conn != nil || !errors.Is(err, context.DeadlineExceeded) || owner.sharedPeers[key] != old || f.singles.Load() != 0 {
+						t.Fatal("wait lost the caller's deadline or released the retiring peer", err)
+					}
+					return
+				}
+				// another caller wins the pool slot as the old owner finishes.
+				f.p.ready = make(chan struct{})
+				close(f.p.ready)
+				owner.mu.Lock()
+				owner.sharedPeers[key] = f.p
+				owner.mu.Unlock()
+				close(old.done)
+				<-done
+				if err != nil || conn == nil || f.singles.Load() != 1 {
+					t.Fatal("replacement did not admit exactly once", err, f.singles.Load())
+				}
+				f.cancel()
+				_ = conn.Close()
+			})
+		})
+	}
+}
+
 func TestSharedPeerSiblingCapacityDenialReleasesSelection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newPeerRepairFixture(t, 1)
@@ -251,6 +322,58 @@ func TestSharedPeerRenewalWithoutSurvivorKeepsExistingDelivery(t *testing.T) {
 			t.Fatal("a missed renewal retired delivery without a confirmed survivor")
 		}
 		f.assertSurvivor(t)
+	})
+}
+
+func TestSharedPeerDrainingRelayDoesNotBlockSurvivor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newPeerRepairFixture(t, 1)
+		f.finReceived, f.returnEnd = make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(f.returnEnd) })
+		defer release()
+		f.closeErr = errors.New("retired relay close failed")
+		<-f.start(t).done
+		old := f.p.carriers[1]
+		h := f.visitorHeader(t, 0)
+		f.stalledRenewal[1] = true
+		refreshed := make(chan error, 1)
+		go func() { refreshed <- f.p.refreshCarriers(f.state) }()
+		<-f.finReceived
+		if old.life.Err() == nil || old.admit(tunnelv1.PeerPacket{}) {
+			t.Fatal("retiring relay still admits packets or commands")
+		}
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(f.ctx, alternateAttemptTimeout)
+		defer cancel()
+		conn, err := f.p.openVisitor(ctx, h, nil)
+		if err != nil || time.Since(start) != 0 {
+			t.Fatal("survivor waited for the other relay's physical close", time.Since(start), err)
+		}
+		if err := <-refreshed; err != nil {
+			t.Fatal(err)
+		}
+		f.assertSurvivor(t)
+		f.p.visitors[h.VisitorConnectionID].cancel()
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.p.refreshCarriers(f.state); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if f.opens.Load() != 1 || f.p.carriers[1] != nil {
+			t.Fatal("repair overlapped physical retirement")
+		}
+		f.p.repairs[1].cancel()
+		<-f.p.repairs[1].done
+		release()
+		if err := f.p.packets.Close(); !errors.Is(err, f.closeErr) {
+			t.Fatal("shutdown lost the retired relay's close failure", err)
+		}
+		<-f.retired
+		if !f.ended.Load() {
+			t.Fatal("shutdown reset the retired relay before ReturnEnded")
+		}
 	})
 }
 

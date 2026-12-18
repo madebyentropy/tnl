@@ -22,6 +22,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/benchworkload"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/ingress"
 	"github.com/madebyentropy/tnl/internal/testutil"
 )
 
@@ -50,7 +51,7 @@ func TestSeparatedRuntimeComponent(t *testing.T) {
 	case slices.Contains(plan["connectors"], component):
 		runReferenceConnector(t, ctx, owner)
 	case slices.Contains(plan["apps"], component):
-		if *runtimeLoadWorkload == "connector-udp" {
+		if referencePeerWorkload() {
 			startConnectorUDPStreamTargetAt(t, owner, ":8080", true)
 			separatedWrite(t, component+".ready", time.Now())
 			<-ctx.Done()
@@ -68,8 +69,8 @@ func TestSeparatedRuntimeComponent(t *testing.T) {
 		}
 		runSeparatedPublishers(t, ctx, routes, rate, slices.Index(separatedNames("publishers"), component), owner)
 	case slices.Contains(plan["visitors"], component):
-		if *runtimeLoadWorkload == "connector-udp" {
-			runReferenceUDPVisitor(t, ctx, component)
+		if referencePeerWorkload() {
+			runReferenceUDPVisitor(t, ctx, component, owner)
 			return
 		}
 		if separatedConnectorWorkload() {
@@ -100,6 +101,18 @@ func TestSeparatedRuntimeComponent(t *testing.T) {
 			publisherTLS:      &tls.Config{RootCAs: separatedRoots(t, "route-roots.pem"), MinVersion: tls.VersionTLS13},
 			serviceHTTPClient: splitTestServiceHTTPClient(t, separatedRoots(t, "roots.pem"), "control:9443", owner),
 			relayClientTLS:    separatedRelayTLS(t), owner: owner}
+		if *runtimeReference != "" {
+			options.configureForwarder = func(config *ingress.ForwarderConfig) {
+				config.PeerConnectivity.ObservePacket = referencePackets.observe
+				if referenceIngress() {
+					config.PeerConnectivity = referencePathOptions(t, &referencePath)
+					config.PathSelection = referenceUDPPolicy()
+					if referenceFirstWSS() {
+						config.QUIC = privateDisabledConnector()
+					}
+				}
+			}
+		}
 		// stop each control incarnation's accepting front door with its backend.
 		startProcess := func() (*integrationProcess, func()) {
 			process := startIntegrationProcessWithOptions(t, cfg, options)
@@ -302,8 +315,9 @@ func runSeparatedPublishers(t *testing.T, ctx context.Context, count, rate, shar
 		Server: "https://control." + separatedDomain,
 		Domain: "routes." + separatedDomain, StateRoot: stateRoot, Target: "http://127.0.0.1:8080",
 		HTTPClient: client, RelayTLS: separatedRelayTLS(t), AllowedIPPrefixes: prefixes,
-		Protected: *runtimeReference != "",
-		Transport: transport, Parallel: 4, StartParallel: max(1, *runtimeLoadStartParallel/len(separatedNames("publishers"))),
+		Protected:     *runtimeReference != "",
+		ObservePacket: referencePacketObserver(),
+		Transport:     transport, Parallel: 4, StartParallel: max(1, *runtimeLoadStartParallel/len(separatedNames("publishers"))),
 		Concurrency: runtimeLoadAdmission.PublisherConcurrency, RateRequests: rateRequests,
 		ReadyTimeout: *runtimeLoadReadyTimeout, StopTimeout: 10 * time.Second, DrainTime: time.Second,
 		TraceStartup: *runtimeLoadTrace,

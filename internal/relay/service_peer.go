@@ -3,12 +3,15 @@ package relay
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"go.opentelemetry.io/otel/trace"
@@ -18,6 +21,18 @@ type servicePeerCarrierKey struct {
 	session *tunnel.Session
 	peer    string
 	slot    uint8
+}
+
+// once the publisher ends its lifetime reply, no further request bytes are
+// expected. allow the ingress FIN to follow, but a vanished ingress must not
+// hold the publisher's drain open until the management connection times out.
+type peerLifetimeStream struct{ muxsession.Stream }
+
+func (s peerLifetimeStream) CloseWrite() error {
+	if err := s.Stream.CloseWrite(); err != nil {
+		return err
+	}
+	return s.SetReadDeadline(time.Now().Add(time.Second))
 }
 
 // reservations belong to this exact ingress transport, peer, and carrier
@@ -33,7 +48,7 @@ type servicePeerCarrier struct {
 	revision   uint64
 }
 
-func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream) (result error) {
+func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream, ingress *peer.SharedSession) (result error) {
 	h := incoming.Header
 	operation := observability.OpRelayOpenPeerConnection
 	var endSpan func(error)
@@ -145,6 +160,43 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		a.peerMu.Unlock()
 	}
 	diagnostic.step = "ack_ingress"
+	slot := peer.NewCarrierSlot()
+	var bridge *peer.ForwardingRegistration
+	closePackets := sync.OnceFunc(func() {
+		if bridge != nil {
+			diagnostic.cleanup = errors.Join(diagnostic.cleanup, bridge.Close())
+		}
+		diagnostic.cleanup = errors.Join(diagnostic.cleanup, slot.Close())
+	})
+	defer closePackets()
+	binding, err := peer.ServiceDelivery(h, 1, func(tunnelv1.PeerPacket) bool {
+		rc.mu.Lock()
+		defer rc.mu.Unlock()
+		current, valid := a.registry.validatedCandidate(rc.header, a.currentLease(), a.now(), true)
+		return life.Err() == nil && !rc.closed && valid && current == connection
+	})
+	if err != nil {
+		return reject(tunnelv1.InvalidMessage)
+	}
+	var sent, returned atomic.Int64
+	var upload, download func(int64)
+	if a.observer != nil {
+		upload, download = a.observer.RelayByteObservers()
+	}
+	binding.ObservePacket = peerTransfers(&returned, download)
+	leg, err := ingress.Register(binding, false)
+	if err != nil {
+		return reject(tunnelv1.Unavailable)
+	}
+	if err := slot.Install(leg); err != nil {
+		return errors.Join(reject(tunnelv1.Unavailable), err)
+	}
+	binding.Role = 0
+	binding.ObservePacket = peerTransfers(&sent, upload)
+	bridge, err = connection.packets.RegisterForwarding(binding, true, slot)
+	if err != nil {
+		return reject(tunnelv1.Unavailable)
+	}
 	if err := incoming.AcceptPeer(); err != nil {
 		return err
 	}
@@ -201,15 +253,67 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		}
 	}()
 	_, finishForward := observability.Start(ctx, "relay.forward_peer_connection")
-	err = diagnostic.copyStreams(life, incoming.Stream(), publisher, "peer_connection_stopped", a.observer)
+	// only the signed bootstrap and its lifetime use the reliable stream.
+	// either packet direction failing retires this exact carrier, including
+	// when the WSS introduction or an entered write is still blocked.
+	run, stopPackets := context.WithCancel(life)
+	var workers sync.WaitGroup
+	var packetErr [2]error
+	for i, forward := range []func(context.Context) error{bridge.ForwardToPublisher, bridge.ForwardToConnector} {
+		workers.Go(func() {
+			failed := forward(run)
+			// a WSS frame-boundary FIN can race the lifetime stream's
+			// ReturnEnded. allow the copy to finish, but never accept a
+			// truncated frame or leave an orphaned registration running.
+			if failed == io.EOF {
+				timer := time.NewTimer(time.Second)
+				defer timer.Stop()
+				select {
+				case <-run.Done():
+					return
+				case <-timer.C:
+				}
+			}
+			// cancellation reaches sibling session and worker contexts in
+			// either order. classify each result before joining the causes.
+			if (run.Err() == nil && ctx.Err() == nil) || !(muxsession.NormalSessionCloseOnly(failed) || failure.Only(failed, context.Canceled)) {
+				packetErr[i] = failed
+			}
+			if run.Err() == nil {
+				cancel()
+			}
+		})
+	}
+	err = diagnostic.copyStreams(life, peerLifetimeStream{incoming.Stream()}, publisher, "peer_connection_stopped", a.observer)
+	stopPackets()
+	workers.Wait()
+	closePackets()
+	diagnostic.sent += sent.Load()
+	diagnostic.returned += returned.Load()
+	if cause := context.Cause(life); cause != nil && (muxsession.NormalSessionCloseOnly(err) || failure.Only(err, cause)) {
+		err = nil
+	}
+	err = errors.Join(err, packetErr[0], packetErr[1])
 	finishForward(err)
 	if a.observer != nil {
 		a.observer.ObserveRelayPeerTransfer(diagnostic.sent, diagnostic.returned, err)
 	}
-	if cause := context.Cause(life); cause != nil && (muxsession.NormalSessionCloseOnly(err) || failure.Only(err, cause)) {
-		return nil
-	}
 	return err
+}
+
+// charge a forwarded frame once, on its destination leg. bootstrap bytes
+// continue to use the stream copy's independent progress and final totals.
+func peerTransfers(total *atomic.Int64, progress func(int64)) peer.PacketObserver {
+	return func(event peer.PacketEvent) {
+		if event.Stage != peer.Submitted {
+			return
+		}
+		n := int64(event.Bytes + tunnelv1.PeerPacketOverhead)
+		total.Add(n)
+		if progress != nil {
+			progress(n)
+		}
+	}
 }
 
 func (a *ForwardingAcceptor) peerCarrierCommand(key servicePeerCarrierKey, incoming *tunnel.IncomingServiceForwardingStream) (tunnelv1.ErrorCode, error) {

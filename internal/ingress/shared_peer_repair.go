@@ -2,10 +2,12 @@ package ingress
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
@@ -137,9 +139,19 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 		call, cancel := context.WithDeadline(p.ctx, peerRepairUntil(state, *relay))
 		pending := &ingressPeerRepair{state: state, relay: *relay, ctx: call, cancel: cancel, done: make(chan struct{})}
 		p.repairs[slot] = pending
+		draining := p.draining[slot]
 		p.workers.Go(func() {
 			defer close(pending.done)
 			defer pending.cancel()
+			// spend the original repair deadline on this slot's predecessor.
+			// never wait for its physical close under the visitor gate.
+			if draining != nil {
+				select {
+				case <-draining:
+				case <-pending.ctx.Done():
+					return
+				}
+			}
 			// a failed attempt stays absent. the next routing observation may
 			// retry it; normal availability failures do not end survivor traffic.
 			_ = p.openCarrier(pending.ctx, pending.state, pending.relay, pending)
@@ -194,7 +206,7 @@ func (p *ingressPeer) renewCarriers(renewals []carrierRenewal) error {
 	defer func() { <-p.gate }()
 	for _, r := range []result{first, second} {
 		if next := r.renewal; next.carrier != nil && r.err == nil && p.carriers[next.relay.ConnectionSlot] == next.carrier {
-			next.carrier.header = next.header
+			next.carrier.renew(next.header)
 			next.carrier.relay = next.relay
 		}
 	}
@@ -223,6 +235,8 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 	}
 	p.revisions[slot]++
 	h := p.header(state, relay, tunnelv1.ServicePeerCarrier, p.revisions[slot], "")
+	h.Peer.DeliveryKey = make([]byte, 32)
+	rand.Read(h.Peer.DeliveryKey)
 	// bootstrap cannot outlive this attempt. offer only that bounded lifetime,
 	// not the unused tail of the routing and relay grants. refreshed local clock
 	// estimates must still cover the whole offer at every activation fence.
@@ -253,11 +267,11 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 		}
 		return interruptErr
 	})
-	owned := true
+	retire := closeOuter
 	defer func() {
 		cleanup := join()
-		if owned {
-			cleanup = errors.Join(cleanup, closeOuter())
+		if retire != nil {
+			cleanup = errors.Join(cleanup, retire())
 		}
 		if cleanup != nil {
 			result = errors.Join(result, &tunnel.SessionCleanupError{Err: cleanup})
@@ -265,6 +279,10 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 	}()
 	trust := p.owner.peerTLS.Clone()
 	trust.ServerName = state.Hostname
+	// reservations and renewals name the revision, never its packet key.
+	management, offer := h, *h.Peer
+	offer.DeliveryKey = nil
+	management.Peer = &offer
 	var installed tunnelv1.ServicePeerInstalled
 	var unlock func()
 	defer func() {
@@ -284,10 +302,18 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 		if err != nil {
 			return err
 		}
+		// a failed reservation leaves the publisher waiting for activation.
+		// send FIN and let it end the accepted reply, even on this path.
+		retire = func() error {
+			if ctx.Err() != nil {
+				return closeOuter()
+			}
+			return peer.RetireServiceLifetime(outer)
+		}
 		if installed.Code != "" {
 			return &tunnel.ProtocolError{Code: installed.Code}
 		}
-		unlock, err = p.restoreCarrierReservations(ctx, h, relay, repair)
+		unlock, err = p.restoreCarrierReservations(ctx, management, relay, repair)
 		if err != nil {
 			return err
 		}
@@ -312,22 +338,35 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(join(), context.Cause(ctx), p.carrierRepairFence(h, repair)); err != nil {
+	if err := errors.Join(join(), context.Cause(ctx)); err != nil {
 		return err
 	}
-	if err := p.paths[slot].Install(&peer.StreamCarrier{Conn: connection}); err != nil {
+	// activation succeeded at the publisher. even if the final routing
+	// check fails, let the relay finish its reply before canceling reads.
+	retire = func() error { return peer.RetireServiceLifetime(connection) }
+	if err := p.carrierRepairFence(h, repair); err != nil {
+		return err
+	}
+	current := &ingressPeerCarrier{relay: relay, until: new(atomic.Pointer[time.Time])}
+	current.renew(management)
+	carrier, err := outer.packets.RegisterService(h, 0, p.owner.peerConnectivity.ObservePacket, current.admit)
+	if err != nil {
+		return err
+	}
+	retire = nil
+	if err := p.paths[slot].Install(peer.BindServiceLifetime(carrier, connection)); err != nil {
 		return &tunnel.SessionCleanupError{Err: err}
 	}
-	owned = false
 	life, installedPath := p.paths[slot].InstalledContext()
 	if !installedPath {
 		return ErrServiceAdmission
 	}
-	p.carriers[slot] = &ingressPeerCarrier{life: life, relay: relay, header: h, probeUntil: time.Now().Add(p.packets.PathTimeout())}
+	current.life, current.probeUntil = life, time.Now().Add(p.packets.PathTimeout())
+	p.carriers[slot] = current
 	p.observations.install(h, p.paths[slot], outer)
 	p.mu.Lock()
 	if p.authority.Peer == nil || h.ExpiresAt.After(p.authority.ExpiresAt) {
-		p.authority = h
+		p.authority = management
 	}
 	p.mu.Unlock()
 	unlock()

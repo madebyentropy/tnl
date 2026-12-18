@@ -304,8 +304,8 @@ func TestPeerSharedDatagramsFenceUnknownStaleAndBackpressure(t *testing.T) {
 		}
 	}
 	otherFrame := signedFrame(t, otherA)
-	// an outer DATAGRAM may be dropped, including in quic-go's receive
-	// queue during this flood. packet retries are not application retries.
+	// protected UDP may drop packets in any full receive queue during
+	// this flood. packet retries are not application retries.
 	// exact scheduler fairness is checked without network loss below.
 	for {
 		if err := secondSender.Send(ctx, otherFrame); err != nil {
@@ -743,6 +743,52 @@ func (blockedOpenSession) Close() error          { return nil }
 func (blockedOpenSession) Done() <-chan struct{} { return nil }
 func (blockedOpenSession) Err() error            { return nil }
 
+func TestPeerSharedSessionRetainsRejectedIntroductionCleanup(t *testing.T) {
+	owner, err := NewDispatchedSharedSession(t.Context(), blockedOpenSession{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := net.Pipe()
+	_ = b.Close()
+	failed := errors.New("introduction close failed")
+	owner.AcceptIntroduction(t.Context(), &deliveryCleanupStream{Conn: a, closeErr: errors.Join(net.ErrClosed, failed)})
+	if err := owner.Close(); !errors.Is(err, failed) {
+		t.Fatal("lost independent close error", err)
+	}
+}
+
+func TestPeerSharedStreamsCloseInterruptsBlockedYamuxRead(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	serverTLS, clientTLS := peerTLS(t)
+	left, _ := sharedTLSPair(t, ctx, serverTLS, clientTLS)
+	owner, err := NewDispatchedSharedStreams(ctx, left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	b, _ := sharedBinding(t, 1, RelayA)
+	pair, err := owner.Register(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	carrier, err := pair.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := &deliveryReadObserver{Stream: carrier.Conn.(muxsession.Stream), entered: make(chan struct{}), returned: make(chan struct{})}
+	carrier.Conn = reader
+	done := make(chan error, 1)
+	go func() { _, err := carrier.Receive(ctx); done <- err }()
+	awaitEndpointSignal(t, ctx, reader.entered)
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != net.ErrClosed || ctx.Err() != nil {
+		t.Fatal("local reader interruption became a forwarding failure", err)
+	}
+}
+
 func TestPeerSharedStreamsJoinBlockedOpen(t *testing.T) {
 	session := blockedOpenSession{started: make(chan struct{})}
 	owner, err := NewSharedStreams(t.Context(), session)
@@ -871,7 +917,7 @@ func TestPeerSharedStreamsRejectUnboundAndPreserveOuterSession(t *testing.T) {
 	}
 }
 
-// the same inner QUIC stream survives a pair-specific QUIC datagram failure
+// the same inner QUIC stream survives a pair-specific UDP carrier failure
 // and moves to a different framed stream on the shared WSS/yamux session.
 func TestPeerSharedMixedCarrierKeepsInnerStreamAndSibling(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)

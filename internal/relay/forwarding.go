@@ -10,6 +10,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -93,10 +94,15 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 		return err
 	}
 	authenticated()
+	packets, err := peer.NewDispatchedSharedSession(ctx, transport)
+	if err != nil {
+		return errors.Join(err, session.Close())
+	}
+	defer func() { result = errors.Join(result, packets.Close()) }()
 	// bounded concurrent header readers keep one slow ingress stream from
 	// blocking others on the same ingress session. accepted streams run independently.
 	const headerReaders = 4
-	acceptCtx, cancel := context.WithCancel(ctx)
+	acceptCtx, cancel := context.WithCancel(packets.Context())
 	var group sync.WaitGroup
 	var mu sync.Mutex
 	var shutdownErr error
@@ -127,7 +133,7 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 	for range headerReaders {
 		group.Go(func() {
 			for {
-				incoming, err := session.AcceptServiceForwardingStream(acceptCtx)
+				incoming, err := session.AcceptIngressForwardingStream(acceptCtx, packets)
 				if err != nil {
 					var headerErr *tunnel.StreamHeaderError
 					if errors.As(err, &headerErr) {
@@ -143,13 +149,17 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 					return
 				}
 				group.Go(func() {
+					if incoming.Header.Kind == tunnelv1.ServicePeerCarrierStream {
+						report(a.forwardPeerCarrier(incoming.Context(), incoming, packets))
+						return
+					}
 					report(a.forwardService(incoming.Context(), incoming))
 				})
 			}
 		})
 	}
 	select {
-	case <-ctx.Done():
+	case <-acceptCtx.Done():
 		return nil
 	case <-stopped:
 		return nil
@@ -157,6 +167,15 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 }
 
 func forwardingOwnerError(ctx context.Context, err error) error {
+	// a packet registration can close before cancellation reaches the
+	// forwarding worker. check its result separately from the canceled
+	// lifetime stream, retaining the whole diagnostic if either failed.
+	if f, ok := err.(*ForwardingError); ok && ctx.Err() != nil {
+		if forwardingOwnerError(ctx, f.operation) == nil && forwardingOwnerError(ctx, f.cleanup) == nil {
+			return nil
+		}
+		return err
+	}
 	if err == nil || muxsession.NormalSessionCloseOnly(err) ||
 		ctx.Err() != nil && failure.OnlyAny(err, context.Cause(ctx), io.ErrClosedPipe) {
 		return nil

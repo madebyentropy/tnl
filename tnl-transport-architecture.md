@@ -228,7 +228,7 @@ publisher still has to verify the initiator's permission on that
 connection before it can accept an application stream.
 
 ```text
-  Registered ──── handshake ────> Restricted ──── confirm ────> Confirmed
+  Registered ──── handshake ───> Unconfirmed ──── confirm ────> Confirmed
       |                               |                            |
   Path bound                     Stream 0 only                 May open
 ```
@@ -248,48 +248,60 @@ type PolicyRevision uint64
 
 func (s *registeredSession) Handshake(
     ctx context.Context,
-) (*restrictedSession, error)
+) (*unconfirmedSession, error)
 
-func (s *restrictedSession) Confirm(
+func (s *unconfirmedSession) Confirm(
     ctx context.Context,
 ) (*confirmedSession, error)
 
 func (s *confirmedSession) Open(ctx context.Context) (*Connection, error)
 ```
 
-Calling `Open` on a `restrictedSession` fails to compile. Calling it on a
-`confirmedSession` still checks live state: a caller can hold that value
-after its permission expires.
+Calling `Open` on an `unconfirmedSession` fails to compile. So does
+passing a `PublisherGeneration` where a `PermissionGeneration` belongs.
+Go doesn't invalidate old references. A caller can still hold a
+`confirmedSession` after its permission expires, so `Open` checks the
+live session before admitting work.
 
-Each state machine has one owner. States, events, results and identifiers
-have distinct types. The owner validates stored and incoming values
-before treating them as events. When applying a result, it checks the
-current owner, attempt, permission and deadlines again. A late success
-can't reopen a canceled operation or release the same slot twice.
+Each machine has one owner. It validates incoming and stored values
+before treating them as typed events or results. Before committing a
+result it checks the owner, attempt, generation, revisions, permission
+and deadlines again. A late success can't reopen a canceled operation
+or release a slot twice. An explicit refusal and a missing answer have
+different result types because only one can make a retry safe.
 
-The result type matters for recovery. An explicit refusal and a missing
-answer must stay distinct because only one can make a retry safe.
+Connector and ingress share the session, path and connection machines.
+The table shows the main transitions. Each linked section describes
+the checks, early exits and cleanup.
 
-| Owner | Main transitions | What ends or interrupts the operation |
+| Lifecycle | Owner | Main transitions |
 | --- | --- | --- |
-| Certificate order | Pending → Issued or Failed | The publisher verifies the chain before installing it. Issuance alone doesn't make a run ready. |
-| Startup wait | Starting → Available or Denied | A launcher acknowledgment leaves the wait in Starting. Each caller can cancel or time out independently. |
-| Service run | Starting → Ready → Withdrawn → Closed | Startup can fail directly. Withdrawal permanently stops admission. |
-| Session | Registered → Restricted → Confirmed | Failed setup releases its resources. Loss of the QUIC connection ends the session. |
-| Path | Candidate → Bound → Validating → Usable | Denial, expiry or replacement can disable it at any point. |
-| Publisher accepting a permission | Current → Successor accepted | Only one successor can replace the current permission. Denial or expiry stops dependent work. |
-| Application connection | Opening → Pending setup → Admitted → Closing → Finished | Refusal, cancellation and expiry also lead to cleanup. |
+| [Publisher ownership](#restarting-one-replica) | Control, per publisher identity | Unclaimed → Owned → Replaced → Released, or Owned → Released |
+| [Service run](#publishing-a-service) | Publisher, per service run | Starting → Serving → Withdrawn → Closed |
+| [Session](#confirming-the-session) | Session owner at each endpoint | Registered → Unconfirmed → Confirmed → Closing → Closed |
+| [Path](#the-path-lifecycle) | Session at each endpoint | Candidate → Bound → Validating → Usable → Disabled → Retired |
+| [Application connection](#opening-a-stream) | Operation owner at each endpoint | Opening → Negotiating → Admitted → Closing → Closed. Connectors skip Negotiating. |
+| [Permission](#continuous-authorization) | Each recipient of the signed permission | Current → Replaced, Expired or Revoked |
+| [Permission renewal](#continuous-authorization) | Holder requesting renewal | Idle → Requesting → Confirming → Idle |
+| [Relay connection](#establishing-a-relay-path) | Endpoint and relay, each for its own end | Connecting → Connected → Closing → Closed |
+| [Publisher registration](#how-a-publisher-becomes-discoverable) | Relay, per service run registration | Registering → Registered → Removed |
+| [Forwarding entry](#inside-the-relay) | Relay, per session path | Preparing → Forwarding → Removed |
+| [Certificate order](#issuing-once-installing-per-run) | Control, per scoped signing request | Pending → Issued or Failed |
+| [Certificate installation](#issuing-once-installing-per-run) | Publisher, per service run and certificate | Staged → Confirming → Installed |
+| [Infrastructure process](#three-deadlines-on-one-lease) | Ingress or relay process | Starting → Serving → Withdrawn → Closed |
 
-The machines run independently. When Alice loses her last path, the
-state changes look like this:
+Suppose Alice finishes sending a request and loses her last usable
+path while waiting for the reply:
 
 ```text
                          Before                   After
   Session                Confirmed                Confirmed
-  Permission             Accepted P1              Accepted P1, same expiry
-  Connectivity           Reachable             -> No usable path
+  Permission P1          Current                  Current, same expiry
+  Usable paths           1                        0
+  New admissions         Allowed                  Blocked
+  Stream 4               Admitted                 Admitted
   Stream 4, send         Finished                 Finished
-  Stream 4, receive      Waiting for reply        Waiting for reply
+  Stream 4, receive      Open                     Open
 ```
 
 A machine owns its **state**. A **status** summarizes what an observer
@@ -348,13 +360,19 @@ is the app listening on port 3000 at the publisher.
                     Check policy, ownership, endpoint
                        and applicable deadlines
                                    |
-                                 Ready
+                                Serving
 ```
 
 The publisher signs `CreateRun` with its identity, expected generation,
 service, configuration revisions, operation ID and the hash of a fresh
 run token. Control checks the publisher's authority and the requested
-configuration before committing the run.
+configuration before creating the run in `Starting`.
+
+Only a `startingRun` can finish startup. Failure or cancellation takes
+it directly to `Closed` after cleanup. Once the initial publication
+checks pass, only a `servingRun` can admit work. A `withdrawnRun` can
+finish [eligible existing work](#handoff-between-publishers) until its
+cutoff. It becomes a `closedRun` when that work and cleanup end.
 
 The reply contains the run ID and number, hostnames, certificate plan,
 service policy, run permission, limits, setup deadline and a directory of
@@ -430,9 +448,11 @@ binding; existing sockets stay attached to the original backend.
 ### How a publisher becomes discoverable
 
 The publisher connects to a relay and presents its signed run permission.
-The relay checks the publisher, source, certificate, lease, limits and
-any withdrawal or guest restrictions. A **publisher registration** lets
-initiators find that service run at this relay. The relay reports
+While a **publisher registration** is `Registering`, the relay checks
+the publisher, source, certificate, lease, limits and any withdrawal or
+guest restrictions. Once it's `Registered`, initiators can request
+forwarding to that service run. Rejection or loss of the publisher's
+relay connection takes the registration to `Removed`. The relay reports
 changes to control in numbered batches.
 
 ```text
@@ -454,9 +474,11 @@ see it. A publisher can also tell an established session about the new
 registration before control learns about it.
 
 The publisher reports `TargetReady` at startup and whenever it changes.
-If the target becomes unready, the publisher refuses new connections,
-including on existing sessions. An active transaction can continue. The
-target can become ready again.
+If PostgreSQL stops accepting connections, the run stays `Serving` but
+refuses new connections, including on existing sessions. An active
+transaction can continue. When the target recovers, the same run can
+admit work again if the other checks pass. **Readiness** can change
+in either direction. **Withdrawal** is permanent.
 
 Control maintains three views with different update patterns:
 
@@ -553,9 +575,12 @@ across services and replicas. It sends the installation ID, activation
 ID and expiry to infrastructure, which decides what to start. A lost
 launcher reply doesn't justify another immediate launch.
 
-Concurrent callers can share the readiness wait. Each retains its own
-access checks, cancellation and deadline. Startup is limited to 90
-seconds from the caller's first attempt, subject to earlier limits.
+The startup wait is separate from the service run. A launcher
+acknowledgment leaves the wait in `Starting` until discovery returns
+`Available` or `Denied`. Concurrent callers can share the wait. Each
+retains its own access checks, cancellation and deadline. Startup is
+limited to 90 seconds from the caller's first attempt, subject to
+earlier limits.
 The ordinary connection setup timeout applies once the service is ready.
 
 `tnl status` observes the service. An unpinned `tnl verify` makes a real
@@ -602,6 +627,14 @@ between an endpoint and a relay. Compatible sessions can share it
 when the relay run, identity, role, source restrictions, trust and
 grants agree.
 
+UDP and WSS use the same lifecycle. While `Connecting`, each side
+authenticates the connection and checks capabilities. Only `Connected`
+allows management operations and authorized forwarding. Setup failure,
+cancellation or loss of the connection leads to `Closing`. Each side
+stops new work and invalidates the registrations and forwarding entries
+that depend on that connection. After cleanup it's `Closed`. A reconnect
+creates a new relay connection with fresh keys.
+
 The publisher registration tells the initiator where to find run 17.
 To carry this session's packets, the relay needs a **forwarding entry**
 that pairs the initiator's relay connection with the publisher's.
@@ -633,9 +666,10 @@ later inside `OPEN`.
 
 ### Confirming the session
 
-The first qualifying relay path carries the handshake on path 0.
-Other successful attempts can become alternative paths on that
-connection.
+The session starts in `Registered` once the first forwarding entry
+and path binding are in place. This lets it start the QUIC handshake
+on path 0. Other successful attempts can become alternative paths on
+that connection.
 
 The forwarding entry allows a bounded handshake. An `Initial` doesn't
 prove the sender's identity, so each endpoint isolates provisional state
@@ -644,18 +678,30 @@ validation and limits setup time, bytes and memory.
 
 The initiator verifies the publisher's service certificate and hostname.
 Both ends check the TLS key exchange, tnl application protocol and
-negotiated multipath support. On stream 0 they compare roles, `SessionID`,
-service, publisher, run and initial path binding. The initiator
-proves possession of the key named in its permission on this handshake.
-The publisher explicitly accepts and returns its capabilities.
+negotiated multipath support. The session is now `Unconfirmed`. The
+only tnl exchange allowed is confirmation on stream 0. The endpoints
+compare roles, `SessionID`, service, publisher, run and initial path
+binding. The initiator proves possession of the key named in its
+permission on this handshake. The publisher explicitly accepts and
+returns its capabilities.
 
 The registration proof has to apply to the actual relay connection,
 including on first use. The handshake proof binds the identity to the
 end-to-end QUIC connection. Browser-owned WebSockets don't expose TLS
 exporters, so the shared registration exchange can't depend on one.
 
-Until confirmation, the session carries no application data, diagnostics
-or private address candidates. The session doesn't use QUIC 0-RTT.
+Only a `Confirmed` session can accept requests for application streams,
+exchange diagnostics or share private address candidates. The session
+doesn't use QUIC 0-RTT. [Losing every path](#losing-every-path) blocks
+new admissions but leaves a live QUIC session confirmed.
+
+Failed or canceled setup goes directly from `Registered` or `Unconfirmed`
+to `Closing`. Shutdown, loss of the QUIC connection, session denial or
+expiry also lead to `Closing`. New admissions stop. Known denial stops
+affected traffic immediately. The session reaches `Closed` only after
+joining [completion work](#finishing-a-connection), stopping renewals,
+releasing its paths and finishing its own cleanup. Other sessions can
+keep using a shared relay connection.
 
 ## Moving packets
 
@@ -773,24 +819,29 @@ run, revisions, source policy, permissions, deadlines and reserved
 resources.
 
 ```text
-  Unregistered ──> Prepared ── publisher accepts ──> Forwarding
-                      |                                  |
-                      +── denial, expiry or replacement ─+
-                                        |
-                                     Deleted
-                                        |
-                                Resources released
+  Preparing ───── publisher accepts, relay rechecks ────> Forwarding
+      |                                                       |
+      +────────── denial, expiry, loss or replacement ────────+
+                                  |
+                               Removed
 ```
 
-`Prepared` reserves space without forwarding. Acceptance publishes
-both directions together. Each packet checks the current entry and
-the path binding on both sides locally. The normal forwarding path
-needs no control call, database read or additional per-entry HMAC.
+`Preparing` reserves space while the relay waits for the publisher.
+Only `Forwarding` allows packets through, with both directions installed
+together. The relay checks the current entry and path binding on both
+sides locally. The normal forwarding path needs no control call,
+database read or additional per-entry HMAC.
 
-A replacement gets fresh references on both sides. Deletion invalidates
-the old entry before waking blocked writers. Once in-flight work ends,
-cleanup releases its resources. A late completion can only release the
-entry it started on.
+`Removed` stops forwarding before the relay wakes blocked writers.
+Once in-flight work ends, cleanup releases the resources. A replacement
+gets fresh references on both sides. A late completion can only release
+the entry it started on.
+
+Removing one entry leaves other sessions alone. Losing a publisher's
+relay connection removes every registration and entry that used it.
+The sessions can survive on other paths.
+[Drain restrictions](#draining-a-shared-relay) apply independently of
+these lifecycles.
 
 The relay accounts for relay connections, publisher registrations,
 forwarding entries, memory, processing and bandwidth. It can refuse a
@@ -1012,9 +1063,24 @@ binding before QUIC tests whether it works.
 | Validating | QUIC can exchange validation traffic on the bound path. |
 | Usable | Either sender can select the path for application packets. |
 | Disabled | Neither direction may use this path binding locally. Outstanding work can finish cleanup. |
+| Retired | Outstanding writes, accounting and connection ID retirement are complete. The endpoint has released the path's resources. |
 
-Validation doesn't switch application traffic. Disabling a path is
-irreversible. A new connection to the same relay needs a new path binding.
+The handshake establishes reachability on path 0. Additional paths use
+QUIC path validation. The Go types keep binding, validation and choice
+separate:
+
+```go
+func (p *candidatePath) Bind(ctx context.Context) (*boundPath, error)
+func (p *boundPath) Validate(ctx context.Context) (*usablePath, error)
+func (p *usablePath) Switch() error
+```
+
+`Validate` owns the wait in `Validating`. Success doesn't switch
+application traffic. Only a still-usable path can become preferred.
+Temporary loss doesn't disable a path. Failed setup, cancellation,
+denial, expired consent or an invalid binding can disable even the last
+path. `Disabled` is irreversible. A replacement needs a fresh binding
+and path ID, even at the same address.
 
 At each endpoint the mapping looks like this:
 
@@ -1320,7 +1386,7 @@ may open a connection, send a request or finish an existing transaction
 depends on the permissions in force at that moment.
 
 ```text
-  Publisher permission + service policy
+  Run permission + service policy
       |
       +-- Connector session: Alice's device
       |     +-- stream 4: database connection
@@ -1340,6 +1406,16 @@ new admissions on both sessions while eligible existing work finishes.
 The initiator sends `OPEN` on the new stream and waits for an explicit
 result. The publisher checks the current run, service identity, session
 permission, source, policy, target readiness and capacity.
+
+```text
+  Connector   Opening ──────────────────> Admitted ──> Closing ──> Closed
+  Ingress     Opening ──> Negotiating ──> Admitted ──> Closing ──> Closed
+```
+
+`Opening` and `Negotiating` are internal. Only an `Admitted` connection
+exposes `Read`, `Write`, `CloseWrite` and `Close` to the application.
+Refusal, cancellation, failure or expiry at any earlier step goes to
+`Closing` for cleanup. A failed `Open` never hands out the stream.
 
 | | Connector | Ingress |
 | --- | --- | --- |
@@ -1377,9 +1453,10 @@ the publisher counts pending HTTP setup by run, ingress session and
 source, enforcing the source limit across sessions. If the limit is ten,
 the publisher can reject visitor eleven before receiving any TLS bytes.
 
-When pending setup becomes an admitted visitor, ingress and the publisher
-confirm capacity over the session using `CAPACITY`. Ingress owns the
-public socket and local limits. The publisher owns target capacity.
+The connection moves from `Negotiating` to `Admitted` when the publisher
+authorizes the visitor and both endpoints confirm capacity using `CAPACITY`.
+Ingress owns the public socket and local limits. The publisher owns
+target capacity. HTTP still checks [each request](#http-requests).
 The visitor keeps the same slot across path changes. Duplicate visitor
 IDs can't create a second target or consume another slot, even if a late
 opening arrives on a different stream after close.
@@ -1497,9 +1574,10 @@ costs **one control request from the publisher and none from ingress**.
 
 The publisher reserves a run slot before accepting native setup.
 If two ingress processes see one remaining slot, only one can take it.
-The pending connection can perform the necessary protocol negotiation
-and TLS handshake. MySQL may require a real backend greeting before
-the client can present its certificate.
+`Negotiating` allows only bounded protocol setup and authentication.
+For MySQL, the publisher may need to dial the backend and forward its
+greeting before the client can present a certificate. The greeting
+commits the choice of backend. It doesn't authorize a query.
 
 The publisher verifies key possession. Control checks the certificate,
 identity, parent access, source, public endpoint, pool, port, ingress
@@ -1566,6 +1644,31 @@ Each deadline applies independently. If Alice's login session expires
 at 12:01:40, a permission issued at 12:01:30 can last at most ten
 seconds. A relay allowed to serve until 12:05 can't lend her the
 difference.
+
+An accepted permission is immutable. Each recipient tracks its own
+decision separately from the work of obtaining the next permission.
+
+```text
+  Permission P1        Current ──┬──> Replaced   P2 accepted here
+                                 ├──> Expired    Deadline reached
+                                 └──> Revoked    Denial known here
+
+  Renewal              Idle ──> Requesting ──> Confirming ──> Idle
+```
+
+All three endings for P1 are permanent. A `candidatePermission` from
+control can't authorize traffic. Only acceptance makes P2 a
+`currentPermission` and replaces P1 at that recipient. While a request
+or confirmation is outstanding, P1 still has its original limits.
+
+Run, session and visitor permissions share a renewal implementation.
+It schedules requests with jitter, retries transient failures within
+the deadline, cancels obsolete work and rejects stale results. Each
+permission supplies its own authority checks and acceptance operation.
+`Confirming` can be a local check. A
+[session renewal](#one-renewal-per-session) requires the publisher's
+explicit acceptance. Forwarding permissions follow that decision
+without a separate renewal at control.
 
 ### One service policy per run
 
@@ -1725,10 +1828,31 @@ reopening the operation.
 
 ### Finishing a connection
 
-A stream FIN ends one direction. It doesn't tell the publisher whether
-the other endpoint consumed the reply or whether the target finished
-cleanly. Stream 0 carries the messages that still need to work after
-either data direction has closed.
+A **half-close** ends one direction and leaves the other open. Each
+endpoint tracks its send and receive directions independently:
+
+```text
+  Send       Open ──> Finished (CloseWrite)  or Reset
+  Receive    Open ──> Finished (clean EOF)   or Reset
+```
+
+Suppose a client uploads a file and waits for the server to return its
+checksum. The client finishes writing so the server knows it has the
+whole file. The connector and publisher pass that signal along:
+
+```text
+  Client          Connector          Publisher          Target
+     |--- TCP FIN --->|                  |                 |
+     |                |--- QUIC FIN ---->|                 |
+     |                |                  |--- TCP FIN ---->|
+     |<--------------- checksum and clean EOF -------------|
+```
+
+The connection stays `Admitted` while the client waits for the reply.
+Neither half-close releases the slot or closes the session. A stream
+FIN doesn't tell the publisher whether the other endpoint consumed
+the reply or whether the target finished cleanly. Stream 0 carries the
+messages that still need to work after either direction has closed.
 
 **Connector.** After forwarding and consuming the reply, the connector
 asks the publisher to finish. Cancellation can request an abort instead.
@@ -1778,9 +1902,11 @@ reader dispatches events without blocking on an application socket.
 Cancellation of one operation can't truncate another control message
 or alter the shared stream's deadline.
 
-The owner releases capacity once, after the operation and its cleanup
-have ended. A late event can't allocate new state, override a failure
-or release a second slot.
+During `Closing`, the owner joins the copies, target work and callbacks
+and finishes the bounded completion exchange. It releases capacity once
+and enters `Closed`. That state tells the caller cleanup finished. The
+outcome can be success, failure, cancellation or unknown. A late event
+can't allocate new state, override a failure or release a second slot.
 
 ### Session creation and retirement
 
@@ -1828,8 +1954,10 @@ QUIC connection.
 ```
 
 When A announces `StopServingBy`, it stops admitting immediately.
-Existing operations can renew and finish on A until the earliest
-applicable deadline. Control stores the withdrawal time and the first
+The run is `Withdrawn`. **Draining** describes the eligible work still
+finishing on A. Those operations can renew and finish until the earliest
+applicable deadline. At the cutoff, A stops any remaining work and
+finishes cleanup. Control stores the withdrawal time and the first
 cutoff on the run. A delayed renewal, target recovery or failed
 replacement can't reverse that decision.
 
@@ -1847,6 +1975,17 @@ valid.
 
 Each publisher replica has its own durable identity. A restart keeps
 the same `PublisherID` and claims a new publisher generation.
+
+```text
+  Process A    Unclaimed ──> Owned ──> Replaced ──> Released
+                               |                       ^
+                               +──── normal release ───+
+```
+
+This is one process's claim on the identity. A process can own several
+service runs. Closing one run doesn't release ownership. A replacement
+gets its own claim. Releasing the old claim can't release the new one.
+
 Control compares the expected `PublisherGeneration` and advances it
 atomically. If two processes try to replace generation 7, one wins.
 Retrying the winner's request returns generation 8 again.
@@ -1895,7 +2034,9 @@ discover the same run. If the direct path also fails, the session stops
 admitting and tries to restore connectivity. Neither event by itself
 withdraws the publisher.
 
-Control reclaims an abandoned run through a bounded cleanup attempt:
+Control reclaims an abandoned run through a bounded cleanup attempt.
+These states describe control's cleanup record, independently of the
+publisher's service run lifecycle:
 
 ```text
   Retained ── persistently undiscoverable ──> Cleanup pending
@@ -2025,10 +2166,17 @@ Control authenticates the caller before decoding the enrollment body
 and limits the amount of unauthenticated work.
 
 Ingress registers a pool and listeners. A relay registers endpoints
-and a signing key. Both use the same infrastructure lease protocol
-after registration.
+and a signing key. Ingress, native relays and Cloudflare relays share
+one implementation for lease renewal, retries, deadline enforcement,
+replacement, withdrawal and shutdown.
 
 ### Three deadlines on one lease
+
+During `Starting`, the process enrolls and registers. It enters `Serving`
+with a confirmed lease. Withdrawal moves it to `Withdrawn` immediately.
+Only eligible existing work can finish. It reaches `Closed` after cleanup.
+Startup failure can take it directly to `Closed`. Known revocation or
+loss of serving authority stops affected work immediately.
 
 ```go
 type InfrastructureRunID string
@@ -2067,9 +2215,16 @@ type LeaseConfirmation struct {
   reports `StopServingBy`. Neither a lost confirmation nor a later
   renewal can move the cutoff.
 
-No lease extends a session or visitor permission. The process counts
-response latency from request start. Discovery progress travels with
-the confirmation, but renewing a lease doesn't acknowledge missing
+At 12:00:45 the process can still be `Serving` even though control no
+longer lists it. If it still owns the registration, it can renew under
+the conditions above. A replacement prevents that recovery. The process
+matches each authenticated reply to the exact `InfrastructureRunID`,
+registration and `LeaseRevision`. A late reply can't restore expired
+serving authority or reverse withdrawal.
+
+No lease extends a session, visitor or forwarding permission. The process
+counts response latency from request start. Discovery progress travels
+with the confirmation, but renewing a lease doesn't acknowledge missing
 registration batches.
 
 Control keeps leases in one narrow PostgreSQL table, separate from
@@ -2207,14 +2362,14 @@ plan and authorized storage scope share one certificate manager.
 Stopping `api` doesn't cancel a renewal still needed by `dashboard`.
 
 ```text
-  Publisher store              Control order                 Service runs
+  Publisher store              Control order
   save key and CSR ──────────> Pending
                                   ├── Failed: reason and retry guidance
                                   |
   verify key and chain <────── Issued
           |
-          ├── stage, validate and install ─────────────> api, revision 8
-          └── stage, validate and install ─────────────> dashboard, revision 8
+          ├── api         Staged ───> Confirming ───> Installed (rev 8)
+          └── dashboard   Staged ───> Confirming ───> Installed (rev 8)
 ```
 
 The publisher saves the private key and pending CSR before submission.
@@ -2231,19 +2386,30 @@ overwriting a newer certificate.
 
 Order status is read-only. `Pending` includes the next allowed retry;
 `Failed` distinguishes temporary failure from permanent rejection.
-For `Issued`, the publisher verifies the scope, chain, validity, names
-and local key before installation. A valid existing pair stays available
-during renewal failure until its own expiry.
+An `Issued` order makes a chain available. It doesn't make a run ready.
 
-Each run confirms the certificate it actually loaded using its run
-token. Control checks either a managed issuance reference and revision,
-or a supplied public chain and expected predecessor. It rejects older
-or retired replacements and returns the effective expiry.
+Each run installs its certificate independently:
+
+1. **Staged.** The publisher has verified scope, trust, chain, validity,
+   names and the matching local key. It has loaded the pair for the run.
+2. **Confirming.** The run presents its run token. Control checks either
+   a managed issuance reference and revision, or a supplied public chain
+   and expected predecessor. It rejects older or retired replacements
+   and returns the effective expiry. A lost reply can be reconciled for
+   that exact certificate without placing another order.
+3. **Installed.** Control accepted the certificate and this run activated
+   the same pair locally. Only an installed, still-valid certificate
+   can serve new handshakes. Admission also checks the run's readiness.
+
+Renewal repeats issuance and installation while the current certificate
+remains in use. If the replacement fails, the old pair can continue
+only until its own expiry or earlier invalidation.
 
 A cached managed certificate can be confirmed with initial readiness.
 Cold issuance, supplied chains and later rotation use the run-specific
 installation operation. Ten compatible runs can therefore restart with
-one manager, no new order and ten independent installation checks.
+one manager, no new orders, ten independent installation checks and
+no separate installation requests.
 
 The CLI handles issuance and renewal during `tnl publish`. It reports
 provisioning, warns after a two-minute stall and distinguishes a

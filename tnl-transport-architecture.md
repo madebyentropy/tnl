@@ -1,0 +1,2700 @@
+# tnl transport architecture
+
+*Design draft*
+
+tnl carries application traffic over a multipath QUIC connection. The
+connection ends at a **publisher**, a process running alongside the
+application. A client can reach it through a local **connector** or a
+public **ingress**.
+
+```text
+  Private access
+
+  psql ─── local TCP ─── Connector ═════ QUIC ═════ Publisher ─── PostgreSQL
+
+  Public access
+
+  Browser ─── TCP ────── Ingress ═══════ QUIC ═════ Publisher ─── Web app
+     └─────────────────────── HTTPS ────────────────────┘
+```
+
+**An application connection can survive the loss of every path between
+the two QUIC endpoints.** Both endpoints keep the connection state
+while they find a way to exchange packets again.
+
+Suppose Alice sends `COMMIT` to PostgreSQL just as her laptop loses
+Wi-Fi. The database commits the transaction. The reply is still in
+flight when Alice reconnects over cellular.
+
+tnl can establish a new path to the same publisher. QUIC recovers the
+missing bytes on the same stream. PostgreSQL sees one command on one
+connection, and Alice gets the original reply.
+
+If the database connection itself dies before the reply can be recovered,
+the outcome is unknown. Opening another connection and sending `COMMIT`
+again wouldn't recover the transaction. That distinction determines
+where tnl keeps state, what it can retry and when it has to report failure.
+
+## Architecture
+
+There are three parts to a connection: control decides who can connect,
+the endpoints decide how to reach each other, and QUIC carries the
+application streams.
+
+```text
+                              Control
+                         discovery, access
+                          /             \
+                     HTTPS               HTTPS
+                        /                 \
+          Connector or ingress           Publisher
+                   |                         |
+                   |══════ peer QUIC ════════|
+                   |                         |
+                   +------- direct UDP ------+
+                   |                         |
+                   +--- UDP --- R7 --- WSS --+
+                   |                         |
+                   +--- WSS --- R11 -- WSS --+
+```
+
+**Control** is the HTTPS API. It tracks publishers, their relay
+registrations and which callers may reach each service. It signs
+short-lived permissions that the endpoints and relays can verify
+locally. Application traffic never goes through control.
+
+**Connector and ingress** share the client side of the transport. Both
+select a publisher, establish or reuse a peer, open streams, renew access
+and repair paths. The difference is who they represent. A connector
+acts for one identity. An ingress introduces many visitors, each with
+their own access decision.
+
+**The publisher** is the QUIC server. It registers outbound connections
+at relays, so it can run behind a firewall without accepting inbound
+connections from the internet. It authenticates the peer, approves
+routes and connects admitted streams to the application.
+
+**Relays** forward encrypted QUIC datagrams. Each side connects to the
+same relay using UDP or a secure WebSocket (WSS). The two sides can use
+different transports. R7 and R11 are individual relays, not fixed slots.
+
+**QUIC** owns streams, packet protection, path validation, congestion
+control and recovery. tnl tells QUIC which routes it can use and which
+one each sender prefers. A path change doesn't require a new permission
+for every stream.
+
+### A connection from start to finish
+
+Alice's team publishes PostgreSQL as `db`. The publisher starts run 17
+and registers it at R7. Alice's connector selects that run. After
+registration, the arrows between the endpoints travel through R7
+inside QUIC.
+
+```text
+  Connector          Control            R7            Publisher       Postgres
+      |                 |                |                 |              |
+      |                 |<-- CreateRun --------------------|              |
+      |                 |--- run 17, permission ---------->|              |
+      |                 |                |<-- register ----|              |
+      |                 |<-- run 17 here-|                 |              |
+      |                 |                |                 |              |
+      |--- find db ---->|                |                 |              |
+      |<-- candidates --|                |                 |              |
+      | choose run 17   |                |                 |              |
+      |--- create peer->|                |                 |              |
+      |<-- grant + R7 --|                |                 |              |
+      |                                  |                 |              |
+      |--- register -------------------->|--- offer ------>|              |
+      |<-- registered -------------------|<-- accept ------|              |
+      |<========== QUIC handshake and confirmation =======>|              |
+      |                                                    |              |
+      |--- stream 4: OPEN -------------------------------->|              |
+      |<-- accepted ---------------------------------------|              |
+      |<================= SQL and replies ================>|<-- PID 812 ->|
+```
+
+Alice can open a second database connection on stream 8 without another
+control request or relay registration. The publisher checks capacity
+again and connects to a different PostgreSQL backend.
+
+If Wi-Fi fails, tnl repairs the peer once for both streams. If backend
+812 fails, only stream 4 loses its database connection. If Alice loses
+access to `db`, both streams stop.
+
+### In this guide
+
+| Section | What it covers |
+| --- | --- |
+| [Connections](#connections) | Ownership, the application API and typed state machines |
+| [Establishing a connection](#establishing-a-connection) | Publication, discovery, registration and the handshake |
+| [Moving packets](#moving-packets) | Encryption, forwarding, UDP records and WebSocket batches |
+| [Multipath](#multipath) | Direct UDP, path selection and recovery after total path loss |
+| [Access control](#access-control) | Admission, HTTP and native visitors, renewal and revocation |
+| [Connection and publisher lifetimes](#connection-and-publisher-lifetimes) | Completion, retries, handoff, restart and cleanup |
+| [Infrastructure](#infrastructure) | Process identity, leases, relay hosts, certificates and DNS |
+| [Performance and resource limits](#performance-and-resource-limits) | Scheduling, flow control and the work behind each request |
+| [Observability](#observability) | Path headers, delivery evidence, recovery, audit and inspection |
+
+## Connections
+
+tnl separates three decisions that happen at different times:
+
+* A **service** selects a publisher for new work.
+* A **peer** maintains one authorized QUIC connection to one run of that
+  service.
+* An **application connection** owns one operation on a stream of that
+  peer, including its target, deadlines and outcome.
+
+A run is one publisher serving one service. Two replicas can serve the
+same service at once. Restarting either replica creates a new run.
+
+```text
+  Service: db
+    |
+    +-- Peer to publisher A, run 17
+    |     |
+    |     +-- stream 0     Peer control
+    |     +-- stream 4     PostgreSQL session, PID 812
+    |     +-- stream 8     PostgreSQL session, PID 936
+    |
+    +-- Peer to publisher B, run 23
+          |
+          +-- stream 0     Peer control
+          +-- stream 4     Another PostgreSQL session
+```
+
+Only the connector or ingress, called the **initiator**, opens streams.
+All are bidirectional. Stream 0 carries tnl's own messages, including
+permission changes, capacity updates and completion. Streams 4, 8, 12
+and so on each carry one application connection. A single HTTP
+connection can carry many requests.
+
+Paths sit underneath this entire tree of streams. A packet can carry
+data from several streams, and a stream can outlive any of the paths
+that carried it.
+
+### The connector API
+
+```go
+// Successful path, with error handling omitted.
+service, err := client.Connect(ctx, target)
+conn, err := service.Open(ctx)
+
+_, err = conn.Write(request)
+err = conn.CloseWrite()
+reply, err := io.ReadAll(conn)
+
+err = conn.Close()
+err = service.Close()
+```
+
+`Connect` selects a publisher once. It returns when the peer is
+confirmed and one authorized path works. At that point the connector
+can expose a local listener. The publisher hasn't opened a target socket
+or reserved a slot for a future client.
+
+`Open` waits for the publisher to accept a new stream. A refusal fails
+the call. The returned connection supports reading first, writing first
+or half-closing immediately. `CloseWrite` leaves the reply direction
+open. `Close` waits for [completion](#finishing-a-connection).
+
+The SDK uses the admitted stream directly. A listener bridges each
+accepted socket to `Open`; stdio does this once. The setup timeout
+doesn't limit the lifetime of an established connection. Closing the
+service stops new admissions, waits for its operations and retires its
+peers.
+
+The same client works with an enrolled device, a workload session or a
+registered key. Its credential provider identifies the subject,
+authenticates requests and signs operations. The client checks that
+the signer, parent session and service scope still match the peer.
+Several peers can borrow the same credential without owning its lifetime.
+
+### Typed state machines
+
+The interface to a peer changes as setup progresses. For example, a
+successful QUIC handshake establishes the publisher's identity. The
+publisher still has to verify the initiator's permission on that
+connection before it can accept an application stream.
+
+```text
+  Registered ──── handshake ────> Restricted ──── confirm ────> Confirmed
+      |                               |                            |
+  Route installed                Stream 0 only                 May open
+```
+
+The Go types expose the operations legal in each state:
+
+```go
+type PeerID string
+type RunID string
+type PublisherGeneration uint64
+type PermissionGeneration uint64
+type BindingRevision uint64
+
+func (p *registeredPeer) Handshake(ctx context.Context) (*restrictedPeer, error)
+func (p *restrictedPeer) Confirm(ctx context.Context) (*confirmedPeer, error)
+func (p *confirmedPeer) Open(ctx context.Context) (*Connection, error)
+```
+
+Calling `Open` on a `restrictedPeer` fails to compile. Calling it on a
+`confirmedPeer` still checks live state: a caller can hold that value
+after its permission expires.
+
+Each state machine has one owner. States, events, results and identifiers
+have distinct types. The owner validates stored and incoming values
+before treating them as events. When applying a result, it checks the
+current owner, attempt, permission and deadlines again. A late success
+can't reopen a canceled operation or release the same slot twice.
+
+The result type matters for recovery. An explicit refusal and a missing
+answer must stay distinct because only one can make a retry safe.
+
+| Owner | Main transitions | What ends or interrupts the operation |
+| --- | --- | --- |
+| Certificate order | Pending → Issued or Failed | The publisher verifies the chain before installing it. Issuance alone doesn't make a run ready. |
+| Startup wait | Starting → Available or Denied | A launcher acknowledgment leaves the wait in Starting. Each caller can cancel or time out independently. |
+| Publisher run | Starting → Ready → Withdrawn → Closed | Startup can fail directly. Withdrawal permanently stops admission. |
+| Peer | Registered → Restricted → Confirmed | Failed setup releases its resources. Loss of the QUIC connection ends the peer. |
+| Path | Installed → Validating → Usable | Denial, expiry or replacement can disable it at any point. |
+| Publisher accepting a permission | Current → Successor accepted | Only one successor can replace the current permission. Denial or expiry stops dependent work. |
+| Application connection | Opening → Pending setup → Admitted → Closing → Finished | Refusal, cancellation and expiry also lead to cleanup. |
+
+The machines run independently. When Alice loses her last path, the
+state changes look like this:
+
+```text
+                         Before                   After
+  Peer                   Confirmed                Confirmed
+  Permission             Accepted P1              Accepted P1, same expiry
+  Connectivity           Reachable             -> No usable path
+  Stream 4, send         Finished                 Finished
+  Stream 4, receive      Waiting for reply        Waiting for reply
+```
+
+This is why losing connectivity doesn't force a new handshake, and why
+restoring connectivity can't restore expired access.
+
+### Generations and revisions
+
+A **generation** orders successive owners or accepted permissions. A
+**revision** identifies the underlying state a decision depends on.
+Renewing access every minute advances the permission generation even
+when the access rules haven't changed.
+
+| Type | What it identifies |
+| --- | --- |
+| `PublisherGeneration` | The process that owns a publisher replica |
+| `PermissionGeneration` | A step in one peer's sequence of accepted permissions |
+| `BindingRevision` | The sockets and forwarding rules installed for a route |
+| `CredentialRevision`, `AuthorityRevision` | The signing credential and the access facts control checked |
+| `LeaseRevision` | The infrastructure run and registration being renewed |
+| `RightsRevision` | The workload rights installed by the client |
+
+Revisions are scoped to their owner. An authority revision, for example,
+is an opaque value compared for equality. A newer route doesn't imply
+a newer permission, and a newer permission doesn't approve a new IP
+address.
+
+## Establishing a connection
+
+There are two independent choices on the way to `db`: which publisher
+should serve the connection, and how to reach it. The nearest relay
+may be connected to a publisher on the other side of the world.
+
+### Publishing a service
+
+The publisher needs a service identity, an approved target and at least
+one way for new clients to reach it. For `tnl publish 3000`, the target
+is the app listening on port 3000 at the publisher.
+
+```text
+  Select or allocate a service              Claim the publisher replica
+              |                                          |
+              +--------------------+---------------------+
+                                   |
+                             signed CreateRun
+                                   |
+                +------------------+------------------+
+                |                  |                  |
+        Install certificate   Check target     Register at a relay
+                |                  |                  |
+                +------------------+------------------+
+                                   |
+                    Check policy, ownership, endpoint
+                       and applicable deadlines
+                                   |
+                                 Ready
+```
+
+The publisher signs `CreateRun` with its identity, expected generation,
+service, configuration revisions, operation ID and the hash of a fresh
+run token. Control checks the publisher's authority and the requested
+configuration before committing the run.
+
+The reply contains the run ID and number, hostnames, certificate plan,
+service policy, permission, limits, setup deadline and a directory of
+relays the publisher can use. The CLI, SDK or deployment integration
+receives the public run details before the publisher announces readiness.
+
+Three secrets serve different purposes:
+
+| Secret | What it authorizes |
+| --- | --- |
+| Publisher signing key | Signed operations for this enrolled identity, within its grants or assignments |
+| Run token | Certificate operations, readiness, renewal, withdrawal and close for one run |
+| Service TLS private key | Proof of the service identity during TLS |
+
+The publisher generates all three. Control stores the run token's hash.
+Neither the token nor the service key can claim the replica or create
+another run. Relays receive neither secret.
+
+If the `CreateRun` reply disappears, the publisher retries the same
+signed operation with the same token hash. Control returns the original
+run and deadline. The publisher can also cancel by operation ID without
+knowing the run ID. If creation won the race, cancellation closes that
+run. If cancellation won, the late creation fails. Temporary service
+allocation has the same retry rule and its own operation ID.
+
+### Who chooses the target
+
+An interactive publisher selects an existing service or requests a
+temporary one. Control checks that the caller has the corresponding
+right. A named service grant alone doesn't authorize a new allocation.
+
+A managed publisher receives an **assignment** specifying the services,
+environments and targets it may serve. The CLI, SDK, installed worker
+and infrastructure integrations use the same assignment checks.
+
+```text
+  Managed publisher                                      Control
+        |--- inspect assignments --------------------------->|
+        |<-- generation, bindings, required credentials -----|
+        |    verify local keys and exclusive ownership       |
+        |--- claim expected generation --------------------->|
+        |<-- accepted generation ----------------------------|
+        |--- CreateRun for each selected service ----------->|
+```
+
+Inspection doesn't change ownership. A replacement missing a required
+local key fails before displacing a working publisher.
+
+Control checks the actual deployment, process, environment and project
+limits. Assignment identity survives a rename. Deleting and recreating
+an assignment under the same name doesn't restore its old rights.
+Removing staging leaves production running.
+
+Active runs learn about assignment revisions during renewal. A worker
+fetches changed configuration and reports the revision it applied. With
+no active runs, one read-only check covers all its environments.
+
+At the publisher, both ingress and connector use the same target
+binding: an address, a backend identity and a revision.
+
+* A fixed target comes from the service configuration.
+* A registered app supplies a live registration and owner. Named
+  publication renews directly with that owner and rediscovers it on
+  failure or replacement.
+* A container target includes the immutable container identity and its
+  published address. Discovery checks the local daemon, project,
+  placement, worktree and mounts within the authorized scope.
+
+A new container can listen at exactly the old address. Its predecessor's
+readiness result doesn't apply. New connections wait for a current
+binding; existing sockets stay attached to the original backend.
+
+### How a publisher becomes discoverable
+
+The publisher connects to a relay and presents its signed run permission.
+The relay checks the publisher, source, certificate, lease, limits and
+any withdrawal or guest restrictions. It reports changes to control in
+numbered batches.
+
+```text
+  Publisher                      Relay R7                      Control
+      |--- register run 17 -------->|                              |
+      |<-- registration 7 ready ----|                              |
+      |                             |--- batch 42: add 7, 8, 9 --->|
+      |                             |<-- applied 42 ---------------|
+```
+
+One ready relay is enough for initial publication once the target,
+certificate, ownership and public endpoint requirements are satisfied.
+Public DNS and ingress can take longer to become ready than connector
+access. A new client can also see a short delay between the relay
+accepting the registration and control learning about it.
+
+The publisher reports `TargetReady` at startup and whenever it changes.
+If the target becomes unready, the publisher refuses new connections,
+including on existing peers. An active transaction can continue. The
+target can become ready again.
+
+Control maintains three views with different update patterns:
+
+| View | Example | How it changes |
+| --- | --- | --- |
+| Service discovery | `db` has runs 17 and 23. | A connector asks about one service. Ingress receives its routes and fetches changed routing groups. |
+| Relay directory | R7 accepts UDP and WSS at these addresses. | Control returns scoped directory revisions during creation, permission and lease exchanges. |
+| Publisher presence | Run 17 is registered at R7 and R11. | Relays report changes. Control returns registrations with the first peer permission. A connected publisher can announce changes directly. |
+
+If R7 loses the reply to batch 42, it can retry against a different
+control replica. The batch is applied once. At lease renewal the relay
+and control compare progress. A gap triggers a bounded reconciliation
+of that relay's entries. A delayed removal of registration 7 can't
+remove registration 8.
+
+An expired relay lease hides its listings even if nothing writes to
+the database. A late renewal alone can't establish that the old
+connections survived.
+
+### Selecting a publisher
+
+The initiator selects locally. Control checks the exact choice before
+granting a new peer permission.
+
+```text
+  Connector: service and identity          Ingress: public destination
+                 |                                      |
+                 +------------------+-------------------+
+                                    |
+                           Find eligible runs
+                                    |
+                   Filter by policy, readiness and pin
+                                    |
+                            Select one run
+                                    |
+                      Compatible confirmed peer?
+                           /                 \
+                         yes                  no
+                          |                    |
+                  Check local access     Request permission
+                   and capacity          and registrations
+                          |                    |
+                          |              Establish peer
+                          |                    |
+                          +---------+----------+
+                                    |
+                              Open a stream
+```
+
+Ingress looks up HTTPS by hostname and port, and native services such
+as PostgreSQL by the assigned destination port in its pool. It learns
+which routing groups changed when it renews its lease. Updates include
+removals, and replies from an old lease cannot overwrite the current
+view.
+
+The selector respects the service, environment, protocol, endpoint,
+target trust and any publisher pin. With no history it chooses randomly
+among eligible runs. It favors useful existing peers while giving
+untried publishers a share of new demand.
+
+Publishers send capacity hints on stream 0. The selector combines these
+with local pending work, available stream credit and recent delivery
+performance. A stale hint means capacity is unknown. Another client
+can always take the last slot before `OPEN` arrives.
+
+A connector's `Connect` fixes the choice for subsequent `Open` calls.
+Ingress can select for each new visitor. It can skip a full run and
+consider each eligible alternative once, subject to the
+[retry rules](#when-a-retry-is-safe). Repairing a path never selects a
+different publisher.
+
+### Starting an idle service
+
+A service scaled down to zero can start on demand. Both initiators
+interpret the same typed discovery results:
+
+| Result | Action |
+| --- | --- |
+| `Available` | Select an eligible run. |
+| `Idle` | Request startup if the caller and service allow it. |
+| `Starting` | Wait for a matching ready run within the original deadline. |
+| `Denied` | Stop. |
+
+Only `Idle` permits a launch. A lookup failure, missing pin or full
+publisher doesn't imply an idle service.
+
+A connector with access or a request to the main public HTTP hostname
+can wake the deployment. For HTTP, control checks the ingress lease,
+service, hostname, endpoint revision, assignment and visitor IP.
+Run-specific aliases and public native connections can't start compute.
+
+Control records one dispatch per integration in a 30-second window,
+across services and replicas. It sends the installation ID, activation
+ID and expiry to infrastructure, which decides what to start. A lost
+launcher reply doesn't justify another immediate launch.
+
+Concurrent callers can share the readiness wait. Each retains its own
+access checks, cancellation and deadline. Startup is limited to 90
+seconds from the caller's first attempt, subject to earlier limits.
+The ordinary connection setup timeout applies once the service is ready.
+
+`tnl status` observes the service. An unpinned `tnl verify` makes a real
+connection and can wake it. With `--publisher`, verification checks
+only the named publisher.
+
+### The first path
+
+Suppose UDP is blocked at both ends. The publisher is already connected
+to R7 over WSS. Alice's connector can reach R7 the same way.
+
+```text
+  Connector             Control              R7                  Publisher
+      |--- create(17) ---->|                  |                      |
+      |<-- P1 + presence --|                  |                      |
+      |                                       |                      |
+      |--- WSS, REGISTER -------------------->|                      |
+      |                                       |--- OFFER + source -->|
+      |                                       |<-- ACCEPT -----------|
+      |<-- REGISTERED + observed source ------|                      |
+      |                                       |                      |
+      |--- QUIC Initial in a binary batch --->|--- same datagram --->|
+      |<============ end-to-end QUIC handshake via R7 ==============>|
+      |--- stream 0: confirm peer, P1 and handshake ---------------->|
+      |<-- stream 0: accepted, capabilities -------------------------|
+```
+
+P1 is control's first signed permission for this peer. It identifies
+the role, subject, key, owner and parent credential; the peer, service,
+publisher, run and endpoint; the relevant policy, trust and authority
+revisions; and the time limits. Relay registrations arrive alongside
+P1. They can change independently.
+
+Ingress uses the same exchange with a delegation for its process,
+lease and chosen run. If 96 visitors arrive together, they can share
+one peer setup. Each still needs independent admission.
+
+### Registering a route
+
+An **association** is one authenticated UDP or WSS connection to a
+relay. Compatible peers can share it when the relay instance, identity,
+role, source restrictions, trust and grants agree.
+
+A **registration** gives a peer forwarding rights on that association.
+The resulting sockets, forwarding entries and approved sources form
+one **installation** of a path. Reconnecting to the same hostname
+creates a new installation.
+
+1. `REGISTER` names the destination publisher registration. The relay
+   checks the incoming association, its lease, the signed forwarding
+   permission and capacity for both directions.
+2. `OFFER` carries the request and the source the relay actually saw.
+   The publisher verifies the initiator's proof, relay, run, peer,
+   attempt, binding revision and current service policy.
+3. `ACCEPT` comes from that publisher association. The relay rechecks
+   both ends and installs both directions together.
+4. `REGISTERED` identifies the committed installation. A lost reply can
+   be reconciled with the relay using the same operation. A replacement
+   names its predecessor, so a delayed result cannot displace a newer
+   route.
+
+The exchange requires **zero control requests**. The relay and publisher
+apply existing permission to the sockets they see now, even if the
+sockets didn't exist when control signed it.
+
+For a connector, the publisher checks the IP observed by the relay
+against service IP rules. The authenticated relay reports what it saw
+on that association and continues to enforce that source. For ingress,
+the relay sees the ingress process. The visitor's own address arrives
+later inside `OPEN`.
+
+### Confirming the peer
+
+The first qualifying route carries the handshake on path 0. Other
+successful attempts can become backups on that connection.
+
+Registration allows a bounded handshake. An `Initial` doesn't prove
+the sender's identity, so each endpoint isolates provisional state by
+association, installation and attempt, enforces address validation and
+limits setup time, bytes and memory.
+
+The initiator verifies the publisher's service certificate and hostname.
+Both ends check the TLS key exchange, tnl application protocol and
+negotiated multipath support. On stream 0 they compare roles, peer ID,
+service, publisher, run and initial installation. The initiator proves
+possession of the key named in its permission on this handshake. The
+publisher explicitly accepts and returns its capabilities.
+
+The registration proof has to apply to the actual relay association,
+including on first use. The handshake proof binds the identity to the
+end-to-end QUIC connection. Browser-owned WebSockets don't expose TLS
+exporters, so the shared registration exchange can't depend on one.
+
+Until confirmation, the peer carries no application data, diagnostics
+or private address candidates. The peer doesn't use QUIC 0-RTT.
+
+## Moving packets
+
+On a direct path, tnl sends the encrypted QUIC datagram over UDP without
+any additional framing. A relay path adds an outer layer of protection
+on each side of the relay.
+
+```text
+  Direct UDP
+  +------------------------------------------------------------+
+  | Encrypted peer QUIC datagram D                             |
+  +------------------------------------------------------------+
+
+  Relayed UDP
+  +--------------------+---------+-----+-----------------+-----+
+  | Version / selector | Counter | Ref | Datagram D      | Tag |
+  +--------------------+---------+-----+-----------------+-----+
+           4 B             8 B     4 B      unchanged      16 B
+  |<---- authenticated header -->|<--- encrypted body -->|
+
+  Relayed WSS, inside WebSocket TLS
+  +-------+-------+-----+--------+-----------------+-----+
+  | BATCH | Count | Ref | Length | Datagram D      | ... |
+  +-------+-------+-----+--------+-----------------+-----+
+                  |<------- one batch item ------->|
+```
+
+`D` is the unit of forwarding. QUIC may pack data from several streams
+into one packet or several packets into one datagram. The relay preserves
+the entire datagram, even when the two sides use different transports.
+
+```text
+  Connector C7                 Relay R7                   Publisher P19
+      |                            |                            |
+      |--- UDP [42, D] ----------->|                            |
+      |                            | C7:42 → P19:12             |
+      |                            |--- WSS batch [12, D] ----->|
+      |                            |                            |
+      |                            |<-- WSS batch [12, E] ------|
+      |                            | P19:12 → C7:42             |
+      |<-- UDP [42, E] ------------|                            |
+```
+
+R7 authenticates the incoming record, looks up its destination and
+protects the outgoing message. It never decrypts the peer's QUIC
+packets.
+
+### What each key protects
+
+For public HTTPS, three encrypted conversations can overlap:
+
+```text
+  Browser                  Ingress                 Relay             Publisher
+     |                        |                      |                   |
+     |                        |<-- relay leg TLS --->|<-- relay leg TLS->|
+     |                        |<=========== peer QUIC TLS ==============>|
+     |<========================= browser HTTPS =========================>|
+```
+
+* **Relay legs** protect traffic between each endpoint and the relay.
+  A UDP leg derives directional keys from its management QUIC connection's
+  TLS exporter. WSS uses the WebSocket's TLS connection.
+* **Peer QUIC** protects streams end to end. The relay sees addresses,
+  routing metadata, timing and sizes, but has no peer traffic keys.
+* **Visitor HTTPS** terminates at the publisher. Ingress reads the
+  hostname from the ClientHello and forwards the original bytes. It
+  doesn't hold the service key or see HTTP headers and bodies.
+
+Control HTTPS, each relay leg and peer QUIC independently require verified
+TLS 1.3 with `X25519MLKEM768`, including on resumption, reconnect and
+fallback. tnl uses **ML-DSA-65** wherever it signs, including operations,
+permissions, delegations and delivery results. The TLS key exchange
+and the signature on an externally issued certificate are separate
+checks.
+
+For private raw TCP, peer QUIC already authenticates the publisher and
+protects the stream. Applications can still negotiate their own TLS.
+The publisher's connection to a TLS target has its own trust settings.
+
+### Inside the relay
+
+A registration reference is local to one association. It selects an
+entry the relay has already installed. It grants no access by itself.
+
+```text
+  Incoming                    Outgoing                  Entry
+  Connector C7  + 42   ────>  Publisher P19 + 12         X
+  Publisher P19 + 12   ────>  Connector C7  + 42         X
+  Connector C8  + 42   ────>  Publisher P19 + 31         Y
+```
+
+C7 and C8 can both send reference 42 without sharing a destination.
+The entry binds the two associations, roles, peer, run, revisions,
+source policy, permissions, deadlines and reserved resources.
+
+```text
+  Unregistered ──> Prepared ── publisher accepts ──> Forwarding
+                      |                                  |
+                      +── denial, expiry or replacement ─+
+                                        |
+                                     Deleted
+                                        |
+                                Resources released
+```
+
+`Prepared` reserves space without forwarding. Acceptance publishes
+both directions together. Each packet checks the current entry and
+both installations locally. The normal forwarding path needs no
+control call, database read or additional registration HMAC.
+
+A replacement gets fresh references on both sides. Deletion invalidates
+the old entry before waking blocked writers. Once in-flight work ends,
+cleanup releases its resources. A late completion can only release the
+entry it started on.
+
+The relay accounts for associations, registrations, memory, processing
+and bandwidth. It can refuse a new registration when full. It can't
+distinguish visitor 97 from visitor 96 inside an established peer.
+Visitor capacity belongs to the endpoints.
+
+### Relay management
+
+UDP associations carry management messages on a reliable QUIC stream.
+WSS associations carry the same operations as binary messages. Both
+work independently of peer stream 0. That's how the endpoints can
+register a route before the peer exists or after its last path fails.
+
+| Operation | Purpose |
+| --- | --- |
+| `CLAIM`, `RENEW`, `WITHDRAW` | Advertise a publisher, present accepted authority or withdraw it. |
+| `REGISTER`, `OFFER`, `ACCEPT`, `REGISTERED`, `DELETE` | Install, replace or remove forwarding for a peer. |
+| `DRAIN`, `RESULT`, `CANCEL` | Announce a cutoff, report an outcome or stop pending work. |
+| `BATCH`, `BARRIER`, `RECEIVED` | Forward WSS datagrams and bound outstanding writes. |
+
+A request ID matches a reply to a sender. The authenticated operation ID
+and its inputs determine whether a retry is the same operation. Canceling
+a request can't erase a result that already committed.
+
+Each association has one reader and one scheduled writer. The reader
+checks version, direction, state and message size before dispatching
+work. A slow handler can't block the reader. Individual fields can have
+tighter limits than the transport, including the 8 KiB limit for
+connector leg proofs and service headers.
+
+### UDP and the 1,200-byte minimum
+
+The proposed UDP record adds **32 bytes**. This leaves room for a
+minimum-sized QUIC datagram on a basic IPv6 path with a 1,280-byte MTU.
+
+```text
+  IPv6 MTU of 1,280 bytes              UDP payload capped at 1,200 bytes
+
+   1,280  IP packet                      1,200  UDP payload
+     -40  IPv6 header                      -32  relay record overhead
+      -8  UDP header                     -----
+     -32  relay record overhead          1,168  too small for QUIC
+   -----
+   1,200  available to QUIC                     use WSS on this leg
+```
+
+The selector identifies at most one session on the receiving socket.
+Setup resolves collisions before installing the session. The receiver
+checks source, length, direction and replay bounds, then authenticates
+the record before trusting its contents or advancing the replay window.
+
+The counter belongs to a directional key. A failed write still consumes
+the counter. Changing a registration neither resets the replay window
+nor makes an old reference reusable. Keys and associations rotate before
+their usage or identifier limits.
+
+The path's maximum datagram size is the smallest usable limit across
+both endpoints and both legs, calculated separately for each direction.
+The relay removes one wrapper before applying the other, so a UDP/UDP
+path doesn't subtract 64 bytes from one packet.
+
+Before the first `Initial`, each leg must demonstrate that it can carry
+the minimum. A successful management handshake alone isn't enough.
+Authenticated, padded checks cover cases where ordinary traffic hasn't
+established the size.
+
+QUIC can probe larger sizes. A size increase depends on whole-datagram
+submission and authenticated receipt on that route. An ACK returning
+on a different path says nothing about that return path's MTU.
+
+If large packets disappear, the endpoints reduce the limit, report
+failures on the far leg and revalidate. A leg below the minimum can
+switch to WSS while the other stays on UDP. A direct path below the
+minimum gives way to a relay.
+
+tnl never fragments a QUIC datagram. Native sockets can batch I/O and
+use `UDP_SEGMENT` and `UDP_GRO` where available. Each offloaded segment
+is a complete, independently protected record. Source selection and ECN
+validation remain specific to the path.
+
+### WebSocket batching
+
+One uncompressed binary WebSocket message carries one management
+operation or a batch of complete datagrams. The proposed batch limit
+is 16 items or 64 KiB including framing, whichever comes first.
+If only one datagram is ready, the writer sends it immediately.
+
+The receiver checks the count, lengths, item limits and end of the
+message before releasing any datagrams. Within a valid batch, a stale
+reference drops only its own item.
+
+| Incoming | Outgoing | What the relay does |
+| --- | --- | --- |
+| UDP | UDP | Open the record, look up the destination and seal a new record. |
+| UDP | WSS | Open records and group ready datagrams by destination WebSocket. |
+| WSS | UDP | Parse the batch and protect each outgoing datagram separately. |
+| WSS | WSS | Check each item and regroup it using the destination references. |
+
+WSS carries no UDP wrapper or second stream protocol. QUIC provides
+stream multiplexing, flow control and resets. A WebSocket opened by a
+web app is separate from this transport: its bytes can travel over a
+direct UDP path just like any other application traffic.
+
+### When a packet has already been queued
+
+Suppose a writer submits 16 datagrams. The kernel accepts 10 and returns
+an error. While the writer waits to retry, the publisher withdraws one
+of the routes represented in the batch.
+
+The first 10 datagrams count as submitted. The writer checks the
+remaining six against their original routes and permissions. It drops
+any that are no longer allowed. QUIC can send the missing stream ranges
+in new packets on a usable path.
+
+```text
+  Send      select ── reserve ── protect ── queue ── recheck ── submit
+               |                                        |
+               └──── same installation and permission ──┘
+
+  Receive   identify ── stage ── authenticate ── commit ── deliver
+               |                                   |          |
+               └────── same receive origin ────────┘     access check
+```
+
+The sender chooses the route before assigning the packet number, size,
+pacing and congestion credit. Protected bytes never move to another
+path. A late write result, ACK or loss notification can't release the
+same buffer twice.
+
+The receiver orders the final permission check and packet commit against
+route invalidation. A packet can authenticate under valid QUIC keys and
+still belong to a disabled route. If invalidation wins, that packet
+can't change the key phase, ACK or duplicate state, migration, idle
+timer, stream bytes or delivery measurements. Cryptographic usage
+accounting still applies.
+
+Reliable bytes must be stored before acknowledgment. Application
+access is checked again before the bytes reach a caller or target.
+Neither side holds an authorization lock across blocking network I/O.
+
+### When the runtime owns the WebSocket
+
+Native writers can rebuild an unsent batch. If cancellation interrupts
+a partially written message and the writer can't safely continue, it
+closes the association, records the uncertain prefix and repairs the
+affected registrations.
+
+Browser and Worker runtimes own a message as soon as `send()` accepts
+it. tnl checks each item immediately before that call. Acceptance tells
+us neither when the message went on the wire nor whether it arrived.
+
+Where the runtime exposes `bufferedAmount`, the writer limits the
+backlog plus the next message. Otherwise, an ordered receipt bounds
+outstanding work:
+
+```text
+  Writer                         Receiver
+     |--- batches and control ------>|
+     |--- BARRIER(21) -------------->|
+     |<-- RECEIVED(21) --------------| parsed through 21
+     |    release that prefix        |
+```
+
+The limit is 256 KiB and 257 messages, including control traffic and
+space for the barrier. Only one barrier is outstanding. Its receipt
+must match this connection and ID. It confirms parsing through that
+point, not forwarding or application delivery.
+
+The reader keeps processing receipts while the writer waits. Otherwise
+two full queues could leave each endpoint waiting on the other. The
+wait ends on cancellation, expiry, close or ten seconds, whichever
+comes first. Once TCP stalls, new messages can't overtake bytes the
+runtime already accepted.
+
+## Multipath
+
+Each peer has one QUIC connection and a set of paths. The streams,
+TLS session and application state belong to the connection. Each path
+has its own application packet numbers, connection IDs, congestion
+window, pacing, RTT, loss recovery and MTU.
+
+```text
+  Connector                                              Publisher
+      |                                                      |
+      |------------------- Direct UDP ---------------------->|
+      |                                                      |
+      |<------- UDP -------- Relay R7 --------- WSS ---------|
+      |                                                      |
+      |........ WSS ........ Relay R11 ........ WSS .........|
+                         available backup
+```
+
+In this example the connector sends directly and the publisher replies
+through R7. Either can switch to R11 without asking the other to switch.
+Each sender prefers one path at a time. Multiple paths provide resilience
+and route choice, not bandwidth aggregation.
+
+### The path lifecycle
+
+Either endpoint can suggest a route. Only the QUIC client, connector
+or ingress, initiates an additional path. Both endpoints first approve
+the route. QUIC then tests whether it works.
+
+```text
+  Authorized ───> Installed ───> Validating ───> Usable
+      |               |              |              |
+      +---------------+--------------+--------------+
+                              |
+                           Disabled ───> Retired
+```
+
+| State | What it permits |
+| --- | --- |
+| Authorized | The endpoints can prepare this route under current permission. |
+| Installed | Both endpoints know which sockets and sources belong to the path. |
+| Validating | QUIC can exchange validation traffic on that route. |
+| Usable | Either sender can select the path for application packets. |
+| Disabled | Neither direction may use this installation locally. Outstanding work can finish cleanup. |
+
+Validation doesn't switch application traffic. Disabling a path is
+irreversible. A new connection to the same relay needs a new installation.
+
+At each endpoint the mapping looks like this:
+
+```text
+  Peer + QUIC path ID
+      └── installation revision, attempt and direction
+            ├── relay registration pair or nominated ICE pair
+            ├── expected receive origin and physical writer
+            └── source approval, permission and size limit
+```
+
+Path 0 is bound to the first installation. On an additional path the
+endpoints need to agree on a fresh ID and have enough connection IDs
+(CIDs) before a probe can commit. A CID or familiar source address
+alone doesn't authorize the route.
+
+The proposed design carries this association in relay registration or
+the ICE exchange. The publisher installs the expected receive origin
+before accepting setup. The initiator checks the matching result before
+probing. A failed or uncertain assignment consumes its path ID.
+
+Spare CID credit matters most when all paths fail. For example, a peer
+using three paths could keep credit for two more. It can then lose all
+three, fail one validation and still try another. Unused credit opens
+no sockets and grants no forwarding rights.
+
+### Finding alternatives
+
+Publishers choose relays from the directory. Initiators choose among
+relays where the selected run is actually registered. If only R7 has
+the run, the initiator tries R7 immediately. Relays don't route through
+one another to find a publisher.
+
+The endpoints reuse compatible associations and recent results. When
+opening a connection they can try up to two distinct relays together:
+a recent success and an untried candidate, or two random candidates
+with no history. The first qualifying result is enough. UDP and WSS
+can also race for a single association. The unused attempt is canceled
+and cleaned up.
+
+Infrastructure can group replicas so a large deployment doesn't dominate
+exploration. The selector shuffles the groups, then tries an untried
+member of each before starting another round.
+
+```text
+  Eligible relays                  One possible order
+  A: A1 A2 A3 A4                   Round 1    B1   A3   C2
+  B: B1                            Round 2    C1   A1
+  C: C1 C2                         Round 3    A4
+                                   Round 4    A2
+```
+
+Adding twelve more members to A leaves its chance of going first at
+one in three. A group says nothing about geography, authority or
+physical independence.
+
+By default a publisher keeps one relay connected while idle and aims
+for two or more under demand. A quiet transaction counts as demand.
+The publisher releases surplus connections when they're no longer
+needed. Restoring connectivity takes priority over exploring new routes.
+
+The publisher can register at another relay and announce it on stream 0.
+The initiator resolves the relay against its own trusted directory.
+A hint can't direct it to an arbitrary address.
+
+### Adding direct UDP
+
+Direct UDP is an optimization on an established peer. The endpoints
+keep using the relay while ICE discovers and tests a direct route.
+For public traffic, the ICE endpoints are ingress and publisher. The
+visitor doesn't participate.
+
+```text
+  Initiator                     STUN service                   Publisher
+      |<============= confirmed peer over a relay ================>|
+      |--- stream 0: ICE offer, fresh credentials ---------------->|
+      |<-- stream 0: ICE answer -----------------------------------|
+      |--- gather mappings ------->|<------- gather mappings ------|
+      |<=========== exchange candidates as discovered ============>|
+      |<----------- authenticated direct STUN checks ------------->|
+      |--- nominate pair ----------------------------------------->|
+      |<-- nomination succeeds ------------------------------------|
+      |    each end checks the nominated socket and source         |
+      |<----------- QUIC PATH_CHALLENGE / PATH_RESPONSE ---------->|
+      |    either sender can now select the direct path            |
+```
+
+**ICE finds a working pair.** Both endpoints check that they're allowed
+to disclose addresses before exchanging candidates or sending checks.
+They use the same UDP socket for discovery, checks and traffic. A
+UDP-capable relay can provide STUN; a WSS-only relay can't.
+
+With Trickle ICE, candidates travel on stream 0 as they're discovered.
+Checks preserve distinct interfaces and interleave IPv4 and IPv6,
+preferring comparable IPv6 candidates without delaying working IPv4.
+The endpoints pace checks across peers and discard redundant pairs.
+Authenticated responses can reveal mappings absent from the original
+candidate list.
+
+**The endpoints approve the source.** A laptop might see
+`192.168.1.20:5000` locally and `203.0.113.8:43120` through STUN.
+Neither establishes the address the publisher actually receives from.
+The publisher checks the authenticated source on the nominated pair.
+If that source can't be approved, the peer stays on a relay.
+
+**QUIC validates the path.** The endpoints bind the exact pair to the
+path before the first probe. Selection requires current consent and a
+working 1,200-byte datagram. No additional TLS handshake or application
+opening is needed.
+
+ICE work runs outside the stream 0 reader. Candidates have bounded
+queues behind urgent control messages. An overloaded attempt can stop
+without interfering with renewal, completion or existing consent.
+A higher-numbered offer with fresh credentials restarts ICE. The old
+attempt ends before the new one takes over.
+
+Established packets go to QUIC by destination CID. STUN transactions
+have separate dispatch. The receiver still checks the socket, path,
+source and installation before accepting a packet, including after
+CID rotation.
+
+### Direct consent
+
+An ICE nomination doesn't give either endpoint indefinite permission
+to send to that address. Under
+[RFC 7675](https://www.rfc-editor.org/rfc/rfc7675.html#section-5),
+each endpoint sends authenticated STUN Binding requests at randomized
+intervals of four to six seconds.
+
+Only a matching authenticated success on that pair refreshes consent.
+The clock starts at receipt. An earlier outstanding request can still
+succeed before expiry. Incoming requests and QUIC ACKs don't renew it.
+
+```text
+  Last success        unanswered checks                       Expiry
+       0 s ──── 4 s ──── 9 s ──── 14 s ──── 20 s ──── 25 s ──── 30 s
+        |                                                        |
+        └───────── same pair may still be usable ────────────────┘
+```
+
+After 30 seconds without success the endpoint disables the installation
+and discards outstanding transactions. An authenticated STUN 403 ends
+consent immediately. A late reply can't revive it.
+
+Wi-Fi can disappear for four seconds and return with the same socket
+pair. If consent and access are still current, direct traffic can
+resume. If the IP changed, even a one-second interruption needs new
+source approval. QUIC can switch to a relay in either case without
+waiting for the consent timer.
+
+### Choosing a path
+
+The same scheduler runs on connector, ingress and publisher. It makes
+one decision per peer and outgoing direction. A publisher might share
+its physical relay connections across three peers while using a
+different route for each.
+
+| Peer | Toward publisher | From publisher |
+| --- | --- | --- |
+| Alice's connector | Direct | R7 |
+| HTTP ingress | R11 | R11 |
+| Native ingress | R7 | Direct |
+
+The scheduler filters by permission first, then usable delivery, then
+quality. Both `auto` and `prefer-direct` consider progress, RTT, loss,
+recovery, packet size, transport stalls and recent failures. A quality
+switch requires sustained benefit. A small successful probe doesn't
+outweigh repeated loss of full-sized packets.
+
+`conn.Paths()`, `conn.CurrentPath()` and `path.Stats()` provide the
+local view. `path.Switch()` changes the preference for new packets.
+Packets already constructed keep their path. A remote preference is
+advisory; no election, acknowledgment or control request is needed.
+
+Known invalidation takes effect immediately. For silent loss, QUIC
+looks for two data probe timeouts separated by another ACK-eliciting
+transmission, plus a fresh response from an alternative. ACKs showing
+new progress cancel that check. Duplicates don't.
+
+Congestion belongs to the path that sent the packet. The ACK may have
+taken another path home. An ACK on R7 for a packet sent on R11 tells
+us nothing about R11's ability to carry the reply.
+
+### Losing every path
+
+Return to Alice's transaction. PostgreSQL has committed, but the reply
+hasn't reached her laptop. Wi-Fi disappears and none of the backup
+paths work.
+
+```text
+  Connector              Relay R7             Publisher        PostgreSQL
+      |                     |                     |                 |
+      |--- COMMIT ------------------------------->|--- COMMIT ----->|
+      |                     |                     |<-- success -----|
+      |                     |                     |                 |
+      X                 Wi-Fi lost                |                 |
+      |                     |                     |                 |
+      |                 Cellular                  |                 |
+      |                     |                     |                 |
+      |--- REGISTER ------->|                     |                 |
+      |                     |--- OFFER ---------->|                 |
+      |                     |<-- ACCEPT ----------|                 |
+      |<-- REGISTERED ------|                     |                 |
+      |<========== QUIC path validation =========>|                 |
+      |<========== original reply, stream 4 ======|                 |
+```
+
+The peer stays confirmed with **zero usable paths**. It stops admitting
+new work and retains the original sockets, stream offsets, FINs and
+buffered data. As buffers fill, backpressure reaches the application
+and database. All deadlines keep running.
+
+The connector registers through R7 over cellular. The publisher checks
+the new source against current policy and approves the replacement for
+the existing peer. Once QUIC validates the path, it can deliver the
+missing reply bytes by stream offset.
+
+If the service allows Wi-Fi but rejects the cellular IP, only that
+route is excluded. Another independently approved path could still
+carry the reply. If Alice herself loses access, every path on her peer
+stops carrying traffic.
+
+With a known registration and current permission, repair takes **zero
+control requests**. Ingress uses the same exchange whether the peer
+carries one visitor or 10,000. A change to the ingress IP doesn't
+change any visitor's IP.
+
+What can recover depends on which channels still work:
+
+| Reachable channel | What it can do |
+| --- | --- |
+| None | Local cancellation, expiry and backpressure still work. |
+| The original direct pair | Resume if the installation, addresses, consent and permissions survived. Existing STUN checks can continue. |
+| Relay management | Register a new route even while peer stream 0 is stalled. The publisher can restore its own registrations independently. |
+| Control HTTPS | Look up current registrations for this exact run immediately. Renew when due. |
+| A validated peer path | Recover stream data and peer control. Exchange fresh ICE credentials if needed. |
+
+The distinction matters when the only path was direct. Existing consent
+checks can continue without stream 0. A fresh ICE negotiation needs a
+working peer path. If the old pair is gone, a relay may be the only
+way back.
+
+### When recovery ends
+
+Repair never resets an application, permission or drain deadline.
+For example, a permission write and the subsequent reply wait each
+start with a ten-second limit. Path loss during one of those waits can
+extend it to at most 30 seconds **from that wait's start**.
+
+```text
+  Start       Path loss    Ordinary limit                   Absolute cap
+    0 s ───────── 8 s ──────── 10 s ──────────────────────────── 30 s
+                                 |
+                                 └── if permission ends at 12 s, stop at 12 s
+```
+
+Loss at second 11 can't reopen a wait that expired at second 10.
+There is no general 30-second reconnect allowance.
+
+After sleep the endpoints recheck elapsed time, leases, permissions,
+keys, registrations and consent before the first packet. A paused
+monotonic clock or wall-clock rollback can't extend a grant.
+
+When there isn't enough path credit, capacity or time to recover, the
+affected work fails. The same applies if QUIC closes or the original
+backend dies before the reply can be recovered. The publisher never
+sends a second `COMMIT` to find out what happened to the first.
+
+### The boundary with quic-go
+
+tnl uses opt-in [multipath QUIC](https://www.rfc-editor.org/rfc/rfc10069.html)
+on top of [QUIC](https://www.rfc-editor.org/rfc/rfc9000.html),
+[QUIC TLS](https://www.rfc-editor.org/rfc/rfc9001.html) and
+[loss recovery](https://www.rfc-editor.org/rfc/rfc9002.html).
+tnl owns route authorization and the mapping to physical connections.
+QUIC owns packet and stream recovery.
+
+| Interface | How tnl uses it |
+| --- | --- |
+| `EnableMultipath`, `ConnectionState().Multipath` | Request multipath and check the negotiated result before admission. |
+| `InitialMaxPaths` | Includes path 0. In the fork, zero selects two paths and the maximum is nine per connection. |
+| `AddPathTo`, `Probe`, `Switch` | Create, validate and select separately. Path creation alone doesn't establish the pre-probe binding. |
+| `CurrentPath`, `Paths`, `Stats` | A live peer can have no current path and no usable alternatives. Unknown preference and unassigned ID are distinct states. |
+| `Disable` | Stop local use irreversibly, even on the last path. An in-progress write can finish. |
+| `Close` on a path | Retire it when another path works. `ErrLastPath` protects the last usable path. The caller still owns its transports. |
+
+QUIC coordinates key updates and aggregate key usage across all paths.
+It uses path-aware nonces and accounts for failed authentication.
+Key updates and connection close use the largest applicable probe
+timeout (PTO). CID retirement follows the issuing path's three-PTO
+window. IDs still draining are distinct from the limit of eight pending
+retirements.
+
+## Access control
+
+A working path means two endpoints can exchange packets. Whether they
+may open a connection, send a request or finish an existing transaction
+depends on the permissions in force at that moment.
+
+```text
+  Publisher permission + service policy
+      |
+      +-- Connector peer: Alice's device
+      |     +-- stream 4: database connection
+      |     +-- stream 8: database connection
+      |
+      +-- Ingress peer: delegated ingress process
+            +-- stream 4: visitor A, own permission
+            +-- stream 8: visitor B, own permission
+```
+
+Revoking Alice's device stops both of her database connections.
+Revoking visitor A leaves visitor B running. Withdrawing the run stops
+new admissions on both peers while eligible existing work finishes.
+
+### Opening a stream
+
+The initiator sends `OPEN` on the new stream and waits for an explicit
+result. The publisher checks the current run, service identity, peer
+permission, source, policy, target readiness and capacity.
+
+| | Connector | Ingress |
+| --- | --- | --- |
+| Who has authenticated? | One device, workload or registered key | The ingress process |
+| What does `OPEN` carry? | Opening signal and optional trace | Visitor ID, trusted source, destination and required evidence |
+| What does acceptance permit? | Application traffic | Bounded visitor setup, including TLS |
+| Who authorizes the user? | The publisher checks the confirmed peer's identity. | The publisher checks each visitor separately. |
+
+An explicit opening matters for server-first protocols. Once a connector
+stream is accepted, an SSH server can send its greeting without waiting
+for a request byte. An implicitly opened QUIC stream, on the other hand,
+doesn't give the publisher enough information to dial a target.
+
+For a connector, the peer already supplies the identity, service and
+run. A new stream costs no control request or signature. `OPEN` carries
+no route revision: it can leave over Wi-Fi and the answer can arrive
+over cellular. Both routes must pass their own checks.
+
+For ingress, the visitor's IP and port come from the accepted socket
+or a trusted external PROXY connection. Ingress sends them once inside
+`OPEN`. Neither a visitor's `X-Forwarded-For` header nor a relay switch
+can change them.
+
+```text
+  Ingress                                                   Publisher
+     |--- stream 4: OPEN(A, 203.0.113.8:51000, shop) ---------->|
+     |--- stream 8: OPEN(B, 198.51.100.7:9200, shop) ---------->|
+     |<-- stream 4: setup accepted -----------------------------|
+     |<-- stream 8: setup accepted -----------------------------|
+```
+
+The publisher limits incomplete openings by streams, bytes and time.
+A slow header can't block the accept loop. Once the opening is valid,
+the publisher counts pending HTTP setup by run, ingress peer and source,
+enforcing the source limit across peers. If the limit is ten, visitor
+eleven can be rejected before sending any TLS bytes to the publisher.
+
+When pending setup becomes an admitted visitor, ingress and the publisher
+confirm capacity inside peer QUIC using `CAPACITY`. Ingress owns the
+public socket and local limits. The publisher owns target capacity.
+The visitor keeps the same slot across route changes. Duplicate visitor
+IDs can't create a second target or consume another slot, even if a late
+opening arrives on a different stream after close.
+
+### HTTP requests
+
+For `https://shop.example.com/checkout`, ingress finds the service by
+hostname and forwards the original TLS handshake. The publisher presents
+the certificate, checks the request and sends it to the web app.
+
+```text
+  Browser                    Publisher                Control          App
+     |--- GET /checkout -------->|                       |              |
+     |    + session cookie       |--- session + host --->|              |
+     |                           |<-- permission --------|              |
+     |                           |--- GET /checkout ------------------->|
+     |<-- HTML ------------------|<-- 200 OK ---------------------------|
+     |--- GET /app.js ---------->| check locally         |              |
+     |                           |--- GET /app.js --------------------->|
+     |<-- JavaScript ------------|<-- 200 OK ---------------------------|
+     |--- WebSocket upgrade ---->| check locally         |              |
+     |         quiet socket      |--- renew when due --->|              |
+```
+
+The diagram shows the HTTPS endpoints. Ingress and any relays between
+them forward the encrypted request.
+
+The browser keeps an opaque cookie. The publisher caches a signed
+permission for the exact session, service and hostname. Concurrent
+requests on a cache miss share one read-only lookup. Each request,
+including each HTTP/2 stream, still gets its own host, policy, IP,
+capacity, permission and deadline checks.
+
+The publisher renews an active permission once when due, even for a
+quiet WebSocket or blocked response. When the last request finishes,
+renewal stops. A later request can reuse a still-valid permission.
+A different publisher needs its own decision from control.
+
+| Credential | What it means |
+| --- | --- |
+| `__Host-tnl-browser` | A browser sign-in tied to the identity, applicable parent session, company access and host. Maximum 24 hours. Logout revokes it. |
+| `__Host-tnl-share` | A browser session obtained by redeeming a link. Its rights depend on the original share, issuer and captured services. |
+| `Tnl-Visitor-Token` | An opaque automation token for one public HTTP service. The ID alone can't select a cached permission. |
+| Client certificate | Proof of the device or workload key on this TLS connection. The publisher separately checks current service access. |
+| None | Anonymous access if current service and hostname rules allow it. No individual session lookup. |
+
+An invalid credential can't silently fall back to anonymous access.
+The publisher limits pending lookups, request rates and cache memory
+even for invented cookies. It strips tnl credentials before forwarding
+and preserves the application's own cookies and authorization headers.
+
+#### Browser links and automation tokens
+
+The CLI and dashboard manage both as shares. The credentials have
+different lifetimes and use different delivery mechanisms.
+
+```text
+  Browser   https://shop.example.com/__tnl/share/shr_<id>.<secret>
+  Script    Tnl-Visitor-Token: tnl_visitor_<id>.<secret>
+```
+
+The secret is 32 random bytes. Control stores its hash. Redeeming a
+browser link sets a separate session cookie and redirects without the
+link secret. A script sends its original token until expiry or revocation.
+Control signs the short-lived permission. Neither share grants connector
+or management access.
+
+Browser sign-in, including `tnl auth browser`, and cross-host share
+redemption use the same one-use handoff. A short-lived ticket names the
+service, intended host, return path and eligible runs. Control verifies
+the redeeming run and consumes the ticket once across replicas. A lost
+reply doesn't make it reusable. Only the authenticated session's binding
+to the service and host has to survive for subsequent checks and logout.
+
+Control checks the full set of services captured by a share. If a share
+covers `api` and `dashboard` and its issuer loses rights to `dashboard`,
+the share also stops working on `api`.
+
+#### Forwarding responses
+
+Connector and ingress use the same publisher HTTP handlers. The publisher
+preserves compression negotiation, response bytes, cache behavior, content
+security policy and validators. It filters reserved tnl fields without
+rewriting application HTML.
+
+An OAuth redirect needs an extra check. Before releasing the redirect,
+the publisher validates `Location` against the request and the `HTTPRun`
+that handled it, then saves the callback route. An invalid redirect
+fails without being rewritten.
+
+### Native visitors
+
+For public PostgreSQL or MySQL, the publisher obtains one permission
+per visitor. On an established peer, successful admission costs **one
+control request from the publisher and none from ingress**.
+
+```text
+  Ingress                       Publisher                       Control
+     |--- OPEN(A, source, db) ----->|                              |
+     |                              | reserve a run slot           |
+     |<-- setup accepted -----------|                              |
+     |<== protocol setup and TLS ==>|                              |
+     |                              |--- authorize certificate --->|
+     |                              |<-- signed permission --------|
+     |<-- same permission ----------|                              |
+     |--- CAPACITY accepted ------->|                              |
+     |<===== database traffic =====>|                              |
+     |                              |--- renew when due ---------->|
+     |                              |<-- signed update ------------|
+     |<-- verified update ----------|                              |
+```
+
+The publisher reserves a run slot before accepting native setup.
+If two ingress processes see one remaining slot, only one can take it.
+The pending connection can perform the necessary protocol negotiation
+and TLS handshake. MySQL may require a real backend greeting before
+the client can present its certificate.
+
+The publisher verifies key possession. Control checks the certificate,
+identity, parent access, source, public endpoint, pool, port, ingress
+lease and delegation against the exact publisher and run. Both endpoints
+verify the returned permission. The publisher matches it to the TLS
+session; ingress matches it to the accepted socket and confirms local
+capacity. Application access requires both decisions.
+
+The publisher renews the permission under PostgreSQL `READ ONLY` and
+passes the update to ingress. A missed update leaves the recipient's
+old deadline in force. Neither renewal nor repair reserves capacity
+again. Closing the visitor requires no control call.
+
+### Client certificates
+
+HTTP and native clients use the same service-scoped identity
+certificates. The visitor CA certifies an identity and a public key.
+TLS proves the client holds the key. A separate signed permission
+determines what it may do now.
+
+Device certificates last at most seven days, workload certificates at
+most six hours, subject to earlier deadlines. Renewing a permission
+requires neither a new certificate nor a TLS handshake.
+
+On reuse, control checks the key, signing request, session binding,
+service, current access, validity and revocation. Returning an identical
+valid certificate needs no write or issuance event. A newly authenticated
+device session can update its binding once without extending the old
+proof.
+
+Two native connections using one certificate need two visitor
+permissions. HTTP connections can reuse a matching cached decision,
+but each must prove possession in its own TLS handshake.
+
+### Continuous authorization
+
+The default permission lasts **120 seconds from the time control checks
+access**. Renewal normally starts around 60 seconds, with jitter, and
+earlier for shorter grants.
+
+```text
+  12:00:00      12:00:10            12:01:00                  12:02:00
+      |             |                   |                         |
+      |--- P1 ------+-------------------+-------------------------|
+      |             |                   |                         |
+   access       manager             renewal                   last P1
+   granted      revokes Alice       refused                   expires
+```
+
+Control refuses new permission as soon as Alice loses access. An
+endpoint that learns of the denial stops her work immediately. An
+endpoint that never receives the denial stops by its last accepted
+deadline. Even a client withholding the renewal refusal can't extend
+that deadline.
+
+The same rule bounds a control outage. If control disappears a minute
+into a full permission, the peer has about a minute left. A cached
+decision can still serve eligible requests. A cold lookup can't succeed.
+
+Each deadline applies independently. If Alice's parent session expires
+at 12:01:40, a permission issued at 12:01:30 can last at most ten
+seconds. A relay allowed to serve until 12:05 can't lend her the
+difference.
+
+### One service policy per run
+
+The publisher uses one service policy for connector, ingress and all
+hostnames on the run. It contains access modes, IP rules, host and alias
+restrictions, endpoint and trust revisions, verification keys and
+deadlines. Access to the main hostname needn't apply to an alias.
+
+On run renewal, control verifies the run token, publisher generation
+and current authority. It returns a signed permission and either
+confirms the installed policy or supplies its replacement. The publisher
+applies both together and rechecks affected work. It can skip intermediate
+policy versions, but it can't bridge an expired permission.
+
+Individual identities and their parent credentials have separate records.
+If 10,000 workloads could reach a service and three are connected, the
+publisher needs three active decisions. Revoking one device doesn't
+rewrite the service policy. Changing an IP rule does.
+
+Each endpoint maintains a shared view of the peer's identity, accepted
+permission, approved routes, policy and deadlines. Renewing a peer or
+replacing a route doesn't require visiting every open stream.
+
+Operations recheck access after blocking reads and before exposing
+bytes, writing, handing off a target or half-closing. The checks cover
+buffered I/O and TLS. On denial, the owner invalidates the shared view
+before waking and canceling affected operations.
+
+For HTTP over a connector, source evidence belongs to the request.
+Its bytes may arrive over two approved paths and the response may
+leave on a third. The response path alone can't establish the source
+for admission or audit.
+
+### One renewal per peer
+
+A peer carrying 100 streams over two relays needs one control request,
+one peer update and two forwarding updates. A direct-only peer needs
+no relay updates.
+
+```text
+  Initiator              Control              Publisher              R7 / R11
+      |--- renew P1 ------->|                      |                     |
+      |                     | check current rights |                     |
+      |<-- signed P2 -------|                      |                     |
+      |--- stream 0: P2 -------------------------->|                     |
+      |                          check P1, accept P2 once                |
+      |<-- accepted P2 ----------------------------|                     |
+      |                                            |--- signed scope --->|
+```
+
+**Control signs a candidate.** The initiator presents P1 and signs
+the peer, owner, credential revision, authority revision and absolute
+requested deadline. Control checks the unexpired permission against
+a current view of the subject, parent, service, endpoint, publisher,
+lease, retirement and withdrawal. It doesn't need a list of paths.
+
+If the underlying facts changed but access continues, control returns
+the current authority revision without granting more time. The initiator
+can sign a fresh request while P1 is still valid. An exact retry keeps
+the original revisions and deadline, so extending a parent credential
+can't make a delayed request more powerful.
+
+**The publisher accepts one successor.** Two control replicas can issue
+different candidates for the same generation. Only the live publisher
+knows which one took effect.
+
+```text
+                      accepted
+                +──── P2a ──────────> P3 must name P2a
+  P1 ───────────+
+                +──── P2b             stale once P2a wins
+```
+
+The publisher matches the exact signed predecessor and successor.
+Repeating P2a is harmless. P2b can't replace it, even if P2b expires
+later. A P3 naming P2b would also fail.
+
+The peer keeps bounded evidence of the accepted decision, one
+outstanding update and at most one replaceable newer candidate. If an
+update depends on a newer service policy, it can wait only within the
+existing deadline.
+
+**The publisher updates each relay.** A relay needs control's signed
+forwarding scope and absolute cutoff, delivered by the accepting
+publisher on its authenticated connection. It doesn't need private peer
+credentials or visitor details. A slow relay can't hold up the others.
+
+Suppose P2 lasts longer than P1 and the acceptance reply is lost:
+
+| Last completed step | Initiator | Publisher | R7 | R11 |
+| --- | --- | --- | --- | --- |
+| Control returned P2 | P1 | P1 | P1 | P1 |
+| Publisher accepted P2 | P1 | P2 | P1 | P1 |
+| R7 received its update; R11 is unreachable | P1 | P2 | P2 | P1 |
+| Initiator confirmed the exact acceptance in time | P2 | P2 | P2 | P1 |
+
+R11 stops forwarding at P1's deadline. If an update instead shortens
+access, each recipient that learns of the shorter deadline enforces it.
+A delayed success can't undo denial or revive an expired permission.
+
+### Revoking a grant
+
+```sh
+tnl share service list db
+tnl share service revoke db <access-id>
+tnl share revoke <share-id>
+```
+
+The second command revokes a particular grant or invitation. The third
+revokes the entire share. The list shows who has access, not who used it.
+
+Each operation stays tied to the grant that admitted it. Another grant
+for the same person can authorize new work but can't silently take over
+an existing connection. Revoking and recreating a grant under the same
+name can't bring that connection back.
+
+## Connection and publisher lifetimes
+
+Repair keeps the same publisher. Handoff sends **new** work to another
+publisher. The difference is whether the original operation has already
+committed to a particular backend.
+
+### When a retry is safe
+
+```text
+  No OPEN sent                 OPEN sent                  Work committed
+       |                           |                            |
+  Can skip a full run       Await this result            Stay on this stream
+                                   |
+                        Explicit retryable refusal
+                        before any commitment?
+                             yes         no or unknown
+                              |                |
+                       Ingress may       Recover the reply
+                       try another run   here or report failure
+```
+
+Ingress can retry another eligible run after `OPEN` only on an explicit
+retryable refusal before commitment. It keeps the original visitor,
+source, destination and deadline. A connector's `Open` always stays
+with the selected publisher.
+
+An accepted prefix of the visitor's inspected TLS bytes or a server-first
+MySQL greeting is already a commitment. A timeout, reset or lost answer
+isn't a refusal. Repeating the operation could open a second backend
+or execute the same request twice.
+
+Cancellation covers the entire setup, including the point where a TLS
+handshake succeeds. A late success must clean up its own socket without
+reopening the operation.
+
+### Finishing a connection
+
+A stream FIN ends one direction. It doesn't tell the publisher whether
+the other endpoint consumed the reply or whether the target finished
+cleanly. Stream 0 carries the messages that still need to work after
+either data direction has closed.
+
+**Connector.** After forwarding and consuming the reply, the connector
+asks the publisher to finish. Cancellation can request an abort instead.
+
+```text
+  Connector                                            Publisher
+      |--- stream 4: request, FIN ------------------------>|
+      |<-- stream 4: reply, FIN ---------------------------|
+      |--- control: COMPLETE(4) or ABORT(4) -------------->|
+      |                          wait for target, copies and callbacks
+      |<-- control: RESULT(4, purpose, outcome) -----------|
+      |--- control: OBSERVED(4, purpose, outcome) -------->|
+```
+
+The operation has one terminal decision, even if a reset arrives before
+`ABORT`. The result preserves the original cause and any independent
+cleanup errors. `OBSERVED` confirms the connector saw that exact
+result. A missing result, a missing observation, peer loss and confirmed
+failure are distinct outcomes.
+
+The exchange gets at most five seconds from entry, subject to earlier
+deadlines. A path switch or permission renewal doesn't restart it.
+
+**Ingress.** Ingress sends `DRAINED` as soon as it reads or drains the
+publisher's reply through clean EOF. It doesn't wait for the public
+socket to close.
+
+```text
+  Ingress                                              Publisher
+      |<-- stream 8: final reply bytes, FIN ---------------|
+      |    read through EOF                                |
+      |--- control: DRAINED(8) --------------------------->|
+      |--- stream 8: remaining upload, FIN --------------->|
+```
+
+Here the publisher finished sending first. It can record `DRAINED`
+and keep reading the upload. The event proves consumption by ingress,
+not by the visitor. A QUIC ACK, known final size or reset can't replace
+it. On full close the publisher uses the recorded event or waits for
+it within the drain limit, initially seven seconds or any earlier
+deadline.
+
+Both roles reserve space for completion at admission. The operation
+owner retains the required state even after QUIC releases the data
+stream. Peer shutdown waits for pending completion work. The stream 0
+reader dispatches events without blocking on an application socket.
+Cancellation of one operation can't truncate another control message
+or alter the shared stream's deadline.
+
+The owner releases capacity once, after the operation and its cleanup
+have ended. A late event can't allocate new state, override a failure
+or release a second slot.
+
+### Peer creation and retirement
+
+A peer ID identifies at most one end-to-end QUIC connection. Connector
+operations are `create`, `renew` and `retire`. A network change keeps
+the same owner. Restarting the connector creates a new one.
+
+Control commits the first permission, owner and temporary retry evidence
+together. The evidence lets it recover an exact creation retry and
+reject conflicting attempts. Ordinary renewal checks the signed current
+permission and live access facts without refreshing a creation row.
+
+```text
+  12:00   Create a peer and retain evidence for creation retries.
+  12:01   Renew using the current permission. Repeat every minute.
+  12:05   Example retry window ends. Creation evidence can expire.
+  12:06   Renew the same peer without a creation row.
+  12:07   Replace a route locally.
+  18:00   Laptop crashes just after renewal. No retirement arrives.
+  18:02   The last full permission expires.
+```
+
+The retry window here is illustrative. Safe deletion accounts for clock
+differences, outstanding permissions and decisions still in flight on
+other replicas.
+
+The connector captures proof for exact-owner retirement while the
+signer is available. It can then retire that peer after sign-out or
+serving expiry. A sibling using the same identity can't retire it.
+Control retains retirement evidence until an old request can no longer
+take effect. No stored row or signed permission can reconstruct a lost
+QUIC connection.
+
+### Handoff between publishers
+
+```text
+                           Service: db
+                          /           \
+                 admitted work       new connections
+                       |                    |
+                 draining run A        ready run B
+                 original peer          fresh peer
+                 original socket        new socket
+```
+
+When A announces `StopServingBy`, it stops admitting immediately.
+Existing operations can renew and finish on A until the earliest
+applicable deadline. Control stores the withdrawal time and the first
+cutoff on the run. A delayed renewal, target recovery or failed
+replacement can't reverse that decision.
+
+A publisher pin still applies during handoff. If a caller pinned A,
+B can't silently take its place. A newly selected run must prove its
+own identity and assignment even if it shares A's hostname and certificate.
+
+Replacing the service certificate also requires a freshly authenticated
+peer for new work. Admission checks the installed certificate revision,
+hostname, trust and validity, including after TLS resumption. Existing
+work stays on its original peer while independently authorized.
+
+### Restarting one replica
+
+Each independently running publisher replica has a durable identity.
+A restart keeps that identity and claims a fresh process generation.
+Control compares the expected `PublisherGeneration` and advances it
+atomically. If two processes try to replace generation 7, one wins.
+Retrying the winner's request returns generation 8 again.
+
+Taking ownership and admitting work happen at different times. The
+previous process may be disconnected from control but still serving
+a direct peer under a valid permission.
+
+```text
+  12:00:00   A, generation 7, receives permission through 12:02:00.
+  12:00:05   A loses contact with control.
+  12:00:10   B claims generation 8 and starts preparing.
+             Control stops granting A new admission authority.
+  12:02:10   B can admit if ready, even without hearing from A.
+```
+
+If A confirms it stopped admitting, B can admit sooner, even while
+A finishes existing work. Otherwise B waits 120 seconds from replacement.
+A might have renewed just before ownership changed. The wait never
+extends A's own permission.
+
+If C replaces B, B's confirmation can't clear an unresolved A.
+A stale process can't renew, reclaim ownership automatically or withdraw
+its successor. Other independent replicas can continue serving.
+
+### When a publisher disappears
+
+Losing the last relay registration creates an ambiguity:
+
+```text
+                         Last listing disappears
+                          /                   \
+             Live direct-only publisher     Crashed publisher
+             renews with read-only checks   sends nothing
+                          \                   /
+                    Same ordinary database history
+```
+
+A live publisher can renew indefinitely over HTTPS without a database
+write. Waiting two minutes from the last listing therefore can't tell
+control whether it's safe to reclaim the run.
+
+An authorized direct peer can still admit new work with **zero
+connected relays**. A new caller may have no way to discover the same
+run. If the direct path also fails, the peer stops admitting and tries
+to repair. Neither event by itself withdraws the publisher.
+
+Control reclaims an abandoned run through a bounded cleanup attempt:
+
+```text
+  Retained ── persistently undiscoverable ──> Cleanup pending
+      ^                                              |
+      └──────── current owner contests in time ──────┤
+                                                     |
+                                       deadline, recheck and commit
+                                                     |
+                                                  Retired
+                                                     |
+                                    outstanding obligations end
+                                                     |
+                                                  Released
+```
+
+The attempt names the run, publisher generation and a fixed deadline
+that allows a live owner to reach its next renewal and retry. That
+owner can contest this specific attempt. The contest is an exceptional
+write. It changes neither access, readiness nor the guest deadline.
+
+Control orders the contest and retirement across replicas. If retirement
+wins, issuance stops and a late contest can't resurrect the run.
+Permissions already issued, certificates, DNS changes, domains and
+ports can each outlive the process. Their resources are released only
+when those obligations end.
+
+### Guest demos
+
+`tnl publish --demo` obtains a trial credential. The CLI generates the
+publisher key and a 32-byte browser link secret. Control checks the
+trial, observed source and one-active-demo limit, then allocates a
+restricted loopback HTTP service, enrolls the publisher and creates
+the share in one operation. The CLI builds the link locally from the
+secret; control receives its hash.
+
+```text
+  Trial issued ──────────────────────────────────> hard stop after 72 hours
+        |
+        └── setup ── 12:00 ──────── 12:05 ──────── 12:15 ──────── 12:20
+                     first ready    stop           restart        demo ends
+                     |<───────── 20 continuous minutes ──────────>|
+```
+
+The earlier deadline wins. Restarting at 12:15 leaves at most five
+minutes. Downtime and replacement never reset the clock. The same
+deadline limits existing permissions, including quiet WebSockets.
+The original key, secret and operation ID let the CLI recover a lost
+allocation reply without consuming another trial.
+
+## Infrastructure
+
+Infrastructure decides how many processes to run and where to place
+them. Control decides which endpoints a process may serve. Publishers
+and initiators choose which of those endpoints to use.
+
+Starting another relay makes it available for discovery. It doesn't
+move an existing connection or require control to assign publishers
+to the new relay.
+
+### One control origin
+
+Connectors, publishers, ingress and relays use the same verified HTTPS
+origin. Hosted control is `https://control.tnl.dev` behind a TCP load
+balancer. A self-hosted deployment supplies its own origin.
+
+An internal client can dial a private IP while retaining the public
+hostname, TLS verification and authorization checks. The load balancer
+passes TLS through to control. No intermediary needs a plaintext HTTP
+hop. A standalone deployment can make trusted in-process calls.
+
+### Publisher enrollment
+
+A local publisher generates its signing key and registers the public
+key under the user's login. Control returns the publisher identity,
+key ID and grant. A local writer lock protects the pending key so a
+lost reply can be recovered with the same identity.
+
+A remote machine can enroll with a privately delivered one-use secret.
+The destination generates its own key. Retrying enrollment can recover
+the result but can't enroll another key.
+
+For a deployment with several replicas, the creator generates an
+enrollment secret and sends control its hash, captured service IDs and
+protocols, member limit and expiry. Each replica enrolls a distinct
+key. Retrying the same operation can't spend another place, reset the
+limit or extend the deadline.
+
+The publisher checks saved credentials locally when loading them.
+Control checks live authority on each signed operation. The signature
+covers the origin, action, scope, inputs, freshness and retry identity.
+Management, publishing and connecting are separate rights. Rotation
+requires approval from the current owner, proof of the new key and
+atomic retirement of the old one.
+
+`tnl publisher current --check` makes an explicit live check. Ordinary
+use signs the actual operation without exchanging the key for a
+temporary bearer token.
+
+### Ingress and relay enrollment
+
+Ingress and relay processes are disposable. Each starts with a scoped
+enrollment key and generates a fresh run identity and signing key.
+Control doesn't need an inventory of future machines.
+
+```text
+  Infrastructure           Ingress or relay                   Control
+       |--- config, scope key --->|                               |
+       |                          | generate process key          |
+       |                          |--- enroll registration ------>|
+       |                          |<-- credential for this run ---|
+       |                          |--- register when ready ------>|
+       |                          |<-- lease and revision --------|
+       |                          |--- renew revision ----------->|
+       |                          |<-- deadlines and progress ----|
+```
+
+The enrollment key limits the role, pool, permitted names, addresses,
+ports, transports and any regional restrictions. For example, a key
+for one child label of `a7.tnl-aws.dev` can't create an ingress or a
+relay under `b4.tnl-aws.dev`. A leaked key can enroll more processes
+within its actual scope. Enrollment doesn't attest to the machine.
+
+The in-memory run credential authorizes only that process and its exact
+registration. It can't enroll siblings or change the registration.
+Rotating the enrollment key invalidates credentials derived from it.
+Control authenticates the caller before decoding the enrollment body
+and limits the amount of unauthenticated work.
+
+Ingress registers a pool and listeners. A relay registers endpoints
+and a signing key. Both use the same lease protocol after registration.
+
+### Three deadlines on one lease
+
+```go
+type InfrastructureRunID string
+type LeaseRevision uint64
+
+type LeaseRenewal struct {
+    RunID         InfrastructureRunID
+    LeaseRevision LeaseRevision
+    StopServingBy *time.Time
+}
+
+type LeaseConfirmation struct {
+    ObservedAt     time.Time
+    LeaseExpiresAt time.Time
+    ServingUntil   time.Time
+    StopServingBy  *time.Time
+}
+```
+
+```text
+  Last confirmation      missed renewals            control unavailable
+  12:00:00               :10     :20     :30                        12:05:00
+      |-------------------+-------+-------|                             |
+      |       listed while eligible       | successor may take over     |
+      |------------------- local serving limit -------------------------|
+```
+
+* **Liveness.** Processes normally renew every ten seconds. After 30
+  seconds without renewal, control stops selecting the process and a
+  successor can take ownership.
+* **Serving.** A separate five-minute limit bounds local service during
+  an outage. The process can regain liveness only if it still owns the
+  registration, hasn't withdrawn and remains allowed to serve. A lease
+  gap invalidates old forwarding entries.
+* **Withdrawal.** The process stops accepting new work immediately and
+  reports `StopServingBy`. Neither a lost confirmation nor a later
+  renewal can move the cutoff.
+
+No lease extends a peer or visitor permission. The process counts
+response latency from request start. Discovery progress travels with
+the confirmation, but renewing a lease doesn't acknowledge missing
+registration batches.
+
+Control keeps leases in one narrow PostgreSQL table, separate from
+role-specific registration data. One conditional update checks the
+role, process, registration, run, revision and serving bounds. Control
+confirms only after commit. If one replica renewed a lease through
+12:00:50, another can't approve a takeover at 12:00:31.
+
+### One relay implementation, two hosts
+
+```text
+                   Shared Go registration and forwarding
+               leases, checks, scheduling, limits, accounting
+                           /                       \
+                  Native process               Go/WASM instance
+                  UDP and WSS                  WSS only
+                  a73f92bc.a7.tnl-aws.dev      e762ab31.c2.tnl-cf.dev
+                  one addressable task         one named Durable Object
+```
+
+Each directory entry identifies one forwarding instance. Both ends
+must reach that instance for their registrations to meet. A public
+hostname and an authorized private address can lead to the same relay.
+Callers only receive addresses they're allowed to use.
+
+The example domains are separate registered domains. This lets
+Cloudflare manage its own names without requiring Enterprise subdomain
+delegation. A self-hosted deployment can use a single relay. Two names
+on one host don't protect against host failure.
+
+**Native hosting.** On AWS, ECS scales tasks and capacity providers
+scale hosts. Public labels follow the machine. A restarted process
+gets a new run and signing key. An authorized ingress can use a private
+forwarding address while verifying the same public name and run.
+The exact DNS record survives through task exit.
+
+Scaling uses fresh reports about host pressure, CPU, connection
+utilization and verified idle capacity. The reporter ID distinguishes
+restarts; it grants no authority. Infrastructure also owns placement
+of public TCP ingress.
+
+**Cloudflare hosting.** A Worker routes the WebSocket upgrades for one
+hostname to the same named Durable Object. Each object runs one Go/WASM
+relay with its own keys, lease, sockets and forwarding state. Objects
+can share compiled code. A thin TypeScript host provides WebSockets,
+`fetch`, timers, lifecycle events and trusted edge observations. Whole
+batches cross the boundary; Go checks and regroups them.
+
+```text
+  Initiator     Edge + Worker        Named object      Edge + Worker   Publisher
+      |-- WSS ------>|                     |                   |<-- WSS ------|
+      |              |--- internal TLS --->|<-- internal TLS --|              |
+      |<==================== independent peer QUIC ==========================>|
+```
+
+The edge, Worker and object form one trusted WSS relay. On each external
+upgrade the Worker requires TLS 1.3 and checks the negotiated group:
+
+```ts
+request.cf.tlsClientKeyExchangeGroup === "X25519MLKEM768"
+```
+
+Missing or unknown results fail the check. Native clients also enforce
+the group. Browser WebSocket APIs don't expose it, so the accepting
+side's observation matters. The edge source must belong to the actual
+accepted socket. A caller-supplied address or internal proxy address
+can't substitute for it.
+
+Provider-internal TLS, outbound HTTPS to the hybrid-only control origin
+and end-to-end peer QUIC are independent connections. Checking the
+incoming upgrade establishes nothing about the others.
+
+Deployment configures the named objects and starts each one. They
+remain active and renew their own leases even while idle. A scheduled
+Worker checks the fleet every minute and starts missing objects. It
+can't extend a lease or reset a running object. If an object loses
+memory, it needs a new run, key, lease and registrations. Forwarding
+state doesn't survive through WebSocket hibernation.
+
+### Draining a shared relay
+
+A relay can stop accepting registrations. It can't inspect the streams
+inside an existing peer to distinguish an old visitor from a new one.
+That makes the endpoints responsible for enforcing an existing-work-only
+drain.
+
+Connector grants have no drain grace. For ingress, the proposed sequence
+is to stop new entries and notify both endpoints to freeze admissions
+on the affected peer. If the freeze can't be confirmed, the route
+must be excluded. Only eligible admitted work can use the route until
+the original cutoff.
+
+To resume admission on that peer, both directions must exclude the
+draining route and a usable alternative must exist. Lost notifications
+buy no time. A known denial still stops affected work immediately.
+
+Infrastructure initiates shutdown. On `SIGTERM`, a native process
+drains ingress before closing co-located relay connections. On AWS,
+the 75-second drain fits within the 120-second stop timeout.
+
+### Certificates and private keys
+
+The process that serves a name needs its private key. Control can
+authorize names and coordinate issuance without holding every key.
+
+| Identity | Where the key lives |
+| --- | --- |
+| Control HTTPS | Encrypted persistent storage accessible to control replicas |
+| Visitor client CA | A separate encrypted issuer seed at control |
+| ACME account | A separate control key for orders at the public CA |
+| Visitor client | The device or workload that proved possession |
+| Service hostname | The publisher's protected certificate store |
+| Native relay wildcard | Protected storage shared only within the authorized relay scope |
+| Cloudflare edge | Cloudflare's managed certificate for the Worker Custom Domain |
+
+A native relay generates its key and sends a certificate signing request
+(CSR) to control. A wildcard such as `*.a7.tnl-aws.dev` covers
+`83fa.a7.tnl-aws.dev`, not the parent or a name under `b4`. Issuance
+requires explicit authority for the wildcard and its DNS challenge.
+
+Standalone processes use protected directories. Split deployments can
+use protected files or S3-compatible storage with conditional writes.
+On AWS, IAM limits access to the appropriate storage scope. A new
+replica can load the current pair without placing another order.
+Possession of a shared wildcard key alone can't identify the active
+relay run. Peers also check the process key, lease and registrations.
+
+### Issuing once, installing per run
+
+Suppose `api.example.com` and `dashboard.example.com` use the same
+wildcard. Inside a publisher process, runs with the same certificate
+plan and authorized storage scope share one certificate manager.
+Stopping `api` doesn't cancel a renewal still needed by `dashboard`.
+
+```text
+  Publisher store              Control order                 Service runs
+  save key and CSR ──────────> Pending
+                                  ├── Failed: reason and retry guidance
+                                  |
+  verify key and chain <────── Issued
+          |
+          ├── stage, validate and install ─────────────> api, revision 8
+          └── stage, validate and install ─────────────> dashboard, revision 8
+```
+
+The publisher saves the private key and pending CSR before submission.
+Control verifies the CSR and identifies the order by the authorized
+publisher or immutable assignment, domain, exact plan, ACME account
+and CSR digest. The plan fixes the names and challenge method. The
+order also records the originating service and run for attribution.
+
+After a lost reply or restart, the same CSR and current permission can
+recover the order. The publisher retains the plan information it needs
+independently of order retention. A hostname alone can't recover someone
+else's order. Conditional storage updates prevent a late writer from
+overwriting a newer certificate.
+
+Order status is read-only. `Pending` includes the next allowed retry;
+`Failed` distinguishes temporary failure from permanent rejection.
+For `Issued`, the publisher verifies the scope, chain, validity, names
+and local key before installation. A valid existing pair stays available
+during renewal failure until its own expiry.
+
+Each run confirms the certificate it actually loaded using its run
+token. Control checks either a managed issuance reference and revision,
+or a supplied public chain and expected predecessor. It rejects older
+or retired replacements and returns the effective expiry.
+
+A cached managed certificate can be confirmed with initial readiness.
+Cold issuance, supplied chains and later rotation use the run-specific
+installation operation. Ten compatible runs can therefore restart with
+one manager, no new order and ten independent installation checks.
+
+The CLI handles issuance and renewal during `tnl publish`. It reports
+provisioning, warns after a two-minute stall and distinguishes a
+retryable delay from a configuration error. `tnl domain status` shows
+expiry and what still prevents release. Text, JSON and NDJSON expose
+the same underlying state.
+
+### Certificate and DNS workers
+
+Control owns ACME challenges, finalization and DNS cleanup. Each order
+records its next due time. Workers in one process share a queue. A
+commit that brings work forward wakes the local workers; a bounded
+recheck covers other replicas, missed wakeups and abandoned claims.
+
+```text
+  Due ───── lease and revision check ─────> Claimed
+   ^                                           |
+   |                             provider call outside transaction
+   |                                           |
+   └──── schedule next step <──── save progress and release claim
+```
+
+The claim, worker generation, revision and outstanding work live on
+the order. If one authorization out of ten changes, control updates
+two rows: that authorization and the order. The work index follows
+outstanding obligations. Even a failed or canceled order may need
+DNS cleanup or a check on whether the CA issued a certificate.
+
+Control replicas load, decrypt and validate their own TLS material
+at startup, when missing or when the installed revision changes.
+Advancing an order doesn't reload a serving certificate.
+
+DNS workers check endpoints, authorities and wildcards once each per
+pass. At five seconds per pass, three empty claims amount to 51,840
+statements per day per replica. A healthy parent checked every 40
+seconds gets about 2,160 checks per day across the fleet, with a
+two-minute freshness limit. The claim and fresh result change state;
+an identical provider zone doesn't need another write.
+
+Exact-name and wildcard operations on a shared DNS name have one owner
+across replicas. The worker acquires ownership, reads the current
+context and pins the provider zone before the first external write.
+It records the cache bound before contacting the provider.
+
+The intended change and a pending provider receipt can refer to different
+writes. Keeping both lets a new worker recover after ownership loss,
+verify uncertain effects and remove only values tnl created. Confirming
+a receipt again preserves the original `ready_at`.
+
+## Performance and resource limits
+
+One peer might carry 10,000 quiet connections. Another might carry
+one upload at line rate. Visitor count describes application load
+poorly and relay load even worse. Each layer accounts for the resource
+it actually controls.
+
+### Admission and stream credit
+
+```text
+  Initiator slot    reserve ── setup ── active ── cleanup ── release
+  Publisher slot            reserve ─── active ── cleanup ── release
+  QUIC stream               open ────── finished ────┐
+                                  release credit ────┴───── reusable
+```
+
+Each endpoint reserves its own resources through cleanup. Ingress
+enforces concurrent connections, rates, bursts, pending work and source
+limits across path changes. A lifetime byte counter on one ingress
+wouldn't enforce a global allowance: three processes could each spend
+the same nominal 1 GB.
+
+The initiator uses `OpenStreamSync` within the setup deadline. The
+publisher accepts streams on that peer and identifies operations by
+connection and stream ID. Incoming unidirectional streams are disabled
+at both ends and incoming bidirectional streams at the initiator.
+In quic-go, `-1` disables them; zero selects the defaults.
+
+`RequireStreamCreditRelease` ties incoming credit to both stream
+completion and explicit release. If 16 operations finish copying but
+four still have cleanup pending, 12 credits can return. The other
+four return as their cleanup finishes. Rejected, reset and incomplete
+streams follow the same rule.
+
+This is why completion messages use stream 0. A full peer must be
+able to finish work without opening another stream. QUIC credit doesn't
+reserve a target slot or replace the endpoint `CAPACITY` exchange.
+
+### Flow control and scheduling
+
+The receive window limits how much data can be in flight. With 16
+streams, 64 KiB per stream in each direction and immediate replenishment,
+the simplified aggregate duplex ceiling is:
+
+```text
+  2 × 16 × 65,536 bytes / RTT
+
+  RTT 20 ms   ≈ 104.9 MB/s
+  RTT 50 ms   ≈  41.9 MB/s
+```
+
+These are calculations, not measurements. Increasing every window up
+front has a cost: advertised credit is a promise the receiver can't
+retract. tnl accounts for initial credit and lets stream and connection
+windows grow within the available budget. The nonblocking
+`AllowConnectionWindowIncrease` callback makes that decision without
+calling back into the connection.
+
+| Where work accumulates | How tnl bounds it |
+| --- | --- |
+| Before authentication | Separate rate, time, memory and byte limits for provisional work. |
+| Peer and association | Account for sockets, state, timers, flow-control credit, borrowed buffers, queued and unacknowledged bytes, and cleanup. |
+| Writer | Schedule ready registrations fairly by bytes. A blocked writer leaves the ready queue until it can progress. |
+| Control and recovery | Reserve room for renewal, completion and repair, even when a bulk reader stops. Urgent messages can't overtake bytes already submitted. |
+| Under pressure | Reject new work before commitment, apply backpressure to streams and account for excess datagram drops. Preserve acknowledged data and pacing. |
+| Shutdown | Invalidate, detach and cancel, then wait for outstanding users before returning resources once. Keep replay evidence for its required lifetime. |
+
+With 10,000 registrations, allocating 256 queue slots to each would
+require 2,560,000 slots. Instead queues grow on demand. If three
+registrations are ready, the writer considers three. Expiry scheduling
+is shared. Losing an association invalidates it once and spreads
+repairs over time rather than launching 10,000 simultaneous dials.
+
+A backup route needs enough capacity to forward. Its existence doesn't
+guarantee the throughput of the primary. Queue age, processing time,
+writer stalls and simultaneous failover determine how much headroom a
+relay needs.
+
+### What reaches control
+
+Consider 1,000 connector peers with 100 application streams and two
+relays each. At one full permission renewal per minute:
+
+```text
+  100,000 streams
+       |
+       +-- 1,000 peers ──────────> 1,000 decisions/min at control
+       |                           1,000 updates/min on peer stream 0
+       |
+       +-- 2,000 relay entries ──> 2,000 forwarding updates/min at relays
+```
+
+Doubling the streams leaves those renewal counts unchanged. Adding a
+relay to every peer adds 1,000 forwarding updates per minute but no
+permission decisions at control. Native visitors and active HTTP
+credentials have their own schedules.
+
+| Population | Nominal work before latency and retries |
+| --- | --- |
+| 100,000 publisher runs | About 1,667 read-only checks and signatures per second at one per minute. |
+| One unchanged managed publisher | Active runs carry assignment revisions. With no runs, one shared check covers all environments. Compute verification is independent. |
+| 10,000 visible runs, 100 used by ingress | 100 peer permissions on demand. Visitor decisions depend on the people actually connecting. |
+| 1,000 infrastructure processes | 100 conditional lease updates per second at ten-second intervals. |
+
+These estimates describe different workloads. A capacity calculation
+also needs request bytes, signature verification, rows visited, locks,
+triggers, index maintenance, retries, retention and eventual deletion.
+
+### PostgreSQL work per operation
+
+The following budgets count logical row changes through commit,
+including triggers and deferred work, with service audit disabled.
+
+| Operation | Ordinary work | Row changes |
+| --- | --- | ---: |
+| HTTP request with cached permission | Local request checks | 0 |
+| Another application stream | Endpoint admission; visitor lookup counted separately | 0 |
+| Publisher or peer renewal | One current access decision per run or peer | 0 |
+| Browser, share, token or HTTP certificate permission | One lookup on a miss or active renewal, per credential, service and host | 0 |
+| Native visitor admission or renewal | One decision from the publisher per visitor | 0 |
+| Path switch or repair with current discovery | Local checks, no control call | 0 |
+| Reuse a client certificate with identical binding | Recheck authority, key and validity | 0 |
+| Change only the authenticated session binding | Update that binding once | 1 |
+| Workload lease extension | Advance proof sequence and deadline together | 1 |
+| Infrastructure lease renewal | Update the exact process and lease revision | 1 |
+
+Read-only permission checks run under PostgreSQL `READ ONLY`, including
+authentication, signing, retries and denial. They take no row locks,
+increment no sequences and defer no writes to another connection.
+Issuer initialization, key retention and rotation have their own
+lifetimes.
+
+Creation, retirement, readiness changes, presence, cleanup contests,
+recovery observations and enabled audit are separate operations.
+For example, a MySQL greeting can complete a recovery episode during
+an otherwise read-only authorization.
+
+For leases, an index on every moving deadline can force an index
+update on every renewal. Stable identity indexes allow PostgreSQL
+heap-only updates where the page has room and the expiry queries
+permit it. One logical update doesn't necessarily mean one physical
+write.
+
+### Workload renewal
+
+A workload may have access to ten services. Extending its session
+changes one fact shared by all ten. The proof sequence and lease
+deadline advance in the same row.
+
+```text
+  Workload                    Control                     PostgreSQL
+     |--- session S, proof 8 ---->|                            |
+     |                            |--- advance S from 7 to 8 ->|
+     |                            |<-- committed --------------|
+     |<-- confirmation 8 ---x     |                            |
+     |--- retry proof 8 --------->|                            |
+     |                            |--- check S and rights ---->|
+     |                            |<-- still at 8 -------------|
+     |<-- confirmation 8 ---------|                            |
+```
+
+`WorkloadLeaseConfirmation` carries the session ID, renewal sequence,
+lease expiry, next renewal time and rights revision. If access narrowed,
+it includes the changed rights and deadlines. The retry can learn
+about a change without extending the lease a second time.
+
+Early proofs don't buy time. An old, skipped or mismatched proof
+fails. The client checks the session and sequence before applying a
+reply. Extending the session doesn't extend an existing peer without
+a fresh signed peer renewal.
+
+At one extension every 30 seconds, 1,000 workloads cause 2.88 million
+logical updates per day, before index maintenance and vacuum. The
+number of authorized services doesn't multiply that cost.
+
+### Queries and changes
+
+Control authenticates the caller once and checks access to the
+requested scope. Alice can belong to 20 teams without loading all
+20 memberships to connect to `db`. A signed service-actor assertion
+that can be used only once is a separate case: consuming it costs a
+replay-protection write.
+
+Saved bindings resolve the exact service with current visitor
+authority. URL, name, project and environment searches filter on the
+server. If two authorized results match, the ambiguity remains visible.
+`tnl status` reads scoped summaries and bindings without decrypting
+the application configuration or launching compute.
+
+For inventories, control authorizes a bounded page together in a
+consistent snapshot. Statement count per page doesn't grow with the
+number of items. Sparse results may still need multiple candidate
+pages. Pagination checks access before lookahead and resumes from
+the last returned item.
+
+| Change | What control stores |
+| --- | --- |
+| Routing change | Advance the affected routing groups in the same commit. A relay registration change needn't redistribute ingress routes. |
+| Project configuration | Update changed declarations, bindings, policies and affected sessions. Losing a binding can narrow rights even if the workload definition didn't change. |
+| Revocation | Record the actual transition, actor, result and time once. A delayed retry can't revoke a later grant. |
+| Device login | Record approval, denial, issue, consumption or cancellation. A pending poll is a read and can reuse verified discovery. |
+| Invitation | Keep the creation retry secret separate from delivery claims. Listing derives expiry. A retry cannot send a completed invitation again. |
+| Integration compute | Verify actual process activity and record process expiry independently of assignment changes. One eligible process occupies one place per project across environments. |
+
+Control checks mutations again at commit. It doesn't hold an authority
+transaction across network I/O. Each recipient enforces expiry locally,
+so a delayed cleanup job or missed notification can't keep access alive.
+
+### Retention and cleanup
+
+Independent maintenance queues share a scheduler. Each turn limits
+both rows examined and rows changed. Only productive queues need
+another immediate turn. Expiry queries, including client certificate
+expiry, use indexes that match the work being claimed.
+
+| State | When it can be released |
+| --- | --- |
+| Abandoned run or temporary service | After the exact cleanup decision, outstanding grants and applicable startup or fixed expiry limits. Temporary services retain the two-minute grace after the last run closes. |
+| Company access | Reconcile the affected people, namespace grants and publishers on loss of authority, independently of audit. |
+| Login or workload | After dependent proofs, child credentials, leases, retry and audit obligations end. |
+| Guest trial | Remove hour-old issuance digests on the privacy schedule. Retain the evidence needed to resolve allocation retries. |
+| Invitation delivery | Release expired claims and prune completed delivery state in batches, retaining the invitation history. |
+| Historical port | Wait for quarantine, DNS clearance, certificates and uncertain issuance tied to the original revision. A later unrelated issuance can't keep the port reserved. |
+
+Runtime readiness checks database reachability and compatibility in
+one query. Startup and migration perform full validation.
+
+During storage-key rotation, workers process claimable batches before
+checking what remains. A locked row still counts. The old key stays
+available until every surviving secret, including `service_ip_keys`,
+has been covered.
+
+## Observability
+
+Suppose R7 disappears at noon. Alice's direct path keeps carrying
+database replies. A minute later a new public visitor receives a
+MySQL greeting.
+
+```text
+  Relay connectivity    R7 lost at 12:00
+  Alice's session       No interruption observed
+  Public recovery       First successful write at 12:01, if an episode opened
+```
+
+All three observations can be true. A relay disappearing, a stream
+stalling and a visitor reaching the service are different events.
+
+### HTTP path headers
+
+The publisher captures one transport snapshot per HTTP request for
+the SDK or HTTP target. Two requests on the same connection can see
+different paths. Reading the snapshot never starts a probe or waits
+for a measurement.
+
+```text
+  To publisher     Ingress ----- WSS ---- R7 ----- UDP ----> Publisher
+  From publisher   Ingress <----------- direct UDP --------- Publisher
+```
+
+| Headers | Meaning in this example |
+| --- | --- |
+| `Tnl-Publisher-Rtt-Ms`, `Tnl-Publisher-Rtt-Observed-At` | The publisher's smoothed peer RTT on its outgoing direct path. The ACK may return through R7. Excludes the public socket and target connection. |
+| `Tnl-To-Publisher-*`, `Tnl-From-Publisher-*` | Each sender's sampled route and observation time. Only the first direction has relay fields here. |
+| Directional `Ingress-Relay-*` or `Connector-Relay-*`, and `Relay-Publisher-*` | Transport and any fresh RTT and timestamp for each physical leg. |
+
+The endpoint measures a UDP leg using management QUIC on that socket.
+For WSS it uses an existing round trip only when it measures the right
+leg. Adding two leg RTTs wouldn't give the peer RTT.
+
+Without a current measurement the transport remains visible but the
+RTT and timestamp are absent. For example, `Path.Stats()` can expose
+an initial 100 ms estimate. Reading it doesn't make it a measurement.
+The timestamp belongs to the sample, even if two samples happen to
+have the same value.
+
+Endpoints exchange optional observations in sequenced
+[QUIC DATAGRAMs](https://www.rfc-editor.org/rfc/rfc9221.html) tied to
+the observed installation. The sender coalesces changes and can drop
+stale or backlogged samples. A blocked diagnostic send can be canceled
+independently. Renewal, completion, delivery proofs and the peer's
+own QUIC packets never use this channel.
+
+The publisher strips reserved headers and trailers from both visitor
+and application input. Targets receive diagnostics independently of
+response visibility. Authorized, verified visitors see details by
+default. `http.exposePath` can include allowed anonymous visitors.
+Denials expose only trace correlation when available.
+
+### Measuring public recovery
+
+`tnl_control_service_recovery_duration_seconds` measures the time from
+the start of a recovery episode to the first successful write of
+publisher bytes to a public visitor.
+
+An unexpected loss of a ready publisher connection can open a durable
+episode even when another path survives. Ingress records the time of
+the actual write, not when control receives the report.
+
+```text
+  Control                       Ingress                         Visitor
+      |--- route + episode E ----->|                                |
+      |                            |--- publisher bytes ----------->|
+      |                            | record first successful write t|
+      |<-- E, run, visitor, t -----|                                |
+      | persist and count once     |                                |
+      |--- reply lost --------x    |                                |
+      |<-- same E and t -----------| even after visitor close       |
+```
+
+Control checks the authenticated reporting process and its lease at
+delivery, service, run ID and number, visitor, episode and time bounds.
+A crossed, canceled or stale episode can't count. The first valid
+commit wins across all ingress and control replicas. Only the committing
+process records the Prometheus observation.
+
+A server-first MySQL greeting can count before the visitor completes
+certificate authorization. The metric describes public delivery, not
+successful admission. It requires neither an audit event nor a durable
+visitor row.
+
+PostgreSQL updates the episode and cumulative histogram in one
+transaction. That preserves count, sum and inclusive buckets through
+restart and cleanup. Rebuilding the sum from the same episode values
+can change it because floating-point addition depends on order:
+
+```text
+  0.1 + 0.2 + 0.3   →   0.6000000000000001
+  0.3 + 0.2 + 0.1   →   0.6
+```
+
+The rows don't encode that update order. Scraping the metric reads
+the stored result without scanning episode history.
+
+### Fleet metrics
+
+One collector checks whether a sample is due, then publishes the
+complete result with its original observation time. Other replicas
+read the committed sample and can take over on failure. A partial
+pass can't advance freshness, erase a loss or announce recovery.
+Only the committing collector reports transitions.
+
+| Series | Interval | Interpretation |
+| --- | --- | --- |
+| `tnl_control_service_runs_connectivity`, `tnl_control_service_connectivity_*` | 30 s | Relay presence, unresolved losses and retirement. Read the latest complete snapshot; don't sum replicas. Omit stale gauges after 90 s. |
+| Guest trials | 30 s | Each event has its own 24-hour window: issuance, first allocation, first readiness and the two end reasons. A trial issued yesterday can become ready today. |
+| Port capacity | 30 s | Configured, held, quarantined and available ports per pool. |
+| Hosted adoption, when enabled | 5 min | Distinct eligible subjects active today and in the last seven and 30 UTC days. The dashboard requires a complete same-day sample within 12 minutes. |
+
+Three ready relays provide redundancy. One can be the expected idle
+state. Zero doesn't prove an interruption on a direct peer. Missing
+data is different from a measured zero.
+
+Likewise, the creation date of a run doesn't establish activity.
+A run first ready 40 days ago can be active today, and an unclosed
+run can belong to a crashed publisher. Adoption needs evidence of
+activity within the measured window.
+
+For 100,000 runs, four replicas scanning every 30 seconds would visit
+1.152 billion rows per day. One shared scan visits 288 million. These
+are calculated row visits, excluding sample storage, retries and
+cleanup.
+
+### Audit and HTTP inspection
+
+An authorized `GET /checkout` returns `500`. A team manager wants
+to know whose access tnl allowed. The publisher operator wants to
+know whether tnl or the app returned the error.
+
+| | Service audit | Local HTTP inspection |
+| --- | --- | --- |
+| Default | Off per service | `none` on every publishing path |
+| Contents | Subject, scope, decision and relevant source digest. No URL path. | Method, path, status, origin, outcome and duration. No actor or grant ID. |
+| Storage | Control PostgreSQL, 30 days | Publisher SQLite, 24 hours and 64 MiB by default |
+| Reader | Team manager | Local operator with `--inspection-mode summary` |
+| 1,000 allowed requests on one connection in one access context, all retained | Open + first success + close = **3 events** | **1,000 summaries** |
+
+```sh
+tnl audit list --service shop --since 24h --output json
+tnl inspect list
+tnl inspect show <id>
+```
+
+The publisher checks all 1,000 requests regardless of either setting.
+With both off, it skips audit-only identifiers, digests, events,
+queues, inspection wrappers and log writes. Delivery evidence, access
+checks, replay protection and operational metrics remain independent.
+
+**Service audit** records the first successful `http.decision` for
+each distinct subject, scope and relevant verified source on that
+connection. Concurrent HTTP/2 successes count once. Renewal or a path
+switch alone creates no new context. Each denial is a separate event.
+
+Control verifies the reporter, scope, time bounds and signed evidence,
+including when an open arrives after the close. Ingress visitors are
+identified by their own permissions. A pre-login denial has no
+authenticated visitor identity. No credentials, raw IP addresses,
+SQL or bodies go into the log.
+
+Delivery is bounded and best effort. Control deduplicates retries,
+but a crash can lose queued observations. Access enforcement never
+waits for logging.
+
+Opening, completion, certificate issuance, per-run installation and
+management changes have their own events. Device enrollment and
+revocation each belong to one identity and device, even on a team
+with 500 services. Workload audit covers creation, revocation and
+certificate issuance. Ordinary renewal adds no audit row.
+
+**Local inspection** records request summaries, including interrupted
+responses. It excludes reserved paths, query strings, headers and
+bodies. The recorder batches inserts and pruning within its queue and
+per-service limits. A slow recorder can't hold up forwarding. The CLI
+supports numbered records, filtering and JSON.
+
+**Telemetry** follows its own saved preference at collection,
+persistence and send. Turning it off and back on invalidates previously
+queued events and counts even if a collector missed the disabled
+interval. Only an in-flight delivery needs rapid cross-process
+cancellation checks.
+
+### What counts as delivery
+
+Suppose the publisher sends 128 bytes of a database response through
+R7, then retransmits that range over direct UDP. Both paths did work.
+The application received those bytes once.
+
+```text
+  Application    128 bytes of the reply                 128 useful bytes
+                       /         \
+  QUIC          packet on R7     new packet on direct   same stream range
+                     |                    |
+  Physical      two relay legs        one UDP send       separate wire costs
+```
+
+Verifying a transfer takes three kinds of evidence:
+
+| Layer | What it establishes |
+| --- | --- |
+| Application | Unique verified byte ranges, full content digests, request count, final reply, half-close and EOF |
+| QUIC | Connection, path ID, packet numbers, stream ranges and the actual ACK return path |
+| Physical | Installation, revision, registration, direction, sender submission, relay receipt and forwarding, authenticated receiver acceptance |
+
+Signed delivery results describe each direction separately. Only the
+intersection of submitted and authenticated receiver bytes counts
+toward a path's coverage. On UDP-only relay paths the relay's payload
+count also bounds that coverage. Setup, ACK-only traffic, retransmission,
+padding, wrappers, drops, failed writes and partial submissions are
+accounted for separately.
+
+Useful throughput counts verified application bytes once. Aggregate
+duplex throughput is upload plus download over the same elapsed time.
+The design has two independent targets: match unmodified direct QUIC
+under the same workload and reach **162.5 decimal MB/s (1,300 Mbit/s)**.
+Both apply to connector and ingress on direct UDP and each of the four
+UDP/WSS relay combinations. The 1,280-byte IP MTU case carries whole
+datagrams. Bytes that fall back to WSS count as WSS.
+
+These are targets, not measured rates. The correctness condition is the
+same at any speed: Alice gets the original reply on the original database
+session, or a failure that leaves the outcome unknown. A second execution
+can never count as recovery.
+
+---
+
+## Draft references
+
+The [previous design](tnl-transport-design.md) contains the decision
+record, [review questions](tnl-transport-design.md#review-gates),
+[acceptance cases](tnl-transport-design.md#acceptance-scenarios) and
+[feasibility checks](tnl-transport-design.md#feasibility-checks).
+The message names, Go signatures and proposed packet layouts illustrate
+the contracts. Changes to protected protocols require a separate proposal
+and independent protocol and cryptographic review before adoption.
+
+| Section | Supporting material |
+| --- | --- |
+| [Connections](#connections) | [Application API](tnl-transport-design.md#application-api) · [State machines](tnl-transport-design.md#strongly-typed-state-machines) · [Failure cases](tnl-transport-design.md#decisions-during-failure) |
+| [Establishing a connection](#establishing-a-connection) | [Discovery](tnl-transport-design.md#discovery-updates) · [Startup](tnl-transport-design.md#cold-start) · [Publisher runs](tnl-transport-design.md#publisher-run-creation) · [Confirmation](tnl-transport-design.md#confirming-the-peer) |
+| [Moving packets](#moving-packets) | [Relay protocol](tnl-transport-design.md#relay-protocol) · [UDP](tnl-transport-design.md#protected-udp) · [WebSockets](tnl-transport-design.md#websocket-messages) · [I/O and revocation](tnl-transport-design.md#where-a-decision-takes-effect) |
+| [Multipath](#multipath) | [Path binding](tnl-transport-design.md#from-a-registration-to-a-quic-path) · [Direct UDP](tnl-transport-design.md#direct-udp) · [Consent](tnl-transport-design.md#consent-timing) · [Repair](tnl-transport-design.md#one-repair-flow-for-connector-and-ingress) |
+| [Access control](#access-control) | [Connector](tnl-transport-design.md#connector-authorization) · [Ingress](tnl-transport-design.md#ingress-visitors) · [Renewal](tnl-transport-design.md#read-only-peer-renewal) · [Successor matching](tnl-transport-design.md#where-a-permission-takes-effect) |
+| [Lifetimes](#connection-and-publisher-lifetimes) | [Completion](tnl-transport-design.md#connector-completion) · [Ingress EOF](tnl-transport-design.md#completing-a-visitor-on-peer-control) · [Handoff](tnl-transport-design.md#publisher-handoff) · [Cleanup](tnl-transport-design.md#publisher-loss-and-cleanup) |
+| [Infrastructure](#infrastructure) | [Enrollment](tnl-transport-design.md#process-enrollment) · [Leases](tnl-transport-design.md#infrastructure-leases) · [Cloudflare](tnl-transport-design.md#cloudflare-wss-relays) · [Issuance](tnl-transport-design.md#publisher-certificate-issuance) · [DNS](tnl-transport-design.md#certificate-and-dns-work) |
+| [Performance](#performance-and-resource-limits) | [Resource management](tnl-transport-design.md#resource-management) · [Write budgets](tnl-transport-design.md#postgresql-write-budgets) · [Control operations](tnl-transport-design.md#one-decision-per-operation) · [Qualification method](tnl-transport-design.md#qualification-method) |
+| [Observability](#observability) | [Headers](tnl-transport-design.md#sdk-path-headers-and-rtt) · [Recovery](tnl-transport-design.md#measuring-recovery) · [Audit](tnl-transport-design.md#audit-write-counts) · [Inspection](tnl-transport-design.md#local-http-inspection) · [Delivery evidence](tnl-transport-design.md#evidence-at-three-levels) |
+| Background | [Original investigation](tnl-transport-rewrite.md) · [Performance evidence](tnl-transport-design.md#throughput-targets-and-starting-point) · [Source revisions](tnl-transport-design.md#evidence-and-integration-inputs) · [Implementation and migration](tnl-transport-design.md#delivery-plan) |

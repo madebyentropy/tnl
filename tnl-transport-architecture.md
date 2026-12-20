@@ -133,7 +133,7 @@ connection. If Alice loses access to `db`, both streams stop.
 | [Moving packets](#moving-packets) | Encryption, forwarding, UDP records and WebSocket batches |
 | [Multipath](#multipath) | Direct UDP, path selection and recovery after total path loss |
 | [Access control](#access-control) | Admission, HTTP and native visitors, renewal and revocation |
-| [Connection and publisher lifetimes](#connection-and-publisher-lifetimes) | Completion, retries, handoff, restart and cleanup |
+| [Connection and publisher lifetimes](#connection-and-publisher-lifetimes) | [Failure semantics](#failure-semantics), completion, retries, handoff, restart and cleanup |
 | [Infrastructure](#infrastructure) | Process identity, leases, relay hosts, certificates and DNS |
 | [Performance and resource limits](#performance-and-resource-limits) | Scheduling, flow control and the work behind each request |
 | [Observability](#observability) | Path headers, delivery evidence, recovery, audit and inspection |
@@ -142,8 +142,8 @@ connection. If Alice loses access to `db`, both streams stop.
 
 tnl divides responsibility across three layers:
 
-* **`Service`** is the service handle. It selects a publisher for new
-  work and owns its sessions.
+* **`Service`** is the connector's service handle. It owns sessions
+  for the publisher and service run selected by `Connect`.
 * **`Session`** maintains one authorized QUIC connection from a connector
   or ingress to one service run. It manages paths and renews access.
 * **`Connection`** owns one application operation on a stream of that
@@ -156,7 +156,8 @@ as its peer. They share one tnl session.
 A **service run** is one publisher serving one service for one lifetime.
 Two publisher replicas can serve the same service at once. Each new run
 gets the next **run number** for that service. Restarting either replica
-creates a new run.
+creates a new run. Here two clients of `db` have selected different
+runs. Each connector handle keeps its own selection.
 
 ```text
   Service: db
@@ -208,10 +209,48 @@ or half-closing immediately. `CloseWrite` leaves the reply direction
 open. `Close` waits for [completion](#finishing-a-connection).
 
 The SDK uses the admitted stream directly. A listener bridges each
-accepted socket to `Open`; stdio does this once. The setup timeout
-doesn't limit the lifetime of an established connection. Closing the
-service handle stops new admissions, waits for its operations and
-retires its sessions. The service itself still exists.
+accepted socket to `Open`; stdio does this once.
+
+#### Setup and cancellation
+
+The contexts passed to `Connect` and `Open` control setup. Each call
+transfers ownership to its caller once, on success. For example:
+
+```go
+setup, cancel := context.WithTimeout(ctx, 5*time.Second)
+conn, err := service.Open(setup)
+cancel()
+if err != nil {
+    return err
+}
+// The caller now owns conn. The five-second setup limit has ended.
+```
+
+Publisher admission and transfer to the caller are separate decisions.
+Suppose the publisher accepts stream 4 just as the caller cancels:
+
+| Which event wins locally? | Result |
+| --- | --- |
+| Cancellation before stream creation | Return the cancellation error without opening a stream. |
+| Cancellation before ownership transfers, even after acceptance | Return `nil, err`. The connector stops the operation, aborts remote work as needed and owns cleanup. A late acceptance can't expose the stream. |
+| Ownership transfers first | Return `conn, nil`. Canceling the setup context can no longer interrupt the connection. |
+
+Canceling one `Open` leaves sibling connections running. Likewise,
+canceling the context after `Connect` succeeds leaves the service
+handle usable.
+
+#### Closing a service handle
+
+`service.Close()` stops new opens, cancels pending ones and interrupts
+active connections, including blocked reads and writes. It waits for
+bounded completion and cleanup, then retires its sessions. An idle
+client can't hold shutdown open. Other handles can keep using shared
+relay connections and credentials.
+
+Concurrent or repeated calls to `Close` on the same handle or connection
+wait for the same shutdown and return its original result. To let work
+finish naturally, stop opening connections, wait for the existing ones
+to finish and then call `service.Close()`.
 
 The same client works with an enrolled device, a workload session or a
 registered key. Its credential provider identifies the subject,
@@ -473,13 +512,6 @@ Until R7 reports it, a new initiator asking control about run 17 won't
 see it. A publisher can also tell an established session about the new
 registration before control learns about it.
 
-The publisher reports `TargetReady` at startup and whenever it changes.
-If PostgreSQL stops accepting connections, the run stays `Serving` but
-refuses new connections, including on existing sessions. An active
-transaction can continue. When the target recovers, the same run can
-admit work again if the other checks pass. **Readiness** can change
-in either direction. **Withdrawal** is permanent.
-
 Control maintains three views with different update patterns:
 
 | View | Example | How it changes |
@@ -497,6 +529,34 @@ remove registration 8.
 An expired relay lease hides its listings even if nothing writes to
 the database. A late renewal alone can't establish that the old
 connections survived.
+
+### Target readiness
+
+The publisher owns one readiness decision per service run. It reports
+`TargetReady` at startup and immediately when the value changes. Both
+connector and ingress use that decision.
+
+Suppose PostgreSQL refuses a connection. The dial fails that operation
+and triggers a readiness check. A thousand concurrent dial failures
+share one check. Individual failures don't change `TargetReady` on
+their own. Caller cancellation and a full publisher say nothing about
+the target. If the backend identity is invalid, the publisher blocks
+new admissions immediately until it verifies the binding again.
+
+When the check fails, the run stays `Serving` but stops admitting work,
+even on existing sessions. Pending negotiations are canceled. Callers
+don't queue up waiting for the target to recover:
+
+| New work | Result while `TargetReady` is false |
+| --- | --- |
+| Connector `Open` | Return a typed target-unavailable error. |
+| Ingress connection | Choose another eligible run if the [retry rules](#when-a-retry-is-safe) allow it. |
+| HTTP request reaching the publisher | Return `503 Service Unavailable` where possible. |
+
+An active transaction, response or WebSocket can continue on its
+original backend while authorized. Sessions and relay connections stay
+open. A successful check can restore admission once all other conditions
+pass. It can never reverse withdrawal.
 
 ### Selecting a publisher
 
@@ -1293,8 +1353,8 @@ paths work.
 
 The session stays confirmed with **zero usable paths**. It stops
 admitting new work and retains the original sockets, stream offsets,
-FINs and buffered data. As buffers fill, backpressure reaches the
-application and database. All deadlines keep running.
+FINs and buffered data. All deadlines keep running, including on
+[half-closed connections](#finishing-a-connection).
 
 The connector asks R7 for a new forwarding entry over cellular. The
 publisher checks the new source against current policy and approves
@@ -1328,6 +1388,20 @@ checks can continue without stream 0. A fresh ICE negotiation needs a
 working QUIC path. If the old pair is gone, a relay may be the only
 way back.
 
+### Writing during an outage
+
+`Write` can accept bytes while the path is down, up to the space
+available in QUIC's bounded buffers. When they're full, the writer
+blocks. A socket bridge then stops reading more data, so backpressure
+reaches the original TCP sender. tnl keeps no second recovery buffer.
+When QUIC resumes delivery, blocked writers can make progress again.
+
+A successful write means the transport accepted the bytes. It doesn't
+prove the publisher or target received them. The caller can reuse its
+input buffer as soon as `Write` returns. If the session dies after
+accepting 256 KiB of a 1 MiB write, `Write` returns `262144` and the
+error. tnl never sends the remainder on another session.
+
 ### When recovery ends
 
 Repair never resets an application, permission or drain deadline.
@@ -1353,6 +1427,31 @@ When there isn't enough path credit, capacity or time to recover, the
 affected work fails. The same applies if QUIC closes or the original
 backend dies before the reply can be recovered. The publisher never
 sends a second `COMMIT` to find out what happened to the first.
+
+### Opening after session loss
+
+Alice's service handle can outlive its QUIC session. While the session
+is live but has no usable paths, it repairs them. Once the session
+ends, its streams end with it. A later `service.Open(ctx)` can establish
+a fresh, independently authorized session to the same selected run.
+
+```text
+  Service handle: db, run 17
+      |
+      +-- Session A, closed      stream 4: COMMIT outcome unknown
+      |
+      +-- Session B, confirmed   stream 4: new connection, new backend
+```
+
+If 100 callers open connections at once, they share one establishment
+attempt. Each keeps its own deadline. Canceling one wait doesn't cancel
+setup that others still need. Each successful caller gets a separate
+admitted stream.
+
+The handle can't silently switch runs. If run 17 has withdrawn, new
+opens fail. Selecting another run requires a new `Connect`. A closed
+handle can't start a session, and a new session can't restore revoked
+access or retry an earlier application operation.
 
 ### The boundary with quic-go
 
@@ -1796,6 +1895,45 @@ Path repair keeps the same session. Handoff sends **new** work to
 another service run. Existing connections stay on their original run
 and backend.
 
+### Failure semantics
+
+Three events can happen at different times. **Commitment** fixes the
+backend. **Admission** permits application work. **Ownership transfer**
+gives a successful `Open` result to the caller. A MySQL greeting can
+commit a visitor to a backend while the connection is still negotiating.
+The publisher can admit a connector stream before the caller has seen
+the answer.
+
+| What changed? | Work still in setup | Admitted work |
+| --- | --- | --- |
+| [Relay drains](#draining-a-shared-relay) | Stop using that path for setup. Committed work can wait for repair within its original deadline. | Only eligible ingress work can use drain grace. |
+| [Service run withdraws](#handoff-between-publishers) | Cancel all unadmitted work on this run, even after a greeting. | Finish while authorized, at most until the original cutoff. |
+| [Target becomes unready](#target-readiness) | Cancel pending negotiations and refuse new work immediately. | Keep working on functioning backends. |
+| [Session dies](#opening-after-session-loss) | Fail pending opens on that session. | Original streams fail. Only new work can use a fresh session. |
+| [Caller cancels setup](#setup-and-cancellation) | Stop the caller's attempt and clean up. | Abort an accepted connection if cancellation won before transfer. After transfer, setup cancellation has no effect. |
+
+Apply every relevant restriction. Repairing a path can't make a
+withdrawn run admit a pending visitor. A known denial stops affected
+traffic immediately, even during drain.
+
+The publisher makes the final admission decision for both connector
+and ingress. It orders this decision against withdrawal, checking the
+current run, authorization, target readiness and capacity together.
+Ingress confirming `CAPACITY` is necessary for a visitor, but it can't
+override a withdrawal that won at the publisher.
+
+```text
+  Admission wins                   Withdrawal wins
+  CAPACITY confirmed               CAPACITY confirmed
+  Negotiating -> Admitted          Serving -> Withdrawn
+  Serving -> Withdrawn             Negotiating -> Closing
+  Finish within the cutoff         Cancel setup and release the slot
+```
+
+This ordering is local to the publisher. It adds no control request or
+round trip. An uncommitted opening can get an explicit retryable refusal.
+Once committed, the operation must stay on its original backend or fail.
+
 ### When a retry is safe
 
 ```text
@@ -1849,13 +1987,27 @@ whole file. The connector and publisher pass that signal along:
 ```
 
 The connection stays `Admitted` while the client waits for the reply.
-Neither half-close releases the slot or closes the session. A stream
-FIN doesn't tell the publisher whether the other endpoint consumed
-the reply or whether the target finished cleanly. Stream 0 carries the
-messages that still need to work after either direction has closed.
+`CloseWrite` ends local writes immediately, even during path repair.
+It doesn't wait for a network acknowledgment. Subsequent writes fail
+and repeated calls to `CloseWrite` return the original result. Receiving
+clean EOF first leaves the send direction open.
 
-**Connector.** After forwarding and consuming the reply, the connector
-asks the publisher to finish. Cancellation can request an abort instead.
+QUIC preserves the final size and recovers missing bytes and the FIN on
+the same stream. A half-close starts no extra timer and releases no
+capacity. During repair, `Read` can return buffered, authorized bytes
+or wait for more within the existing deadlines. If the session dies
+before the reply finishes, reads return any remaining authorized bytes
+and a transport error. A truncated stream must never look like clean EOF.
+
+Stream 0 carries completion messages after either data direction ends.
+A FIN alone can't tell the publisher whether the other endpoint consumed
+the reply or whether the target finished cleanly.
+
+**Connector.** `conn.Close()` interrupts blocked I/O. It never reads and
+discards the rest of a reply for the caller. If both directions finished
+cleanly and the caller consumed the reply through EOF, the connector
+uses `COMPLETE`. If the caller stops during an upload or leaves unread
+reply data, the connector uses `ABORT`.
 
 ```text
   Connector                                            Publisher
@@ -1875,6 +2027,9 @@ and confirmed failure are distinct outcomes.
 
 The exchange gets at most five seconds from entry, subject to earlier
 deadlines. A path switch or permission renewal doesn't restart it.
+An intentional abort with successful cleanup returns `nil` from `Close`.
+Cleanup failures and missing required remote confirmation remain errors.
+Closing a connection doesn't close its siblings.
 
 **Ingress.** Ingress sends `DRAINED` as soon as it reads or drains the
 publisher's reply through clean EOF. It doesn't wait for the public
@@ -1960,6 +2115,22 @@ applicable deadline. At the cutoff, A stops any remaining work and
 finishes cleanup. Control stores the withdrawal time and the first
 cutoff on the run. A delayed renewal, target recovery or failed
 replacement can't reverse that decision.
+
+The publisher applies the cutoff at the unit of work it can admit.
+Connector and ingress use the same handlers.
+
+| Protocol | What can finish on A after withdrawal? |
+| --- | --- |
+| HTTP/1.1 | Finish admitted requests, then close. A persistent connection doesn't admit the next request. |
+| HTTP/2 | Send a graceful `GOAWAY` and finish admitted requests. Each new request needs its own admission. |
+| WebSocket | Keep an admitted upgrade running. Refuse new upgrades. |
+| Server-sent events | Continue the admitted streaming response. |
+| PostgreSQL, MySQL and raw TCP | Keep the admitted connection on its original socket. Refuse new connections. |
+
+For example, a database client can send `COMMIT` after withdrawal.
+It can even start another transaction on that admitted connection.
+tnl doesn't parse SQL to decide which statements may run. The original
+cutoff and ongoing authorization still bound the connection.
 
 A publisher pin still applies during handoff. If a caller pinned A,
 B can't silently take its place. A newly selected run must prove its
@@ -2312,15 +2483,26 @@ inside an existing session to distinguish an old visitor from a new one.
 That makes the endpoints responsible for enforcing an existing-work-only
 drain.
 
-Connector sessions have no drain grace. For ingress, the proposed sequence
-is to stop new entries and notify both endpoints to freeze admissions
-on the affected session. If the freeze can't be confirmed, the path
-must be excluded. Only eligible admitted work can use the path until
-the original cutoff.
+Connector sessions have no drain grace. For ingress, the relay stops
+creating entries and notifies both endpoints to freeze admissions on
+the affected session. If the endpoints can't confirm and enforce the
+freeze, they must exclude the path.
 
-To resume admission on that session, both directions must exclude the
-draining path and a usable alternative must exist. Lost notifications
-buy no time. A known denial still stops affected work immediately.
+Suppose visitors 1–96 are admitted. Visitor 97 has received a MySQL
+greeting when R7 starts draining. The greeting commits the backend,
+but visitor 97 is still `Negotiating`. Its setup traffic can't use R7
+during drain grace.
+
+| Available paths | What the endpoints do |
+| --- | --- |
+| R11 is usable | Exclude R7 in both directions before resuming admission. Continue visitor 97 on the same stream and backend over R11. |
+| Only R7 remains | Only eligible admitted visitors can use R7 until its cutoff. Keep visitor 97's stream, backend and reservation while repairing another path within the original setup deadline. |
+| Repair misses the deadline | Close visitor 97 and release its reservation after cleanup. Never replay the greeting on a different backend. |
+
+The same restriction applies if QUIC could combine negotiation bytes
+with admitted traffic in a single packet. If the endpoints can't keep
+that traffic off R7, exclude R7. Lost notifications buy no time. A
+known denial still stops affected work immediately.
 
 Infrastructure initiates shutdown. On `SIGTERM`, a native process
 drains ingress before closing co-located relay connections. On AWS,
